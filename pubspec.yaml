@@ -1,0 +1,27 @@
+name: fortis_vpn
+description: "FortisNet VPN desktop interface prototype."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  ffi: ^2.1.4
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  tray_manager: ^0.5.3
+  window_manager: ^0.5.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/land_points.csv
+    - assets/fortis_mark.png
+    - assets/fortis_tray.ico

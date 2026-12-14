@@ -1,0 +1,118 @@
+import Foundation
+import NetworkExtension
+
+struct TunnelPolicy {
+  enum Stage { case offer, slot, suite, ready, active, ended }
+  enum Action { case wait, grant, activate, renew }
+  private(set) var stage = Stage.offer
+  let slot: Int
+
+  mutating func receive(_ byte: UInt8) throws -> Action {
+    switch (stage, byte) {
+    case (.offer, 80): stage = .slot // P
+    case (.slot, _) where Int(byte) == slot && (1...32).contains(slot):
+      stage = .suite
+      return .grant
+    case (.suite, 65), (.suite, 67): stage = .ready // A or C
+    case (.ready, 82): // R
+      stage = .active
+      return .activate
+    case (.active, 78): // N
+      stage = .ended
+      return .renew
+    default: throw WireError.transport
+    }
+    return .wait
+  }
+
+  static func family(_ packet: Data, dual: Bool) -> Int32? {
+    guard packet.count <= 1420, let first = packet.first else { return nil }
+    switch first >> 4 {
+    case 4 where packet.count >= 20: return AF_INET
+    case 6 where dual && packet.count >= 40: return AF_INET6
+    default: return nil
+    }
+  }
+
+  static func settings(_ profile: Profile) -> NEPacketTunnelNetworkSettings {
+    let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: profile.gateway)
+    settings.mtu = 1420
+    let v4 = NEIPv4Settings(addresses: [profile.address], subnetMasks: ["255.255.255.255"])
+    v4.includedRoutes = [.default()]
+    settings.ipv4Settings = v4
+    // Capture IPv6 even on exit/1. The packet pump discards it unless dual was negotiated.
+    let v6 = NEIPv6Settings(addresses: [profile.address6], networkPrefixLengths: [128])
+    v6.includedRoutes = [.default()]
+    settings.ipv6Settings = v6
+    let dns = NEDNSSettings(servers: ["1.1.1.1"])
+    dns.matchDomains = [""]
+    dns.matchDomainsNoSearch = true
+    settings.dnsSettings = dns
+    return settings
+  }
+}
+
+struct RetryBudget {
+  private var remaining = 0
+  mutating func authenticated() { remaining = 4 }
+  mutating func next(renewing: Bool) -> Double? {
+    guard remaining > 0 else { return nil }
+    remaining -= 1
+    return renewing && remaining == 3 ? 0.25 : Double(1 << (3 - remaining))
+  }
+}
+
+// The system allows one pending read. During reauthentication the old
+// completion may arrive after a new association has taken over.
+struct ReadGate {
+  private var epoch: UInt64 = 0
+  private var outstanding: UInt64?
+  private var dual: Bool?
+
+  mutating func activate(dual: Bool) {
+    epoch &+= 1
+    self.dual = dual
+  }
+  mutating func suspend() { dual = nil }
+  mutating func begin() -> UInt64? {
+    guard dual != nil, outstanding == nil else { return nil }
+    outstanding = epoch
+    return epoch
+  }
+  mutating func accept(_ token: UInt64) -> Bool? {
+    guard token == outstanding else { return nil }
+    outstanding = nil
+    return token == epoch ? dual : nil
+  }
+}
+
+// One datagram carries one IP packet. Never replay queued data after a
+// disconnect or spin while the native worker is applying backpressure.
+enum PacketBridge {
+  static func send(_ packets: [Data], families: [NSNumber], dual: Bool, to fd: Int32) throws {
+    guard packets.count == families.count else { throw WireError.transport }
+    for (data, family) in zip(packets, families) {
+      guard TunnelPolicy.family(data, dual: dual) == family.int32Value else { continue }
+      let count = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+      if count < 0 && (errno == EAGAIN || errno == EINTR || errno == ENOBUFS) { continue }
+      guard count == data.count else { throw WireError.transport }
+    }
+  }
+
+  static func receive(from fd: Int32, dual: Bool, ready: Bool,
+                      deliver: ([Data], [NSNumber]) -> Bool) throws {
+    var packets = [Data](), families = [NSNumber]()
+    var buffer = [UInt8](repeating: 0, count: 1421)
+    for _ in 0..<32 {
+      let n = read(fd, &buffer, buffer.count)
+      if n < 0 && (errno == EAGAIN || errno == EINTR) { break }
+      guard n > 0 else { throw WireError.transport }
+      guard ready else { continue }
+      let data = Data(buffer.prefix(n))
+      guard let family = TunnelPolicy.family(data, dual: dual) else { continue }
+      packets.append(data)
+      families.append(NSNumber(value: family))
+    }
+    if !packets.isEmpty && !deliver(packets, families) { throw WireError.transport }
+  }
+}

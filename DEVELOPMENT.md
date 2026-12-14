@@ -1,0 +1,124 @@
+# FortisNet VPN development guide
+
+[Product overview](README.md) · [iOS build and enrollment](ios/README.md) · [Local Android test](#local-android-test-and-renewal)
+
+Run commands from the Flutter project root unless a section names another checkout. Keep `vpn`, `node` and `node-os` side by side. Use the `vpn` branch of Node and `fortiswire/remove-wireguard` branch of Node OS.
+
+The Android and iOS app identifier is `io.fortisnet.vpn`. The Android client remains debug-only. The [iOS development client](ios/README.md) uses operator enrollment, a Secure Enclave signing key and an embedded FortisWire packet tunnel. Physical iPhone routing is still unverified. The macOS desktop preview has a separate identity.
+
+## Android VPN staging test
+
+On Apple Silicon, use the dedicated test droplet and a fresh Android emulator. The app is ARM64 Debug only. It uses a foreground Android VpnService, a protected outer UDP socket and a native C++ worker. The Flutter UI sends lifecycle commands over a method channel. The launcher provisions full routing on the disposable emulator. The app verifies HTTPS to example.com after mutual DTLS authentication. Android installs an IPv4 default route and DNS 1.1.1.1, and blocks IPv6. The staging firewall forwards only public TCP 443 and UDP DNS to 1.1.1.1. Background emulator apps can consume droplet bandwidth. The launcher caps emulator network speed at 3072 kbit/s per direction. The Debug service defaults to app-only routing without an explicit emulator profile. Set `FW_ANDROID_SCOPE=app` to use the app-only launcher mode.
+
+Prerequisites include the sibling Node and Node OS checkouts, Flutter packages in the local cache, Android Studio, Android SDK command line tools, emulator, API 35 Google Play ARM64 phone system image, NDK 28.2.13676358 and the [staging gateway prerequisites](../node-os/tools/fortiswire/README.md). Reserve emulator port 5584. Use an approved dedicated droplet with a verified SSH host key and the server package built by Node.
+
+```sh
+sh tool/fortiswire-android.sh "$DROPLET_IP" "$PINNED_HOSTS" "$SSH_IDENTITY" "$SERVER_PACKAGE"
+```
+
+Choose **Connect**, accept the Android VPN request on the disposable emulator, and wait for **HTTPS verified**. If the HTTPS request fails while the tunnel is open, choose **Retry HTTPS check** to repeat only the web request. Disconnect and connect again to verify a fresh tunnel. Press Enter in the terminal to finish, remove the gateway and close the emulator. The temporary gateway expires after about three minutes. On peer loss the service holds the TUN until disconnect. Following an authenticated session it attempts fresh DTLS connections with delays of 1, 2, 4 and 8 seconds. Each success resets the retry budget. A failed first session or exhausted retries leaves the route blocked until explicit disconnect. This applies only while the service lives. Process death, Android permission revocation and explicit disconnect can restore ordinary networking.
+
+In full-emulator mode, type `check` into the terminal after connecting. An independent APK under a separate Android UID checks for VPN transport and uses certificate-verified HTTPS to https://1.1.1.1/cdn-cgi/trace to compare the observed public address with the expected gateway. It receives only the expected public address. Type `steady` for five checks on the same authenticated session, separated by six-second pauses. Type `outage` to stop the temporary worker, require a timeout during the interruption, then verify automatic recovery on the same TUN interface. The staging helper stops on a failed assertion. The emulator speed limit makes this a connectivity test. Avoid drawing throughput conclusions from it.
+
+The launcher provisions a disposable client certificate for a signing key generated inside Android Keystore. Use a fresh FortisLab emulator with the matching Node OS harness. The workflow is restricted to Debug. Never provision a personal device or distribute the lab APK. Build the native library with `sh tool/build-android-wire.sh` before a standalone Flutter Debug build. Run `flutter test test/android_lab_test.dart` for consent, HTTPS and peer-loss state tests.
+
+## Isolated internet test
+
+On Apple Silicon, prepare the [local Node OS image](../node-os/tools/fortiswire/README.md) and run `./tool/fortiswire-internet.command`. Connect in the Debug app. **Internet path verified** means Flutter validated the certificate and received HTTP 200 from example.com through the isolated Linux client and Node OS gateway. Only the test request uses this path. Other applications and system DNS keep their normal routes. Disconnect or quit to finish.
+
+Run `FW_FLUTTER_TEST=1 ./tool/fortiswire-internet.command` for the automated test, including gateway loss. The default preview stays offline.
+
+## Private Linux test link
+
+From this folder run `./tool/fortiswire-lab.command` with Docker, Flutter and the sibling [Node lab prerequisites](../node/vpn/point/README.md). Open the normal macOS preview once first to initialise its sandbox. Select **Connect to peer**. The Debug dashboard waits for mutual certificate checks and an encrypted DNS response. Choose **Disconnect** to release the route, or **Quit** to stop the lab.
+
+Only the isolated Linux client routes 192.0.2.2. Your computer keeps its usual network and DNS. The lab has no internet exit. Each link expires after four minutes and the disposable containers after 30 minutes. The private mode accepts no pasted key. The permissive sample-key check belongs only to the offline Debug preview. Release ignores the control path.
+
+Run `FW_FLUTTER_TEST=1 sh vpn/point/linux-test.sh` from the sibling Node checkout for automated controller and dashboard tests.
+
+## Offline preview
+
+An offline Flutter prototype with sample nodes, country and city search, and a rotatable globe. Selecting a city or a globe marker opens its details. The connection button simulates a session. All node names, latencies, and connection status are local preview data.
+
+From this directory, run `flutter run -d macos`. Use `flutter build macos --release` to build the local macOS app.
+
+## Desktop tray
+
+- On macOS, click the shield in the menu bar to see connection status, Quick connect, a country grid, and window controls. Closing the window leaves the preview available from the menu bar. Use **Quit** to exit.
+- On Windows and Linux, the system tray uses a native menu with the same connection controls and country shortcuts. Windows can hide the main window on close and reopen it from the tray. Linux closes the app normally so a session with no tray host can still exit from the window.
+- Build on the matching host with `flutter build windows --release` or `flutter build linux --release`. Linux needs `libayatana-appindicator3-dev` (or a compatible AppIndicator development package) to build, and a panel with AppIndicator support to display the icon. Check the notification-area overflow on Windows if the icon is hidden.
+
+Quick connect selects the sample node with the lowest latency. A country shortcut selects the lowest-latency sample node in that country. The tray and dashboard reflect the same offline simulation.
+
+## FortisWire diagnostics
+
+Use `flutter run -d macos` or `flutter run -d linux` in debug mode with the sibling Node repository present. While disconnected, select a city and open **Advanced Connect** using the tune icon. Enter any disposable test key and choose **Connect preview**. The dashboard and tray should show a simulated connection. Use **Disconnect preview** to reset.
+
+The native desktop debug hook returns true for any sample including an empty value. The app clears the field after submission. Never enter real secrets. Keys stay local and the preview opens no network connection. A missing or incompatible library rejects the keyed request. Profile and release builds omit the test hook and field. The ordinary simulation button still works without a key.
+
+For native integration tests set `FORTISWIRE_PREVIEW_LIBRARY` and `FORTISWIRE_RELEASE_LIBRARY` to absolute paths of the debug and release libraries and run `flutter test`. Set `FORTISWIRE_TEST_LIBRARY` to either library for the codec test.
+
+The UI receives a `VpnService` at startup. The interface and sample implementation live in [lib/Service](lib/Service). Replace `PreviewVpnService` at the app entry point when implementing the real backend. See the [Flutter client plan](FLUTTER_CLIENT_PLAN.md) and [Node OS exit plan](NODE_OS_IMPROVE.md).
+
+The globe uses bundled land points derived from [Natural Earth 1:110m land polygons](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/).
+
+## Local Android test and renewal
+
+On Apple Silicon, run `sh tool/fortiswire-android.sh --local` with the [Node OS lab prerequisites](../node-os/tools/fortiswire/README.md). This launches a fresh emulator and provisions a disposable pinned identity without a password prompt. Android still requires VPN consent. Only the desktop debug preview accepts arbitrary sample keys. The test VPN has no anonymous public listener.
+
+After **Connect**, check the actual negotiated cipher and **HTTPS verified**. The app pauses status polling in the background. On resume it checks the native association again and discards old HTTPS results. The independent probe checks the VPN transport, configured resolver, IPv4 default, absence of an IPv6 unicast route on that VPN and the expected public exit. These checks do not cover every possible route or leak.
+
+Android requests a fresh pinned connection after 210 seconds or earlier under record pressure. The default local lab keeps the old association active while authenticating its successor on a separate protected socket. Only one worker may read the TUN at a time. The original staging path retains the VPN interface and waits 250 ms before a planned reconnect, consuming one recovery attempt. Network interruptions and application retries are possible. The gateway has to outlive the test, so use the local lab for the full interval. Enter **status** before and after to compare Android interface indices and gateway sessions. Use **revoke** and **restore** to exercise temporary denial. Press Enter to finish.
+
+Run `sh tool/test-native.sh` to build both native desktop variants and verify that only the debug library exports permissive sample-key authorization. Run `flutter test --no-pub` for widget and controller tests. The local internet launcher covers the live TUN cases separately.
+
+
+### Session details and disposable identity
+
+The Android screen reports elapsed time and inner bytes uploaded and downloaded for the current authenticated association. Totals reset on successful replacement. Control records, framing and encrypted transport overhead are excluded. Failed TUN writes are excluded from downloads. Updating the counters does not trigger an HTTPS request. The app rechecks on a new association or return to foreground.
+
+Both Android launchers use [DeviceIdentity](android/app/src/debug/kotlin/io/fortisnet/vpn/DeviceIdentity.kt). On a fresh emulator, the app generates a signing-only P-256 key. It verifies that Android returns no encoded private key and that the issued certificate matches the device public key. The [OpenSSL adapter](native/platform_key.hpp) receives the public point and calls Android for a SHA-256 ECDSA signature during each DTLS handshake. Only the handshake uses this callback. Packet encryption stays in native code.
+
+The launcher requests one activation after installing the profile. A separate Keystore HMAC key binds the public key, both leaf certificates, CA, endpoint, scope and three option markers. Verification runs before TUN creation and again for every worker. A changed profile cannot start a new session. This check does not protect traffic before Connect or after Disconnect. Recreate the disposable emulator if provisioning fails. A compromised app can still request signatures. The [Android Keystore documentation](https://developer.android.com/privacy-and-security/keystore) explains why physical hardware protection needs separate verification.
+
+Run `./gradlew :app:testDebugUnitTest` in `android` for retry, proof and profile tests. Run `sh tool/test-platform-key.sh` with OpenSSL 3 and pkg-config on the host for concurrent DTLS handshakes, denied signing, certificate mismatch and private export rejection. This test substitutes a software fixture for Android Keystore. Set `FW_SANITIZE=yes` to enable AddressSanitizer and UndefinedBehaviorSanitizer.
+
+For an end-to-end negative check, launch the disposable emulator with `FW_PUBLIC_TRANSPORT=yes sh tool/fortiswire-android.sh --local`, connect once and disconnect. Leave the app visible. In a second shell run `python3 -B tool/check-android-profile.py`. The script temporarily edits the lab profile, checks that each change prevents a connection and restores the original files. It reconnects, verifies HTTPS and disconnects. Run this after any uninterrupted stream check.
+
+## Local device enrollment and public IPv4 checks
+
+Run `FW_PUBLIC_TRANSPORT=yes sh tool/fortiswire-android.sh --local` for public IPv4 TCP and UDP in the disposable emulator. The normal launcher keeps the narrower DNS and HTTPS policy. Both modes reserve port 53 for 1.1.1.1 and block private and reserved destinations. IPv6 remains blocked. The broader profile applies to background apps too.
+
+[Enrollment.kt](android/app/src/debug/kotlin/io/fortisnet/vpn/Enrollment.kt) signs a fresh challenge and the device public key. The disposable issuer verifies the proof, issues a client certificate and pins that certificate on the gateway. The operator and adb channel are trusted. This proves key possession only. Account authorization, rotation and fleet revocation remain release requirements.
+
+After Connect, run the following from another terminal. The probe opens a TCP connection without sending an HTTP request. Expect TCP80_OK with public forwarding, TCP80_FAILED after entering revoke in the launcher, then TCP80_OK after restore and recovery. Check the VPN interface and gateway counters with status. The default profile should deny port 80.
+
+```sh
+adb -s emulator-5584 shell am force-stop io.fortisnet.probe
+adb -s emulator-5584 shell run-as io.fortisnet.probe rm -f files/result
+adb -s emulator-5584 shell am start -W -n io.fortisnet.probe/.Check --ez publicTcp true
+sleep 5
+adb -s emulator-5584 shell run-as io.fortisnet.probe cat files/result
+```
+
+## Direct Linux development client
+
+Inside a dedicated Linux network namespace with the sibling desktop agent, use `flutter run -d linux --dart-define=FORTISWIRE_CONTROL=/run/fortiswire/control`. The agent must already be configured for the desktop user's numeric UID and have a directly reachable peer, a dedicated resolver and no competing default route. Keep Flutter unprivileged. The direct path requires a Linux grant, finds fwpoint0, validates the lease and binds a fresh HTTPS connection to that address. The ordinary Mac relay path still uses the web socket. Neither path installs a system service. A normal workstation still needs route and DNS management, signing where applicable and recovery testing.
+
+For a non-DNS UDP check, replace `--ez publicTcp true` with `--ez publicUdp true`. This sends one NTP request to 162.159.200.123 on UDP 123. The probe requires a server reply with the matching random transmit field and the original VPN network. It never sets the clock. A successful exchange reports UDP123_OK. An outage should time out. A network that blocks NTP can also cause a timeout.
+
+## Android dual-stack renewal test
+
+From this checkout run the following with the sibling Node and Node OS sources.
+
+```sh
+FW_DUAL_STACK=yes FW_PUBLIC_TRANSPORT=yes sh tool/fortiswire-android.sh --local
+```
+
+Select **Connect** and accept the system prompt on FortisLab. Verify HTTPS and the IPv6 lab label. Type `stream6` in the launcher. Leave the emulator running for about four minutes. The probe checks both VPN defaults, the slot-one /128, a full-MTU UDP reply and a single TCP stream carrying random payloads. It fails on any mismatch or reconnection. The launcher also checks that a new gateway association appears during that stream, both interface indices stay fixed, the backend accepted exactly one stream and both IPv6 firewall counters advanced from zero.
+
+Only the lab backend receives IPv6 traffic. Public IPv4 forwarding follows the existing resolver and destination restrictions. The gateway transports both families over IPv4 DTLS with exit/2. A profile mismatch blocks traffic. The ordinary emulator and cloud staging profiles still block IPv6. This debug experiment does not install workstation routes or enable production IPv6.
+
+### Emulator resource sample
+
+With the VPN active on FortisLab, run `python3 -B tool/sample-android.py` in a separate terminal. It reads six consecutive five-second intervals from the VPN process. The CPU column divides the app's user and system ticks by its reported clock frequency and elapsed host monotonic time. One busy core is 100%. The memory columns reproduce Android's total PSS, RSS and swap PSS. Keep the swap measurement with the others when reporting results. A change of process identity invalidates the sample. The readings exclude the separate probe application and gateway. They describe the debug emulator workload and cannot estimate phone battery use.

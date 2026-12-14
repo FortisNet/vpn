@@ -1,0 +1,281 @@
+import 'dart:ui' show AppLifecycleState;
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fortis_vpn/android_lab.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('fortiswire/android');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  String status = 'down';
+  String scope = 'app';
+  setUp(() {
+    status = 'down';
+    scope = 'app';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return scope;
+      if (call.method == 'connect') status = 'permission';
+      if (call.method == 'disconnect') status = 'down';
+      return status;
+    });
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  testWidgets('dual profile describes IPv6 as isolated', (tester) async {
+    scope = 'dual';
+    await tester.pumpWidget(const AndroidLab());
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('IPv6 is limited to the isolated test server'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Public IPv4 TCP and UDP'), findsOneWidget);
+    expect(find.text('Android  ·  Full emulator'), findsOneWidget);
+  });
+
+  testWidgets('public transport accurately labels emulator scope', (
+    tester,
+  ) async {
+    scope = 'public';
+    await tester.pumpWidget(const AndroidLab());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Public IPv4 TCP and UDP'), findsOneWidget);
+    expect(find.textContaining('Only DNS'), findsNothing);
+  });
+
+  testWidgets(
+    'consent and native readiness alone never report verified HTTPS',
+    (tester) async {
+      var probes = 0;
+      await tester.pumpWidget(
+        AndroidLab(
+          probe: () async {
+            probes++;
+            return false;
+          },
+        ),
+      );
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for Android permission'), findsOneWidget);
+      status = 'denied';
+      await tester.pump(const Duration(milliseconds: 550));
+      await tester.pump();
+      expect(find.text('VPN permission denied'), findsOneWidget);
+      expect(probes, 0);
+      status = 'active';
+      await tester.pump(const Duration(milliseconds: 550));
+      await tester.pump();
+      expect(probes, 1);
+      expect(find.text('Tunnel open · HTTPS failed'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'peer loss invalidates a late HTTP result until explicit disconnect',
+    (tester) async {
+      final result = Completer<bool>();
+      status = 'active';
+      await tester.pumpWidget(AndroidLab(probe: () => result.future));
+      await tester.pump();
+      expect(find.text('Checking example.com…'), findsOneWidget);
+      status = 'blocked';
+      await tester.pump(const Duration(milliseconds: 550));
+      result.complete(true);
+      await tester.pump();
+      expect(find.text('Gateway lost · Traffic blocked'), findsOneWidget);
+      expect(find.text('HTTPS verified'), findsNothing);
+      await tester.tap(find.text('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnected'), findsOneWidget);
+    },
+  );
+
+  testWidgets('full emulator must recheck HTTPS after a reconnect', (
+    tester,
+  ) async {
+    var probes = 0;
+    status = 'active';
+    scope = 'device';
+    await tester.pumpWidget(AndroidLab(probe: () async => ++probes == 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Android  ·  Full emulator'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsOneWidget);
+    status = 'reconnecting';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pump();
+    expect(find.text('Reconnecting · Traffic blocked'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
+    status = 'active';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pump();
+    expect(probes, 2);
+    expect(find.text('Tunnel open · HTTPS failed'), findsOneWidget);
+  });
+
+  testWidgets('a missed reconnect cannot reuse an earlier HTTPS result', (
+    tester,
+  ) async {
+    var probes = 0;
+    status = 'active/7';
+    await tester.pumpWidget(AndroidLab(probe: () async => ++probes == 1));
+    await tester.pumpAndSettle();
+    expect(find.text('HTTPS verified'), findsOneWidget);
+    status = 'active/8';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pump();
+    expect(find.text('HTTPS verified'), findsNothing);
+    expect(probes, 2);
+  });
+
+  testWidgets('retrying HTTPS preserves the authenticated association', (
+    tester,
+  ) async {
+    var probes = 0;
+    status = 'active/1';
+    await tester.pumpWidget(AndroidLab(probe: () async => ++probes == 2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retry HTTPS check'));
+    await tester.pumpAndSettle();
+    expect(probes, 2);
+    expect(status, 'active/1');
+    expect(find.text('Retry HTTPS check'), findsNothing);
+    expect(find.text('HTTPS verified'), findsOneWidget);
+  });
+
+  testWidgets('background pauses polling and resume requires fresh proof', (
+    tester,
+  ) async {
+    var polls = 0;
+    var checks = 0;
+    status = 'active/1/aes128';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return scope;
+      polls++;
+      return status;
+    });
+    await tester.pumpWidget(AndroidLab(probe: () async => ++checks == 1));
+    await tester.pumpAndSettle();
+    expect(find.text('AES-128-GCM'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    final baseline = polls;
+    status = 'active/2/chacha';
+    await tester.pump(const Duration(seconds: 20));
+    expect(polls, baseline);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('ChaCha20-Poly1305'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
+    expect(checks, 2);
+  });
+
+  testWidgets('pending status cannot swallow disconnect', (tester) async {
+    status = 'active/1/aes128';
+    await tester.pumpWidget(AndroidLab(probe: () async => true));
+    await tester.pumpAndSettle();
+    final slow = Completer<String>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'disconnect') return status = 'down';
+      if (status == 'down') return status;
+      return slow.future;
+    });
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.tap(find.text('Disconnect'));
+    slow.complete(status);
+    await tester.pumpAndSettle();
+    expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
+  });
+
+  testWidgets('unknown suite invalidates the previous proof', (tester) async {
+    status = 'active/1/chacha';
+    await tester.pumpWidget(AndroidLab(probe: () async => true));
+    await tester.pumpAndSettle();
+    status = 'active/2/unknown';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pump();
+    expect(find.text('VPN status unavailable'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
+    expect(find.text('ChaCha20-Poly1305'), findsNothing);
+  });
+
+  testWidgets('disconnect survives a stalled status and suspension', (
+    tester,
+  ) async {
+    status = 'active/3/chacha';
+    await tester.pumpWidget(AndroidLab(probe: () async => true));
+    await tester.pumpAndSettle();
+    final slow = Completer<String>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'disconnect') return status = 'down';
+      if (status == 'down') return status;
+      return slow.future;
+    });
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.tap(find.text('Disconnect'));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 4));
+    expect(status, 'down');
+    slow.complete('active/3/chacha');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
+  });
+
+  testWidgets('missing profile instructions persist until retry', (
+    tester,
+  ) async {
+    var provisioned = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return scope;
+      if (call.method == 'connect') {
+        if (!provisioned) throw PlatformException(code: 'missing_profile');
+        status = 'opening';
+      }
+      return status;
+    });
+    await tester.pumpWidget(const AndroidLab());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Connect'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('Start the staging launcher first'), findsOneWidget);
+    provisioned = true;
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Authenticating gateway…'), findsOneWidget);
+  });
+
+  testWidgets('usage updates without repeated probes and resets on renewal', (
+    tester,
+  ) async {
+    status = 'active/10/aes128/59/1024/1048576';
+    var probes = 0;
+    await tester.pumpWidget(AndroidLab(probe: () async => ++probes == 1));
+    await tester.pumpAndSettle();
+    expect(find.text('1.0 MiB'), findsOneWidget);
+    expect(find.text('1.0 KiB'), findsOneWidget);
+    status = 'active/10/aes128/60/2048/1048576';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pump();
+    expect(find.text('1:00'), findsOneWidget);
+    expect(find.text('2.0 KiB'), findsOneWidget);
+    expect(probes, 1);
+    status = 'active/11/chacha/0/0/0';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pump();
+    expect(probes, 2);
+    expect(find.text('HTTPS verified'), findsNothing);
+    expect(find.text('0 B'), findsNWidgets(2));
+    status = 'active/11/chacha/1/-1/0';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pump();
+    expect(find.text('VPN status unavailable'), findsOneWidget);
+    expect(find.text('Downloaded'), findsNothing);
+  });
+}

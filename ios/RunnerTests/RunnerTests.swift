@@ -1,0 +1,133 @@
+import NetworkExtension
+import Foundation
+import Testing
+@testable import Runner
+
+struct RunnerTests {
+  @Test func packagedTunnelMatchesManager() throws {
+    let app = Bundle.main
+    #expect(app.bundleIdentifier == "io.fortisnet.vpn")
+    let plugins = try #require(app.builtInPlugInsURL)
+    let provider = try #require(Bundle(url: plugins.appendingPathComponent("PacketTunnel.appex")))
+    #expect(provider.bundleIdentifier == TunnelManager.providerID)
+    let configuration = try #require(provider.infoDictionary?["NSExtension"] as? [String: String])
+    #expect(configuration["NSExtensionPointIdentifier"] == "com.apple.networkextension.packet-tunnel")
+    #expect(configuration["NSExtensionPrincipalClass"] == "PacketTunnel.PacketTunnelProvider")
+    for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+      let appValue = try #require(app.infoDictionary?[key] as? String)
+      #expect(provider.infoDictionary?[key] as? String == appValue)
+    }
+  }
+}
+
+extension RunnerTests {
+  @Test func authenticationOrder() throws {
+    for suite: UInt8 in [65, 67] {
+      var gate = TunnelPolicy(slot: 1)
+      #expect(throws: WireError.self) { _ = try gate.receive(82) }
+      let results = try [80, 1, 0, 82, 78].enumerated().map { index, value in
+        try gate.receive(index == 2 ? suite : UInt8(value))
+      }
+      #expect(results == [.wait, .grant, .wait, .activate, .renew])
+      #expect(throws: WireError.self) { _ = try gate.receive(82) }
+    }
+    var wrong = TunnelPolicy(slot: 1)
+    _ = try wrong.receive(80)
+    #expect(throws: WireError.self) { _ = try wrong.receive(2) }
+  }
+
+  @Test func boundedRetries() {
+    var policy = RetryBudget()
+    let initial = policy.next(renewing: false)
+    #expect(initial == nil)
+    policy.authenticated()
+    let delays = (0...4).map { _ in policy.next(renewing: false) }
+    #expect(delays == [1, 2, 4, 8, nil])
+    policy.authenticated()
+    let refresh = policy.next(renewing: true)
+    #expect(refresh == 0.25)
+  }
+
+  @Test func packetFamiliesAndRoutes() {
+    let profile = Profile(challenge: Data(), gateway: "10.0.0.1", slot: 32, dual: false,
+                          ca: Data(), client: Data(), server: Data())
+    let settings = TunnelPolicy.settings(profile)
+    #expect(profile.port == 41233)
+    #expect(settings.ipv4Settings?.addresses == ["192.0.2.33"])
+    #expect(settings.ipv6Settings?.addresses == ["fd46:5700:20::1"])
+    #expect(settings.ipv4Settings?.includedRoutes?.first?.destinationSubnetMask == "0.0.0.0")
+    #expect(settings.ipv6Settings?.includedRoutes?.first?.destinationNetworkPrefixLength == 0)
+    #expect(settings.dnsSettings?.servers == ["1.1.1.1"])
+    #expect(settings.dnsSettings?.matchDomains == [""])
+    let v6 = Data(repeating: 0x60, count: 1420)
+    #expect(TunnelPolicy.family(v6, dual: false) == nil)
+    #expect(TunnelPolicy.family(v6, dual: true) == AF_INET6)
+    #expect(TunnelPolicy.family(v6 + Data([0]), dual: true) == nil)
+    #expect(TunnelPolicy.family(Data(repeating: 0x45, count: 20), dual: false) == AF_INET)
+    #expect(TunnelPolicy.family(Data(), dual: false) == nil)
+  }
+}
+
+extension RunnerTests {
+  @Test func staleFlowCallbacksDoNotCrossSessions() throws {
+    var gate = ReadGate()
+    let inactive = gate.begin()
+    #expect(inactive == nil)
+    gate.activate(dual: true)
+    let oldToken = gate.begin()
+    let old = try #require(oldToken)
+    gate.suspend()
+    gate.activate(dual: false)
+    let overlapping = gate.begin()
+    #expect(overlapping == nil)
+    let stale = gate.accept(old)
+    #expect(stale == nil)
+    let nextToken = gate.begin()
+    let next = try #require(nextToken)
+    let duplicate = gate.accept(old)
+    #expect(duplicate == nil)
+    let current = gate.accept(next)
+    #expect(current == false)
+    let pendingToken = gate.begin()
+    let pending = try #require(pendingToken)
+    gate.suspend()
+    let stopped = gate.accept(pending)
+    #expect(stopped == nil)
+  }
+}
+
+extension RunnerTests {
+  @Test func datagramsRetainBoundariesAndRejectMismatchedFamilies() throws {
+    var pair = [Int32](repeating: -1, count: 2)
+    guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else { throw WireError.transport }
+    defer { pair.forEach { close($0) } }
+    for fd in pair {
+      guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw WireError.transport }
+    }
+    let v4 = Data(repeating: 0x45, count: 1420), v6 = Data(repeating: 0x60, count: 80)
+    let ipv4 = NSNumber(value: AF_INET), ipv6 = NSNumber(value: AF_INET6)
+    try PacketBridge.send([v4, v6, v4, v6], families: [ipv4, ipv4, ipv6, ipv6], dual: true, to: pair[0])
+    var deliveries = 0
+    try PacketBridge.receive(from: pair[1], dual: true, ready: true) { packets, families in
+      deliveries += 1
+      #expect(packets == [v4, v6])
+      #expect(families == [ipv4, ipv6])
+      return true
+    }
+    #expect(deliveries == 1)
+    try PacketBridge.send([v4], families: [ipv4], dual: false, to: pair[1])
+    try PacketBridge.receive(from: pair[0], dual: false, ready: false) { _, _ in
+      Issue.record("Packet delivered before authenticated startup")
+      return false
+    }
+    try PacketBridge.send([v6], families: [ipv6], dual: true, to: pair[1])
+    try PacketBridge.receive(from: pair[0], dual: false, ready: true) { _, _ in
+      Issue.record("IPv6 reached IPv4-only profile")
+      return false
+    }
+    try PacketBridge.send([v4], families: [ipv4], dual: false, to: pair[1])
+    #expect(throws: WireError.self) {
+      try PacketBridge.receive(from: pair[0], dual: false, ready: true) { _, _ in false }
+    }
+  }
+}
