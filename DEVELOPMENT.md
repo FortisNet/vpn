@@ -88,9 +88,17 @@ On Apple Silicon, run `sh tool/fortiswire-android.sh --local` with the [Node OS 
 
 After **Connect**, check the actual negotiated cipher and **HTTPS verified**. The app pauses status polling in the background. On resume it checks the native association again and discards old HTTPS results. The independent probe checks the VPN transport, configured resolver, IPv4 default, absence of an IPv6 unicast route on that VPN and the expected public exit. These checks do not cover every possible route or leak.
 
-After a successful connection the service monitors validated, non-VPN internet networks. When the last observed network disappears it holds the next scheduled retry until a validated network returns. Multiple callbacks cannot trigger extra attempts. Disconnect discards a pending retry. An initial authentication failure still requires user action. The gateway continues to enforce its configured source address.
+After a successful connection the service monitors validated, non-VPN internet networks. When the last observed network disappears it holds the next scheduled retry until a validated network returns. Multiple callbacks cannot trigger extra attempts. Disconnect discards a pending retry. An initial authentication failure still requires user action. The gateway enforces its per-slot source policy on each connection.
 
 With `FW_PUBLIC_TRANSPORT=yes sh tool/fortiswire-android.sh --local`, enter **outage** after HTTPS succeeds. The launcher puts only the disposable emulator in airplane mode for 50 seconds, beyond the retry window. An independent probe must report TCP80_OK, TCP80_FAILED and TCP80_OK on the same tun0 index. The gateway must record a new admission before the final probe. This tests restored connectivity through the local relay. It does not test an outer IP change at a managed gateway.
+
+For the managed roaming test, use the following command with matching sibling checkouts.
+
+```sh
+FW_ROAM_TEST=dynamic FW_MANAGED_TEST=1 FW_PUBLIC_TRANSPORT=yes sh tool/fortiswire-android.sh --local
+```
+
+Connect in the disposable emulator within three minutes. The lab grants the Android Keystore certificate to a managed roaming slot. During a 50-second outage it switches the encrypted relay to a second address in the isolated Docker subnet. The harness checks the connected UDP peer before and after, an independent app's TCP access on the same TUN, the alternate firewall counter and route removal after revocation. The test exits automatically. It uses a debug enrollment fixture and a private firewall. Physical handovers and managed HTTPS enrollment require separate tests.
 
 Android requests a fresh pinned connection after 210 seconds or earlier under record pressure. The default local lab keeps the old association active while authenticating its successor on a separate protected socket. Only one worker may read the TUN at a time. The original staging path retains the VPN interface and waits 250 ms before a planned reconnect, consuming one recovery attempt. Network interruptions and application retries are possible. The gateway has to outlive the test, so use the local lab for the full interval. Enter **status** before and after to compare Android interface indices and gateway sessions. Use **revoke** and **restore** to exercise temporary denial. Press Enter to finish.
 
