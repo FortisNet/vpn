@@ -3,6 +3,10 @@ package io.fortisnet.vpn
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.SystemClock
@@ -37,6 +41,28 @@ class FortisService : VpnService() {
     private val channels = mutableSetOf<ParcelFileDescriptor>()
     @Volatile private var generation = 0
     private val handler = Handler(Looper.getMainLooper())
+
+    private var stopWatching: (() -> Unit)? = null
+    private var transport = TransportGate<Network>()
+
+    private fun watchTransport() {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val gate = TransportGate<Network>()
+        transport = gate
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                gate.update(network, caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+            }
+
+            override fun onLost(network: Network) = gate.update(network, false)
+        }
+        manager.registerNetworkCallback(request, callback, handler)
+        stopWatching = { manager.unregisterNetworkCallback(callback) }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "disconnect") {
@@ -74,6 +100,7 @@ class FortisService : VpnService() {
             }
             if (!full) builder.addAllowedApplication(packageName)
             if (full && Build.VERSION.SDK_INT >= 29) builder.setMetered(true)
+            watchTransport()
             val device = checkNotNull(builder.establish())
             tun = device
             startWorker(device, target, RetryPolicy())
@@ -211,7 +238,9 @@ class FortisService : VpnService() {
                         val delay = policy.nextDelay(renewal)
                         state = if (delay == null) "blocked" else "reconnecting"
                         if (delay != null) handler.postDelayed({
-                            if (session == generation) startWorker(device, target, policy)
+                            if (session == generation) transport.retry {
+                                if (session == generation) startWorker(device, target, policy)
+                            }
                         }, delay)
                     }
                 }
@@ -221,6 +250,9 @@ class FortisService : VpnService() {
 
     private fun releaseTunnel() {
         generation++
+        transport.close()
+        runCatching { stopWatching?.invoke() }
+        stopWatching = null
         handler.removeCallbacksAndMessages(null)
         synchronized(channels) {
             channels.forEach { runCatching { Os.shutdown(it.fileDescriptor, OsConstants.SHUT_RDWR) } }

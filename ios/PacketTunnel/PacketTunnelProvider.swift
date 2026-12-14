@@ -1,3 +1,4 @@
+import Network
 import NetworkExtension
 
 // One packet socket per association. Closing an old socket discards its queued
@@ -56,6 +57,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private var startReply: ((Error?) -> Void)?
   private var refresh: Task<Void, Never>?
   private var profileID: String?
+  private var monitor: NWPathMonitor?
+  private var transport = TransportGate()
   private var retry = RetryBudget()
   private var generation = 0
   private var reads = ReadGate()
@@ -72,6 +75,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
       self.profileID = id
       self.startReply = completionHandler
       self.retry = RetryBudget()
+      self.transport = TransportGate()
+      let epoch = self.generation
+      let monitor = NWPathMonitor()
+      self.monitor = monitor
+      monitor.pathUpdateHandler = { [weak self] path in
+        guard let self, self.generation == epoch else { return }
+        // A path requiring a connection can become usable by dialing.
+        if self.transport.update(available: path.status != .unsatisfied) {
+          self.connect()
+        }
+      }
+      monitor.start(queue: self.queue)
       self.connect()
     }
   }
@@ -205,7 +220,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     reasserting = true
     let epoch = generation
     queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-      guard let self, self.generation == epoch else { return }
+      guard let self, self.generation == epoch, self.transport.shouldRetryNow() else { return }
       self.connect()
     }
   }
@@ -219,6 +234,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   private func terminate(_ error: Error, stopping: Bool = false) {
+    monitor?.cancel()
+    monitor = nil
     refresh?.cancel()
     refresh = nil
     generation += 1

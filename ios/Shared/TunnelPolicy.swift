@@ -52,6 +52,27 @@ struct TunnelPolicy {
   }
 }
 
+// Defer only an already scheduled retry. Path changes never initiate
+// admission on their own or replenish the authentication budget.
+struct TransportGate {
+  private var observed = false
+  private var offline = false
+  private var pending = false
+
+  mutating func update(available: Bool) -> Bool {
+    if available { observed = true }
+    offline = observed && !available
+    guard available && pending else { return false }
+    pending = false
+    return true
+  }
+
+  mutating func shouldRetryNow() -> Bool {
+    pending = offline
+    return !offline
+  }
+}
+
 struct RetryBudget {
   private var remaining = 0
   mutating func authenticated() { remaining = 4 }

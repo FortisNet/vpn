@@ -48,6 +48,18 @@ extension RunnerTests {
     #expect(refresh == 0.25)
   }
 
+  @Test func transportResumesOnlyPendingRetry() {
+    var gate = TransportGate()
+    let decisions = [
+      gate.update(available: false), gate.shouldRetryNow(),
+      gate.update(available: true), gate.update(available: false),
+      gate.shouldRetryNow(), gate.update(available: false),
+      gate.update(available: true), gate.update(available: true),
+      gate.shouldRetryNow()
+    ]
+    #expect(decisions == [false, true, false, false, false, false, true, false, true])
+  }
+
   @Test func packetFamiliesAndRoutes() {
     let profile = Profile(challenge: Data(), gateway: "10.0.0.1", slot: 32, dual: false,
                           ca: Data(), client: Data(), server: Data())
