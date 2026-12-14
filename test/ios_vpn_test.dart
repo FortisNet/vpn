@@ -13,6 +13,37 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   testWidgets(
+    'device fingerprint is explicit, bounded and cleared on background',
+    (tester) async {
+      final digest = 'ab' * 32;
+      var slot = 32;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async =>
+            call.method == 'revocationID' ? '$slot $digest' : 'disconnected',
+      );
+      await tester.pumpWidget(const IosVpnApp());
+      await tester.tap(find.text('Check iOS VPN status'));
+      await tester.pumpAndSettle();
+      expect(find.text(digest), findsNothing);
+      await tester.tap(find.text('Show device ID for revocation'));
+      await tester.pumpAndSettle();
+      expect(find.text(digest), findsOneWidget);
+      expect(find.textContaining('Slot 32.'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(find.text(digest), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      slot = 33;
+      await tester.tap(find.text('Show device ID for revocation'));
+      await tester.pumpAndSettle();
+      expect(find.text(digest), findsNothing);
+      expect(find.text('Connect'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'iOS only queries status on request and never claims protection',
     (tester) async {
       final calls = <String>[];

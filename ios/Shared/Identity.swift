@@ -24,6 +24,11 @@ struct Profile: Codable {
   let client: Data
   let server: Data
 
+  var revocationID: String {
+    let digest = SHA256.hash(data: client).map { String(format: "%02x", $0) }.joined()
+    return "\(slot) \(digest)"
+  }
+
   var port: Int32 { 41201 + Int32(slot) }
   var address: String { "192.0.2.\(slot == 1 ? 1 : slot + 1)" }
   var address6: String { "fd46:5700:\(String(slot, radix: 16))::1" }

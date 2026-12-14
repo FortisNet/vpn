@@ -19,4 +19,7 @@ for mode in auto chacha; do
   swiftc -import-objc-header tool/ios/Loopback.h ios/Shared/Identity.swift tool/ios/main.swift \
     "$tmp/"*.o -lc++ $(pkg-config --libs openssl) -o "$tmp/check"
   (cd "$tmp/$mode"; "$tmp/check" "$root/tool/ios-enroll.py")
+  mkdir -m 700 "$tmp/$mode-managed"
+  (cd "$tmp/$mode-managed"; sh "$root/../node/vpn/tests/credentials.sh"
+    "$tmp/check" "$root/tool/ios/managed.py")
 done

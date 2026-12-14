@@ -13,7 +13,7 @@ final class TunnelManager {
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
-    guard ["status", "request", "install", "connect", "disconnect", "forget"].contains(call.method) else {
+    guard ["status", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -71,7 +71,9 @@ final class TunnelManager {
       }
       self.work.async {
         do {
-          if call.method == "connect" {
+          if call.method == "revocationID" {
+            finish(try Identity.current().0.revocationID)
+          } else if call.method == "connect" {
             let (profile, _, id) = try Identity.current()
             DispatchQueue.main.async {
               self.connect(existing ?? NETunnelProviderManager(), profile, id, finish)

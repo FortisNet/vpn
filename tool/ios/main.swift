@@ -26,6 +26,10 @@ func test() throws {
   try run(["issue", "--gateway", "127.0.0.1", "--dual"])
   let signed: SignedProfile = try decode("profile.json")
   let profile = try signed.verified(invite, device: device)
+  if FileManager.default.fileExists(atPath: "revocation-id") {
+    let expected = try String(contentsOfFile: "revocation-id", encoding: .utf8)
+    precondition(profile.revocationID == expected && !profile.dual)
+  }
   rejected { _ = try signed.verified(invite, device: Data()) }
   rejected { _ = try signed.verified(Invitation(challenge: Data(repeating: 0, count: 32), issuer: invite.issuer), device: device) }
   rejected { _ = try SignedProfile(body: signed.body + Data([0]), signature: signed.signature).verified(invite, device: device) }

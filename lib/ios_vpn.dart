@@ -13,7 +13,7 @@ class IosVpnApp extends StatefulWidget {
 class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   static const channel = MethodChannel('fortiswire/ios');
   final input = TextEditingController();
-  String? message, proof;
+  String? message, proof, revocationID;
   bool pending = false, foreground = true, active = false, observed = false;
   Timer? timer;
   int generation = 0;
@@ -35,6 +35,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         input.clear();
         proof = null;
         message = null;
+        revocationID = null;
         active = false;
         observed = false;
       });
@@ -85,6 +86,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     final enrollment = action == 'request' || action == 'install';
     setState(() {
       pending = true;
+      revocationID = null;
       if (enrollment || action == 'forget') proof = null;
       if (action == 'forget') {
         input.clear();
@@ -107,6 +109,19 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     }
     setState(() {
       pending = false;
+      if (action == 'revocationID') {
+        final match = RegExp(r'^([1-9]|[12][0-9]|3[0-2]) ([0-9a-f]{64})$')
+            .firstMatch(value ?? '');
+        if (match == null) {
+          message = 'Unable to verify this device profile.';
+          observed = false;
+        } else {
+          revocationID = match[2];
+          message =
+              'Slot ${match[1]}. Share this certificate fingerprint only with your operator to revoke this device.';
+        }
+        return;
+      }
       if (action == 'request' && value?.startsWith('{') == true) {
         proof = value;
         input.clear();
@@ -191,6 +206,12 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
                 if (message != null)
                   Text(message!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
+                if (revocationID != null) SelectableText(revocationID!),
+                if (observed && !active)
+                  TextButton(
+                    onPressed: pending ? null : () => run('revocationID'),
+                    child: const Text('Show device ID for revocation'),
+                  ),
                 if (observed)
                   FilledButton(
                     onPressed: pending

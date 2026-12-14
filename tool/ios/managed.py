@@ -1,0 +1,29 @@
+"""Drive the operator issuer with the actual Swift proof in a disposable test."""
+import json
+from pathlib import Path
+import sqlite3
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "node-os/tools/fortiswire"))
+from enrollment import Authority, require
+
+
+def grant(message):
+    header, pem = message.split(b"\n", 1)
+    require(header.startswith(b"grant 1 "))
+    Path("client-1.pem").write_bytes(pem)
+    Path("revocation-id").write_bytes(header.removeprefix(b"grant "))
+    return b"ok " + header + b"\n"
+
+
+authority = Authority(sqlite3.connect("state.sqlite3"), grant)
+if sys.argv[1] == "invite":
+    Path("accounts.json").write_text(json.dumps(dict(gateway="127.0.0.1", slots={"1": "apple"})))
+    invite = authority.handle("apple", dict(action="invite", slot=1))
+    Path("invite.json").write_text(json.dumps(invite))
+else:
+    require(sys.argv[1] == "issue")
+    proof = json.loads(Path("proof.json").read_bytes())
+    envelope = authority.handle("apple", dict(action="issue", slot=1, **proof))
+    Path("profile.json").write_text(json.dumps(envelope))
