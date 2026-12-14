@@ -6,6 +6,14 @@ Run commands from the Flutter project root unless a section names another checko
 
 The Android and iOS app identifier is `io.fortisnet.vpn`. The Android client remains debug-only. The [iOS development client](ios/README.md) uses operator enrollment, a Secure Enclave signing key and an embedded FortisWire packet tunnel. Physical iPhone routing is still unverified. The macOS desktop preview has a separate identity.
 
+## Managed mobile enrollment
+
+The [mobile service guide](../node-os/docs/fortiswire-mobile-enrollment.md) explains provisioning, activation, rotation and recovery. An authenticated operator issues a short-lived app invitation. Use **Device enrollment** → **Enroll this device** on a disconnected, unprovisioned client. The app does not connect until requested. The fixed HTTPS endpoint requires separate provisioning. The emulator harness below still uses disposable file provisioning.
+
+Android stores its signing and authentication keys under dedicated Keystore aliases. It authenticates the local profile record before loading it. A worker writes only public certificates to a temporary private directory and removes it after use. The signed slot controls the TUN address, gateway port and lease check. While reconnecting, the enrollment HTTPS request uses a validated underlying network. The app displays this exception before enrollment. The managed IPv4 path blocks IPv6. Keep release variants disabled pending physical-device qualification.
+
+Run `sh tool/build-android-wire.sh` after native changes. From the android directory, run `./gradlew :app:testDebugUnitTest` with the sibling checkouts, Python 3 and OpenSSL 3 available. The JVM test generates a fresh EC key and exchanges real signed profiles with the issuer. The Android emulator run covers the JNI worker and Keystore using the lab launcher. Neither test exercises a deployed HTTPS origin.
+
 ## Android VPN staging test
 
 On Apple Silicon, use the dedicated test droplet and a fresh Android emulator. The app is ARM64 Debug only. It uses a foreground Android VpnService, a protected outer UDP socket and a native C++ worker. The Flutter UI sends lifecycle commands over a method channel. The launcher provisions full routing on the disposable emulator. The app verifies HTTPS to example.com after mutual DTLS authentication. Android installs an IPv4 default route and DNS 1.1.1.1, and blocks IPv6. The staging firewall forwards only public TCP 443 and UDP DNS to 1.1.1.1. Background emulator apps can consume droplet bandwidth. The launcher caps emulator network speed at 3072 kbit/s per direction. The Debug service defaults to app-only routing without an explicit emulator profile. Set `FW_ANDROID_SCOPE=app` to use the app-only launcher mode.

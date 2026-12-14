@@ -54,6 +54,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private let queue = DispatchQueue(label: "io.fortisnet.vpn.flow")
   private var session: Session?
   private var startReply: ((Error?) -> Void)?
+  private var refresh: Task<Void, Never>?
   private var profileID: String?
   private var retry = RetryBudget()
   private var generation = 0
@@ -76,6 +77,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   private func connect() {
+    do {
+      guard let id = profileID, let (old, invite, key) = try Identity.renewal(id) else {
+        openSession()
+        return
+      }
+      let epoch = generation
+      refresh = Task { [weak self] in
+        let updated = try? await DeviceExchange.fetch(invite, key)
+        guard let self else { return }
+        self.queue.async {
+          guard self.generation == epoch, self.profileID == id else { return }
+          self.refresh = nil
+          do {
+            if let updated { try Identity.replace(old, with: updated) }
+            // An unavailable issuer need not interrupt an unexpired, still-pinned session.
+            self.openSession()
+          } catch { self.reject(error) }
+        }
+      }
+    } catch { reject(error) }
+  }
+
+  private func openSession() {
     do {
       let (profile, key, id) = try Identity.current()
       guard id == profileID, profile.gateway == protocolConfiguration.serverAddress else { throw WireError.profile }
@@ -195,6 +219,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   private func terminate(_ error: Error, stopping: Bool = false) {
+    refresh?.cancel()
+    refresh = nil
     generation += 1
     reads.suspend()
     session?.cancel()

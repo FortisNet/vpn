@@ -22,7 +22,8 @@ func test() throws {
   let invite: Invitation = try decode("invite.json")
   let device = try Identity.point(key)
   let proof = try Identity.proof(invite, key: key)
-  try JSONEncoder().encode(proof).write(to: URL(fileURLWithPath: "proof.json"))
+  let data = try invite.host == nil ? JSONEncoder().encode(proof) : DeviceExchange.payload(invite, key)
+  try data.write(to: URL(fileURLWithPath: "proof.json"))
   try run(["issue", "--gateway", "127.0.0.1", "--dual"])
   let signed: SignedProfile = try decode("profile.json")
   let profile = try signed.verified(invite, device: device)
@@ -56,7 +57,29 @@ func test() throws {
   }
   precondition(deleted == ["current", "pending", "key"])
   rejected { try Identity.forget { _ in errSecInteractionNotAllowed } }
-  let dir = try profile.credentials()
+  var current = profile
+  if invite.host != nil {
+    let old = try DeviceExchange.validated(Data(contentsOf: URL(fileURLWithPath: "profile.json")), invite, device)
+    var bad = invite
+    bad.host = "untrusted.example"
+    rejected { _ = try DeviceExchange.payload(bad, key) }
+    let due = Date(timeIntervalSince1970: Double(profile.renewAfter!))
+    let early = try DeviceExchange.next(old, profile, now: due.addingTimeInterval(-1))
+    precondition(early == nil)
+    let next = try DeviceExchange.next(old, profile, now: due)!
+    try DeviceExchange.payload(next, key).write(to: URL(fileURLWithPath: "proof.json"))
+    try run(["renew"])
+    let bytes = try Data(contentsOf: URL(fileURLWithPath: "profile.json"))
+    rejected { _ = try DeviceExchange.validated(bytes, invite, device) }
+    let updated = try DeviceExchange.validated(bytes, next, device)
+    let rotated = try DeviceExchange.rotation(old, updated, device)
+    precondition(rotated.configurationID == old.configurationID)
+    current = try rotated.signed.verified(next, device: device)
+    let expected = try String(contentsOfFile: "revocation-id", encoding: .utf8)
+    precondition(current.revocationID == expected && current.client != profile.client)
+    print("Device proof, renewal boundary, replacement pin and stable VPN configuration passed")
+  }
+  let dir = try current.credentials()
   defer { try? FileManager.default.removeItem(at: dir) }
   precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("client.key").path))
   testWire(key, dir.path, 0)

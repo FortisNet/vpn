@@ -114,6 +114,34 @@ void main() {
     },
   );
 
+  testWidgets(
+    'online enrollment clears the invitation and never auto-connects',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        expect(call.arguments, 'private invitation');
+        return calls.length == 1 ? 'enrollmentFailed' : 'installed';
+      });
+      await tester.pumpWidget(const IosVpnApp());
+      await tester.tap(find.text('Device enrollment'));
+      await tester.pumpAndSettle();
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await tester.enterText(find.byType(TextField), 'private invitation');
+        await tester.ensureVisible(find.text('Enroll this device'));
+        await tester.tap(find.text('Enroll this device'));
+        await tester.pumpAndSettle();
+        expect(find.text('private invitation'), findsNothing);
+        if (attempt == 0) {
+          expect(find.textContaining('could not be confirmed'), findsOneWidget);
+          expect(find.text('Connect'), findsNothing);
+        }
+      }
+      expect(calls, ['enroll', 'enroll']);
+      expect(find.text('Connect'), findsOneWidget);
+    },
+  );
+
   testWidgets('operator enrollment does not start a connection', (
     tester,
   ) async {

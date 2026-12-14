@@ -1,6 +1,10 @@
 # FortisNet VPN on iOS
 
-This is an operator-provisioned development client. A signed physical device and an authorized FortisWire test gateway are required for a system VPN test. The simulator covers app packaging and policy. The macOS loopback harness exercises the native client and gateway without changing host routing.
+This is an operator-provisioned development client. For a managed profile, get a private app invitation from your authenticated operator. Select **Device enrollment**, paste the invitation and choose **Enroll this device**. The app sends the invitation challenge and signed proof to the fixed enrollment host, verifies the signed response locally and saves it to Keychain. The operator must first deploy the [mobile enrollment service](../../node-os/docs/fortiswire-mobile-enrollment.md). Deployment is outstanding.
+
+Managed profiles renew automatically at the first tunnel startup or session refresh after the signed renewal time. A fresh certificate preserves the original VPN configuration identifier and requires the same key, issuer, gateway, server certificate, slot and address policy. Expect a short reconnect. A device left offline past expiry requires a new invitation. Manual profiles do not renew automatically.
+
+A signed physical device and an authorized FortisWire test gateway are required for a system VPN test. The simulator covers app packaging and policy. The macOS loopback harness exercises the native client and gateway without changing host routing.
 
 ## Build
 
@@ -33,7 +37,7 @@ Use a dedicated test issuer. The initial invitation is a trust anchor. Authentic
 4. The authorized gateway needs `server.pem`, `server.key`, `ca.pem` and the resulting `client-1.pem` as the exact client pin. Keep the CA private key offline. The test gateway must be configured for the phone's authorized outer address, UDP port 41202 and matching forwarding policy. This script does not deploy a server or change its firewall. Do not replace an existing device pin without coordinating the switch.
 5. Paste `profile.json` into the app and choose **Install profile**. Select **Connect** and approve the iOS VPN prompt. Only the app's own extension is managed. **Disconnect** explicitly relinquishes the routes. Installing a new profile requires disconnecting first.
 
-There is no public enrollment endpoint or account authorization in this workflow. The operator approves each issuance. The proof is compatible with the Android challenge verifier. The signed profile includes the challenge, gateway, slot, address-family policy and certificate chain. The app verifies the signed bytes, CA key, certificate trust and device public key before saving. A valid profile consumes the pending invitation. The signing key is reused for renewal. The [managed issuer](../../node-os/docs/fortiswire-managed-gateway.md) in the sibling Node OS checkout accepts the same proof and sends the gateway a certificate grant. This operator flow currently issues IPv4-only profiles. Automatic renewal, account recovery and deployment remain outstanding.
+There is no public enrollment endpoint or account authorization in this workflow. The operator approves each issuance. The proof is compatible with the Android challenge verifier. The signed profile includes the challenge, gateway, slot, address-family policy and certificate chain. The app verifies the signed bytes, CA key, certificate trust and device public key before saving. A valid profile consumes the pending invitation. The signing key is reused for renewal. The [managed issuer](../../node-os/docs/fortiswire-managed-gateway.md) in the sibling Node OS checkout accepts the same proof and sends the gateway a certificate grant. This operator flow currently issues IPv4-only profiles. Account recovery and deployment remain outstanding.
 
 ### Remove or replace a device key
 

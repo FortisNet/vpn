@@ -8,6 +8,8 @@ enum WireError: Error { case profile, key, transport, busy, stopped }
 struct Invitation: Codable {
   let challenge: Data
   let issuer: Data
+  var host: String? = nil
+  var slot: Int? = nil
 }
 
 struct Proof: Codable {
@@ -23,6 +25,8 @@ struct Profile: Codable {
   let ca: Data
   let client: Data
   let server: Data
+  var nextChallenge: Data? = nil
+  var renewAfter: Int64? = nil
 
   var revocationID: String {
     let digest = SHA256.hash(data: client).map { String(format: "%02x", $0) }.joined()
@@ -97,6 +101,8 @@ struct SignedProfile: Codable {
 struct Installed: Codable {
   let invitation: Invitation
   let signed: SignedProfile
+  var originalID: String? = nil
+  var configurationID: String { originalID ?? signed.id }
 }
 
 enum Identity {
@@ -166,10 +172,39 @@ enum Identity {
     }
   }
 
+  static func enroll(_ text: String) async throws {
+    guard text.utf8.count <= 1024, try !hasCurrent() else { throw WireError.profile }
+    let invite = try JSONDecoder().decode(Invitation.self, from: Data(text.utf8))
+    try DeviceExchange.check(invite)
+    let signer = try key(create: true)
+    let installed = try await DeviceExchange.fetch(invite, signer)
+    guard try !hasCurrent() else { throw WireError.busy }
+    let result = SecItemDelete(record("pending") as CFDictionary)
+    guard result == errSecSuccess || result == errSecItemNotFound else { throw WireError.key }
+    try save(installed, as: "current")
+  }
+
+  static func renewal(_ id: String) throws -> (Installed, Invitation, SecKey)? {
+    let stored: Installed = try load("current")
+    guard stored.configurationID == id else { throw WireError.profile }
+    guard stored.invitation.host != nil else { return nil }
+    let signer = try key()
+    let profile = try stored.signed.verified(stored.invitation, device: point(signer))
+    guard let invite = try DeviceExchange.next(stored, profile, now: Date()) else { return nil }
+    return (stored, invite, signer)
+  }
+
+  static func replace(_ old: Installed, with updated: Installed) throws {
+    let stored: Installed = try load("current")
+    guard stored.signed.id == old.signed.id else { throw WireError.busy }
+    let device = try point(key())
+    try save(DeviceExchange.rotation(old, updated, device), as: "current")
+  }
+
   static func request(_ text: String) throws -> String {
     guard text.utf8.count <= 1024 else { throw WireError.profile }
     let invite = try JSONDecoder().decode(Invitation.self, from: Data(text.utf8))
-    guard invite.challenge.count == 32 else { throw WireError.profile }
+    guard invite.host == nil, invite.slot == nil, invite.challenge.count == 32 else { throw WireError.profile }
     _ = try P256.Signing.PublicKey(derRepresentation: invite.issuer)
     let response = try proof(invite, key: key(create: true))
     try save(invite, as: "pending")
@@ -206,6 +241,90 @@ enum Identity {
     let installed: Installed = try load("current")
     let signer = try key()
     let profile = try installed.signed.verified(installed.invitation, device: point(signer))
-    return (profile, signer, installed.signed.id)
+    return (profile, signer, installed.configurationID)
+  }
+}
+
+// Device requests may only reach the dedicated enrollment origin.
+final class DeviceExchange: NSObject, URLSessionTaskDelegate {
+  static let endpoint = URL(string: "https://enroll.fortisnet.io/v1/device")!
+
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+                  willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                  completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+
+  struct Request: Codable {
+    let slot: Int
+    let challenge: Data
+    let device: Data
+    let proof: Data
+  }
+
+  static func check(_ invite: Invitation) throws {
+    guard invite.host == endpoint.host, let slot = invite.slot, (1...32).contains(slot),
+          invite.challenge.count == 32 else { throw WireError.profile }
+    _ = try P256.Signing.PublicKey(derRepresentation: invite.issuer)
+  }
+
+  static func payload(_ invite: Invitation, _ key: SecKey) throws -> Data {
+    try check(invite)
+    let proof = try Identity.proof(invite, key: key)
+    return try JSONEncoder().encode(Request(slot: invite.slot!, challenge: invite.challenge,
+                                            device: proof.device, proof: proof.proof))
+  }
+
+  static func validated(_ data: Data, _ invite: Invitation, _ device: Data) throws -> Installed {
+    try check(invite)
+    guard data.count <= 65536 else { throw WireError.profile }
+    let signed = try JSONDecoder().decode(SignedProfile.self, from: data)
+    let profile = try signed.verified(invite, device: device)
+    guard profile.slot == invite.slot, profile.nextChallenge?.count == 32,
+          profile.nextChallenge != invite.challenge, profile.renewAfter != nil else { throw WireError.profile }
+    return Installed(invitation: invite, signed: signed)
+  }
+
+  static func next(_ stored: Installed, _ profile: Profile, now: Date) throws -> Invitation? {
+    guard let due = profile.renewAfter, let challenge = profile.nextChallenge,
+          challenge.count == 32, challenge != stored.invitation.challenge else { throw WireError.profile }
+    guard now.timeIntervalSince1970 >= Double(due) else { return nil }
+    return Invitation(challenge: challenge, issuer: stored.invitation.issuer,
+                      host: stored.invitation.host, slot: profile.slot)
+  }
+
+  static func rotation(_ old: Installed, _ new: Installed, _ device: Data) throws -> Installed {
+    let before = try old.signed.verified(old.invitation, device: device)
+    let after = try new.signed.verified(new.invitation, device: device)
+    guard old.invitation.issuer == new.invitation.issuer, old.invitation.host == new.invitation.host,
+          before.nextChallenge == after.challenge, before.client != after.client,
+          before.ca == after.ca, before.server == after.server, before.slot == after.slot,
+          before.dual == after.dual, before.gateway == after.gateway,
+          let due = after.renewAfter, let prior = before.renewAfter, due > prior else { throw WireError.profile }
+    return Installed(invitation: new.invitation, signed: new.signed, originalID: old.configurationID)
+  }
+
+  static func fetch(_ invite: Invitation, _ key: SecKey) async throws -> Installed {
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
+    request.httpBody = try payload(invite, key)
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    config.timeoutIntervalForRequest = 50
+    config.timeoutIntervalForResource = 55
+    let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
+    defer { session.invalidateAndCancel() }
+    let (bytes, response) = try await session.bytes(for: request)
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+          http.url == endpoint, http.mimeType == "application/json" else { throw WireError.transport }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < 65536 else { throw WireError.profile }
+      data.append(byte)
+    }
+    return try validated(data, invite, Identity.point(key))
   }
 }

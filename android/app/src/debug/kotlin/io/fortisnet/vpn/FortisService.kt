@@ -30,17 +30,20 @@ class FortisService : VpnService() {
             return "active/$association/$suite/$elapsed/${bytes[0]}/${bytes[1]}"
         }
         fun deviceScope(ctx: Context): Boolean {
+            if (ManagedDevice(ctx).present()) return true
             val scope = File(ctx.noBackupFilesDir, "wire/scope")
             return Build.HARDWARE == "ranchu" && scope.isFile && scope.readText().trim() == "device"
         }
         fun provisioned(ctx: Context): Boolean =
-            DeviceIdentity.available(File(ctx.noBackupFilesDir, "wire")) &&
+            ManagedDevice(ctx).present() || DeviceIdentity.available(File(ctx.noBackupFilesDir, "wire")) &&
             listOf("ca.pem", "client.pem", "server.pem", "endpoint").all {
                 File(ctx.noBackupFilesDir, "wire/$it").length() > 0
             }
     }
 
-    private external fun transfer(tun: Int, control: Int, directory: String, peer: String, overlap: Boolean, dual: Boolean, id: Long, point: ByteArray, signer: DeviceIdentity.Material): Boolean
+    private external fun transfer(tun: Int, control: Int, directory: String, peer: String, slot: Int, overlap: Boolean, dual: Boolean, id: Long, point: ByteArray, signer: DeviceIdentity.Material): Boolean
+    private var assignedSlot = 1
+    private var managed = false
     private var tun: ParcelFileDescriptor? = null
     private val channels = mutableSetOf<ParcelFileDescriptor>()
     @Volatile private var generation = 0
@@ -54,25 +57,27 @@ class FortisService : VpnService() {
             return START_NOT_STICKY
         }
         if (tun != null) return START_NOT_STICKY
+        managed = ManagedDevice(this).present()
         val full = deviceScope(this)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         startForeground(42, Notification.Builder(this, "wire")
             .setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("FortisWire test")
-            .setContentText(if (full) "Emulator VPN · Tap for status" else "App-only VPN · Tap for status").setContentIntent(open).build())
+            .setContentText(if (managed) "Device VPN · Tap for status" else if (full) "Emulator VPN · Tap for status" else "App-only VPN · Tap for status").setContentIntent(open).build())
         try {
             check(provisioned(this) && prepare(this) == null)
             System.loadLibrary("fortis_client")
             val dir = File(noBackupFilesDir, "wire")
-            DeviceIdentity.verify(dir)
-            val peer = File(dir, "endpoint").readText().trim()
-            // The staging server reserves slot 1. Refuse any other lease.
+            val profile = if (managed) ManagedDevice(this).read() else null
+            if (!managed) DeviceIdentity.verify(dir)
+            val peer = profile?.gateway ?: File(dir, "endpoint").readText().trim()
+            assignedSlot = profile?.invite?.slot ?: 1
             val builder = Builder().setSession("FortisWire test").setMtu(1420)
-                .addAddress("192.0.2.1", 32).addRoute("0.0.0.0", 0)
+                .addAddress(profile?.address ?: "192.0.2.1", 32).addRoute("0.0.0.0", 0)
                 .addDnsServer("1.1.1.1").setBlocking(false)
             // Freeze the requested profile across reconnects on this TUN.
-            val dual = File(dir, "dual").isFile
+            val dual = !managed && File(dir, "dual").isFile
             if (dual) {
                 check(full)
                 builder.addAddress("fd46:5700:1::1", 128).addRoute("::", 0)
@@ -110,9 +115,15 @@ class FortisService : VpnService() {
                     worker.use {
                         packet.use {
                             try {
-                                val key = DeviceIdentity.load(dir)
-                                transfer(packet.fd, worker.fd, dir.absolutePath, peer,
-                                    overlap, dual, id, key.point, key)
+                                val slot = assignedSlot
+                                check(session == generation)
+                                val files = if (managed) ManagedDevice(this).prepare(slot, peer) else null
+                                try {
+                                    check(session == generation)
+                                    val key = files?.second ?: DeviceIdentity.load(dir)
+                                    transfer(packet.fd, worker.fd, (files?.first ?: dir).absolutePath,
+                                        peer, slot, overlap, dual, id, key.point, key)
+                                } finally { files?.first?.deleteRecursively() }
                             } catch (_: Exception) {
                                 // Lost or corrupt credentials close the channel. Never fall back.
                             }
@@ -146,7 +157,7 @@ class FortisService : VpnService() {
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
             try {
-                val overlap = deviceScope(this) && File(dir, "handover").isFile
+                val overlap = !managed && deviceScope(this) && File(dir, "handover").isFile
                 val byte = ByteArray(1)
                 fun read(ui: ParcelFileDescriptor): Int {
                     check(Os.read(ui.fileDescriptor, byte, 0, 1) == 1)
@@ -160,7 +171,7 @@ class FortisService : VpnService() {
                     val ui = try {
                         openWorker(session, device, dir, peer, overlap, dual, id).also {
                             candidate = it
-                            check(read(it) == 'P'.code && read(it) == 1)
+                            check(read(it) == 'P'.code && read(it) == assignedSlot)
                         }
                     } catch (failure: Exception) {
                         // A failed candidate cannot retire the authenticated

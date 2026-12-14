@@ -76,6 +76,90 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   bool pending = false;
   String? error;
   bool missingProfile = false;
+  bool managed = false;
+  bool updating = false;
+  final invitation = TextEditingController();
+  String? enrollmentMessage;
+
+  Future<void> showDeviceID() async {
+    if (updating || !foreground) return;
+    final epoch = lifecycle;
+    setState(() => updating = true);
+    String? value;
+    try {
+      value = await channel.invokeMethod<String>('revocationID');
+    } catch (_) {
+      value = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      updating = false;
+      if (epoch != lifecycle) return;
+      final match = RegExp(r'^([1-9]|[12][0-9]|3[0-2]) ([0-9a-f]{64})$')
+          .firstMatch(value ?? '');
+      enrollmentMessage = match == null
+          ? 'Unable to verify this device profile.'
+          : 'Slot ${match[1]}. Share this fingerprint only with your operator for revocation.\n${match[2]}';
+    });
+  }
+
+  Future<void> updateDevice({bool forget = false}) async {
+    if (updating || !foreground) return;
+    final epoch = lifecycle;
+    final payload = invitation.text.trim();
+    if (forget) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Remove device credentials?'),
+          content: const Text(
+            'This deletes your local signing key and VPN profile. Ask the operator to revoke the device on the gateway.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Remove'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || epoch != lifecycle) return;
+    }
+    setState(() {
+      updating = true;
+      invitation.clear();
+      enrollmentMessage = null;
+    });
+    bool ok = false;
+    try {
+      ok =
+          await channel.invokeMethod<String>(
+            forget ? 'forget' : 'enroll',
+            forget ? null : payload,
+          ) ==
+          'ok';
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      updating = false;
+      device = null;
+      missingProfile = false;
+      if (epoch == lifecycle) {
+        enrollmentMessage = !ok
+            ? 'Device update failed. Check your invitation and network.'
+            : forget
+            ? 'Local credentials removed.'
+            : 'Device enrolled. Connect when ready.';
+      }
+    });
+    if (foreground) unawaited(refresh('status'));
+  }
 
   bool foreground = true;
   String? queued;
@@ -104,6 +188,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     final resumed = value == AppLifecycleState.resumed;
     if (resumed == foreground) return;
     foreground = resumed;
+    invitation.clear();
+    enrollmentMessage = null;
+    device = null;
     lifecycle++;
     generation++;
     timer?.cancel();
@@ -117,6 +204,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   Future<void> refresh(String action) async {
+    if (action == 'connect') enrollmentMessage = null;
     if (pending) {
       if (action != 'status') queued = action;
       return;
@@ -124,15 +212,16 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     pending = true;
     final epoch = lifecycle;
     try {
-      if (device == null) {
+      if (device == null && action != 'disconnect') {
         final scope = await channel
             .invokeMethod<String>('scope')
             .timeout(const Duration(seconds: 3));
         if (!mounted || epoch != lifecycle) return;
         setState(() {
+          managed = scope == 'managed';
           dual = scope == 'dual';
           publicTransport = dual || scope == 'public';
-          device = publicTransport || scope == 'device';
+          device = managed || publicTransport || scope == 'device';
         });
       }
       final response = channel.invokeMethod<String>(action);
@@ -212,6 +301,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    invitation.dispose();
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
     super.dispose();
@@ -259,7 +349,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    device == true
+                    managed
+                        ? 'Android  ·  Managed device'
+                        : device == true
                         ? 'Android  ·  Full emulator'
                         : 'Android  ·  App-only test',
                     style: const TextStyle(color: Colors.tealAccent),
@@ -310,8 +402,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                   ],
                   const SizedBox(height: 24),
                   FilledButton(
-                    onPressed: () =>
-                        refresh(running ? 'disconnect' : 'connect'),
+                    onPressed: updating
+                        ? null
+                        : () => refresh(running ? 'disconnect' : 'connect'),
                     child: Text(running ? 'Disconnect' : 'Connect'),
                   ),
                   if (state == RouteState.active && verified == false)
@@ -325,9 +418,52 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                       },
                       child: const Text('Retry HTTPS check'),
                     ),
+                  if (!running && (managed || device == false)) ...[
+                    if (enrollmentMessage != null)
+                      SelectableText(enrollmentMessage!),
+                    if (managed)
+                      TextButton(
+                        onPressed: updating ? null : showDeviceID,
+                        child: const Text('Show device ID for revocation'),
+                      ),
+                    if (managed)
+                      TextButton(
+                        onPressed: updating
+                            ? null
+                            : () => updateDevice(forget: true),
+                        child: const Text('Forget this device'),
+                      )
+                    else
+                      ExpansionTile(
+                        title: const Text('Device enrollment'),
+                        children: [
+                          const Text(
+                            'Use an app invitation from a trusted operator. The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to enroll.fortisnet.io outside the tunnel.',
+                          ),
+                          TextField(
+                            controller: invitation,
+                            obscureText: true,
+                            enableIMEPersonalizedLearning: false,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            enabled: !updating,
+                            maxLength: 1024,
+                            decoration: const InputDecoration(
+                              labelText: 'App invitation',
+                            ),
+                          ),
+                          FilledButton(
+                            onPressed: updating ? null : () => updateDevice(),
+                            child: const Text('Enroll this device'),
+                          ),
+                        ],
+                      ),
+                  ],
                   const SizedBox(height: 32),
                   Text(
-                    device == true
+                    managed
+                        ? 'All apps use this test VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
+                        : device == true
                         ? dual
                               ? 'All emulator apps use this test VPN. Public IPv4 TCP and UDP are forwarded. IPv6 is limited to the isolated test server.'
                               : publicTransport

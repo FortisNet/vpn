@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var waiting = false
+    private companion object { val updating = java.util.concurrent.atomic.AtomicBoolean() }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -25,9 +26,32 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(engine.dartExecutor.binaryMessenger, "fortiswire/android")
             .setMethodCallHandler { call, result ->
+                val managed = ManagedDevice(applicationContext)
                 when (call.method) {
+                    "enroll", "forget", "revocationID" -> {
+                        if (waiting || FortisService.state !in listOf("down", "denied", "failed") ||
+                            !updating.compareAndSet(false, true)) {
+                            result.error("busy", "Disconnect first", null)
+                            return@setMethodCallHandler
+                        }
+                        kotlin.concurrent.thread {
+                            val response = try {
+                                when (call.method) {
+                                    "enroll" -> { managed.enroll(call.arguments as String); "ok" }
+                                    "forget" -> { managed.forget(); "ok" }
+                                    else -> managed.read().revocationID
+                                }
+                            } catch (_: Exception) { "failed" }
+                            runOnUiThread {
+                                updating.set(false)
+                                result.success(response)
+                            }
+                        }
+                        return@setMethodCallHandler
+                    }
                     "scope" -> {
                         result.success(when {
+                            managed.present() -> "managed"
                             !FortisService.deviceScope(this) -> "app"
                             java.io.File(dir, "dual").isFile -> "dual"
                             java.io.File(dir, "public").isFile -> "public"
@@ -36,7 +60,7 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     "status" -> Unit
-                    "connect" -> if (!waiting && FortisService.state in listOf("down", "denied", "failed")) {
+                    "connect" -> if (!updating.get() && !waiting && FortisService.state in listOf("down", "denied", "failed")) {
                         if (!FortisService.provisioned(this)) {
                             result.error("missing_profile", "Start the staging launcher first", null)
                             return@setMethodCallHandler

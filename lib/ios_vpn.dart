@@ -83,12 +83,13 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     timer?.cancel();
     interacted = true;
     final request = ++generation;
-    final enrollment = action == 'request' || action == 'install';
+    final enrollment = ['request', 'install', 'enroll'].contains(action);
+    final payload = enrollment ? input.text.trim() : null;
     setState(() {
       pending = true;
       revocationID = null;
       if (enrollment || action == 'forget') proof = null;
-      if (action == 'forget') {
+      if (action == 'forget' || action == 'enroll') {
         input.clear();
         observed = false;
       }
@@ -96,7 +97,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     String? value;
     try {
       value = await channel
-          .invokeMethod<String>(action, enrollment ? input.text.trim() : null)
+          .invokeMethod<String>(action, payload)
           .timeout(Duration(seconds: action == 'status' ? 5 : 90));
     } catch (_) {
       value = null;
@@ -150,6 +151,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         active = observed = false;
       }
       message = switch (value) {
+        'enrollmentFailed' => 'Enrollment could not be confirmed. Check your device status. If no profile is installed, retry the same invitation or contact your operator.',
         'forgotten' => 'Local profile and device key removed. Enroll again with a new invitation.',
         'cleanupFailed' =>
           'Device cleanup incomplete. Unlock the device and retry removal.',
@@ -232,12 +234,22 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
                         enabled: !pending,
                         autocorrect: false,
                         enableSuggestions: false,
-                        maxLines: 3,
+                        enableIMEPersonalizedLearning: false,
+                        obscureText: true,
+                        maxLines: 1,
                         maxLength: 65536,
                         decoration: const InputDecoration(
                           labelText: 'Invitation or signed profile',
                         ),
                       ),
+                      const Text(
+                        'Use a private app invitation from your operator. Enrollment sends your public key and proof to enroll.fortisnet.io. The VPN renews this certificate automatically while in use.',
+                      ),
+                      FilledButton(
+                        onPressed: pending ? null : () => run('enroll'),
+                        child: const Text('Enroll this device'),
+                      ),
+                      const Text('Manual enrollment'),
                       Wrap(
                         children: [
                           TextButton(

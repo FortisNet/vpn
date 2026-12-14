@@ -13,7 +13,7 @@ final class TunnelManager {
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
-    guard ["status", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
+    guard ["status", "enroll", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -55,6 +55,14 @@ final class TunnelManager {
         return
       }
       guard status == .invalid || status == .disconnected else { finish("busy"); return }
+      if call.method == "enroll" {
+        guard let text = call.arguments as? String else { finish("invalid"); return }
+        Task {
+          do { try await Identity.enroll(text); finish("installed") }
+          catch { finish("enrollmentFailed") }
+        }
+        return
+      }
       if call.method == "forget" {
         let clearIdentity = {
           self.work.async {
