@@ -77,6 +77,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   String? error;
   bool missingProfile = false;
   bool managed = false;
+  bool unconfigured = false;
   bool updating = false;
   final invitation = TextEditingController();
   String? enrollmentMessage;
@@ -218,6 +219,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             .timeout(const Duration(seconds: 3));
         if (!mounted || epoch != lifecycle) return;
         setState(() {
+          unconfigured = scope == 'unconfigured';
           managed = scope == 'managed';
           dual = scope == 'dual';
           publicTransport = dual || scope == 'public';
@@ -274,7 +276,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         usage = null;
         missingProfile = e is PlatformException && e.code == 'missing_profile';
         error = missingProfile
-            ? 'Start the staging launcher first'
+            ? (managed || unconfigured
+                  ? 'Check device enrollment before connecting'
+                  : 'Start the staging launcher first')
             : 'VPN status unavailable';
       });
     } finally {
@@ -349,7 +353,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    managed
+                    unconfigured || device == null
+                        ? 'FortisNet VPN for Android'
+                        : managed
                         ? 'Android  ·  Managed device'
                         : device == true
                         ? 'Android  ·  Full emulator'
@@ -358,7 +364,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 48),
                   Text(
-                    error ?? message,
+                    error ??
+                        (unconfigured && !running
+                            ? 'No device profile'
+                            : message),
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 20),
                   ),
@@ -401,12 +410,13 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                     ),
                   ],
                   const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: updating
-                        ? null
-                        : () => refresh(running ? 'disconnect' : 'connect'),
-                    child: Text(running ? 'Disconnect' : 'Connect'),
-                  ),
+                  if (running || (!unconfigured && device != null))
+                    FilledButton(
+                      onPressed: updating
+                          ? null
+                          : () => refresh(running ? 'disconnect' : 'connect'),
+                      child: Text(running ? 'Disconnect' : 'Connect'),
+                    ),
                   if (state == RouteState.active && verified == false)
                     TextButton(
                       onPressed: () {
@@ -461,8 +471,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                   ],
                   const SizedBox(height: 32),
                   Text(
-                    managed
-                        ? 'All apps use this test VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
+                    unconfigured || device == null
+                        ? 'Enroll with a private invitation from your operator before connecting.'
+                        : managed
+                        ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
                         : device == true
                         ? dual
                               ? 'All emulator apps use this test VPN. Public IPv4 TCP and UDP are forwarded. IPv6 is limited to the isolated test server.'

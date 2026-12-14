@@ -4,19 +4,31 @@
 
 Run commands from the Flutter project root unless a section names another checkout. Keep `vpn`, `node` and `node-os` side by side. Use matching revisions of the [Node certificate fixture](../node/vpn/tests/credentials.sh) and [Node OS issuer](../node-os/tools/fortiswire/issue-device.sh). The iOS fixture requires explicit serverAuth usage. See the [release checklist](RELEASE.md).
 
-The Android and iOS app identifier is `io.fortisnet.vpn`. The Android client remains debug-only. The [iOS development client](ios/README.md) uses operator enrollment, a Secure Enclave signing key and an embedded FortisWire packet tunnel. Physical iPhone routing is still unverified. The macOS desktop preview has a separate identity.
+The Android and iOS app identifier is `io.fortisnet.vpn`. Android supports a debug lab and an unsigned ARM64 managed release candidate. The [iOS development client](ios/README.md) uses operator enrollment, a Secure Enclave signing key and an embedded FortisWire packet tunnel. Physical iPhone routing is still unverified. The macOS desktop preview has a separate identity.
 
 ## Managed mobile enrollment
 
 The [mobile service guide](../node-os/docs/fortiswire-mobile-enrollment.md) explains provisioning, activation, rotation and recovery. An authenticated operator issues a short-lived app invitation. Use **Device enrollment** → **Enroll this device** on a disconnected, unprovisioned client. The app does not connect until requested. The fixed HTTPS endpoint requires separate provisioning. The emulator harness below still uses disposable file provisioning.
 
-Android stores its signing and authentication keys under dedicated Keystore aliases. It authenticates the local profile record before loading it. A worker writes only public certificates to a temporary private directory and removes it after use. The signed slot controls the TUN address, gateway port and lease check. While reconnecting, the enrollment HTTPS request uses a validated underlying network. The app displays this exception before enrollment. The managed IPv4 path blocks IPv6. Keep release variants disabled pending physical-device qualification.
+Android stores its signing and authentication keys under dedicated Keystore aliases. It authenticates the local profile record before loading it. A worker writes only public certificates to a temporary private directory and removes it after use. The signed slot controls the TUN address, gateway port and lease check. While reconnecting, the enrollment HTTPS request uses a validated underlying network. The app displays this exception before enrollment. The managed IPv4 path blocks IPv6. Keep distribution blocked pending physical-device qualification.
 
 Run `sh tool/build-android-wire.sh` after native changes. From the android directory, run `./gradlew :app:testDebugUnitTest` with the sibling checkouts, Python 3 and OpenSSL 3 available. The JVM test generates a fresh EC key and exchanges real signed profiles with the issuer. The Android emulator run covers the JNI worker and Keystore using the lab launcher. Neither test exercises a deployed HTTPS origin.
 
+## Android release candidate
+
+On the Apple Silicon build host with the sibling Node checkout and Android NDK 28.2.13676358, run
+
+```sh
+flutter build appbundle --release --target-platform android-arm64
+python3 -B tool/check-android-release.py
+sh tool/fortiswire-android.sh --release-smoke
+```
+
+Gradle rebuilds the native transport before release packaging. The check inspects the unsigned bundle for the expected ARM64 libraries, ELF segment alignment, JNI symbols, VPN service and managed enrollment identifiers. It rejects emulator key aliases. File-based provisioning is compiled only in debug. An unconfigured release requires enrollment before Connect is available. The smoke test uses SDK Build Tools 36.0.0 and a fresh API 35 ARM64 Play Store emulator. It signs a separate release APK with a temporary key, checks the enrollment screen, then removes the key and emulator. Complete signed device testing before distribution.
+
 ## Android VPN staging test
 
-On Apple Silicon, use the dedicated test droplet and a fresh Android emulator. The app is ARM64 Debug only. It uses a foreground Android VpnService, a protected outer UDP socket and a native C++ worker. The Flutter UI sends lifecycle commands over a method channel. The launcher provisions full routing on the disposable emulator. The app verifies HTTPS to example.com after mutual DTLS authentication. Android installs an IPv4 default route and DNS 1.1.1.1, and blocks IPv6. The staging firewall forwards only public TCP 443 and UDP DNS to 1.1.1.1. Background emulator apps can consume droplet bandwidth. The launcher caps emulator network speed at 3072 kbit/s per direction. The Debug service defaults to app-only routing without an explicit emulator profile. Set `FW_ANDROID_SCOPE=app` to use the app-only launcher mode.
+On Apple Silicon, use the dedicated test droplet and a fresh Android emulator. This harness uses the ARM64 debug variant. It uses a foreground Android VpnService, a protected outer UDP socket and a native C++ worker. The Flutter UI sends lifecycle commands over a method channel. The launcher provisions full routing on the disposable emulator. The app verifies HTTPS to example.com after mutual DTLS authentication. Android installs an IPv4 default route and DNS 1.1.1.1, and blocks IPv6. The staging firewall forwards only public TCP 443 and UDP DNS to 1.1.1.1. Background emulator apps can consume droplet bandwidth. The launcher caps emulator network speed at 3072 kbit/s per direction. The Debug service defaults to app-only routing without an explicit emulator profile. Set `FW_ANDROID_SCOPE=app` to use the app-only launcher mode.
 
 Prerequisites include the sibling Node and Node OS checkouts, Flutter packages in the local cache, Android Studio, Android SDK command line tools, emulator, API 35 Google Play ARM64 phone system image, NDK 28.2.13676358 and the [staging gateway prerequisites](../node-os/tools/fortiswire/README.md). Reserve emulator port 5584. Use an approved dedicated droplet with a verified SSH host key and the server package built by Node.
 
@@ -97,7 +109,7 @@ For an end-to-end negative check, launch the disposable emulator with `FW_PUBLIC
 
 Run `FW_PUBLIC_TRANSPORT=yes sh tool/fortiswire-android.sh --local` for public IPv4 TCP and UDP in the disposable emulator. The normal launcher keeps the narrower DNS and HTTPS policy. Both modes reserve port 53 for 1.1.1.1 and block private and reserved destinations. IPv6 remains blocked. The broader profile applies to background apps too.
 
-[Enrollment.kt](android/app/src/debug/kotlin/io/fortisnet/vpn/Enrollment.kt) signs a fresh challenge and the device public key. The disposable issuer verifies the proof, issues a client certificate and pins that certificate on the gateway. The operator and adb channel are trusted. This proves key possession only. Account authorization, rotation and fleet revocation remain release requirements.
+[Enrollment.kt](android/app/src/main/kotlin/io/fortisnet/vpn/Enrollment.kt) signs a fresh challenge and the device public key. The disposable issuer verifies the proof, issues a client certificate and pins that certificate on the gateway. The operator and adb channel are trusted. This proves key possession only. Account authorization, rotation and fleet revocation remain release requirements.
 
 After Connect, run the following from another terminal. The probe opens a TCP connection without sending an HTTP request. Expect TCP80_OK with public forwarding, TCP80_FAILED after entering revoke in the launcher, then TCP80_OK after restore and recovery. Check the VPN interface and gateway counters with status. The default profile should deny port 80.
 

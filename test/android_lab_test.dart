@@ -67,6 +67,19 @@ void main() {
     },
   );
 
+  testWidgets(
+    'release without a profile offers enrollment and no test connection',
+    (tester) async {
+      scope = 'unconfigured';
+      await tester.pumpWidget(const AndroidLab());
+      await tester.pumpAndSettle();
+      expect(find.text('Device enrollment'), findsOneWidget);
+      expect(find.text('Connect'), findsNothing);
+      expect(find.textContaining('App-only'), findsNothing);
+      expect(find.text('No device profile'), findsOneWidget);
+    },
+  );
+
   testWidgets('dual profile describes IPv6 as isolated', (tester) async {
     scope = 'dual';
     await tester.pumpWidget(const AndroidLab());
@@ -101,6 +114,7 @@ void main() {
           },
         ),
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
       expect(find.text('Waiting for Android permission'), findsOneWidget);

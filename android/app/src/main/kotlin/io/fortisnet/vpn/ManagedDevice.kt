@@ -64,7 +64,7 @@ internal class ManagedDevice(private val context: Context) {
 
     fun enroll(text: String) = synchronized(lock) {
         val invite = AppInvite.parse(text)
-        check(!present() && !DeviceIdentity.available(File(context.noBackupFilesDir, "wire")))
+        check(!present() && !Provisioning.hasFixture(context))
         if (!store.containsAlias(SIGN)) {
             val spec = KeyGenParameterSpec.Builder(SIGN, KeyProperties.PURPOSE_SIGN)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
@@ -87,7 +87,7 @@ internal class ManagedDevice(private val context: Context) {
         check(!present())
     }
 
-    fun prepare(slot: Int, peer: String): Pair<File, DeviceIdentity.Material> = synchronized(lock) {
+    fun prepare(slot: Int, peer: String): Pair<File, SigningMaterial> = synchronized(lock) {
         var profile = read()
         require(profile.invite.slot == slot && profile.gateway == peer)
         if (System.currentTimeMillis() / 1000 >= profile.renewAfter) {
@@ -99,7 +99,7 @@ internal class ManagedDevice(private val context: Context) {
             }
         }
         val pair = pair()
-        val material = DeviceIdentity.Material(pair.public.encoded.copyOfRange(26, 91), pair.private)
+        val material = SigningMaterial(pair.public.encoded.copyOfRange(26, 91), pair.private)
         val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "fw-").toFile()
         try {
             for ((role, cert) in profile.certificates) {

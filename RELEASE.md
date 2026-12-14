@@ -6,7 +6,7 @@ Development status on 14 December 2026. No platform is approved for public distr
 
 1. **Device enrollment and revocation.** The [operator issuer](../node-os/docs/fortiswire-managed-gateway.md) in the sibling Node OS checkout binds SSH accounts to slots, signs a single-use device proof and supports remote revocation by certificate digest. Both mobile clients can display the verified digest before local removal. The [mobile enrollment flow](../node-os/docs/fortiswire-mobile-enrollment.md) uses an operator-issued invitation and proof of possession on iOS and Android. It checks for certificate renewal on tunnel startup and reconnect. Release requires a deployed HTTPS service, protected signing infrastructure, verified account recovery, real-time renewal testing and monitored retry of unconfirmed revocations.
 2. **Gateway and internet routing.** The opt-in PID 1 launch path, IPv4 policy and registry have isolated Docker tests. Package the service in a signed image, verify reboot and rollback with persistent revocations, and qualify isolation from other clients, management and cloud metadata. Exercise independent exits, actual exit addresses, DNS, IPv6 behavior, mobile source address changes, overload and planned renewal.
-3. **Mobile release clients.** Android currently has a debug service only. Qualify the managed Keystore path on physical phones and isolate the emulator-only provisioning code before enabling release variants. On signed iPhones verify Secure Enclave creation, removal and re-enrollment, system consent, routing and DNS. On both platforms test Wi-Fi and cellular handovers, sleep, failed reconnects, VPN permission withdrawal and OS termination. Record where traffic can leave outside the tunnel.
+3. **Mobile release clients.** The unsigned ARM64 Android bundle includes the managed service. Emulator provisioning is isolated in debug. Qualify the signed app and managed Keystore path on physical phones. On signed iPhones verify Secure Enclave creation, removal and re-enrollment, system consent, routing and DNS. On both platforms test Wi-Fi and cellular handovers, sleep, failed reconnects, VPN permission withdrawal and OS termination. Record where traffic can leave outside the tunnel.
 4. **Desktop integration.** Replace the offline preview with platform VPN adapters, protected key storage and route restoration. Keep simulated sessions visibly separate from system VPN status. Test abrupt termination and restoration of preexisting routes and resolvers.
 5. **Release evidence.** Run sustained traffic and renewal tests with both cipher suites. Record battery, throughput, latency, CPU and memory on physical hardware. Complete independent security review, privacy disclosures, licensing, signed builds and a tested rollback before rollout.
 
@@ -14,9 +14,11 @@ Development status on 14 December 2026. No platform is approved for public distr
 
 | Check | What ran | Limit |
 | --- | --- | --- |
-| App enrollment | A loopback HTTPS request reached the WSGI adapter and the forced-command parser with a temporary CA. Malformed requests and replay after revocation failed. | The test simulates the two SSH hops. The public service has not been deployed. |
+| App enrollment | Isolated HTTPS reached nginx, Gunicorn, the issuer and gateway through two restricted SSH hops. Administrative requests and replay after revocation failed. | Disposable credentials. The public service has not been deployed. |
 | Device renewal | Swift and JVM tests used fresh P-256 keys and profiles from the operator issuer. The issuer clock advanced to the renewal boundary. Both clients matched the new certificate to the gateway fingerprint. | No physical keystore test or elapsed 24-hour run. |
-| Gateway enforcement | The restricted SSH test rotated a pin. A separate isolated Node OS userspace test used a renewed certificate for public DNS and HTTPS, checked alternate DNS denial and removed the route after revocation. | Docker kernel and a management pipe for the internet test. |
+| Gateway enforcement | The restricted SSH test rotated a pin. A separate isolated Node OS userspace test used a renewed certificate for public DNS and HTTPS, checked alternate DNS denial and removed the route after revocation. | A separate temporary DigitalOcean test confirmed internet traffic and revocation with the listener running. The client ran in Linux. |
+| Gateway reboot | Two offline QEMU boots preserved a revocation and accepted a replacement. | Fixture package signature and startup job. Cloud rollback remains open. |
+| Android release | The ARM64 bundle passed static checks. A fresh API 35 emulator launched the optimized APK and showed enrollment without Connect. | Temporary signing key. No live issuer or physical device. |
 | Android recovery | A disposable API 35 emulator used AES-128-GCM and verified HTTPS. An independent app reached TCP port 80, failed during suspension and recovered on the original TUN. | Emulator file provisioning. This run does not test managed HTTPS enrollment. |
 | Apple transport | The macOS loopback harness exercised both suites with IPv4 and dual-stack packets. The iOS application and extension built without code signing. | System VPN consent, hardware-backed keys and physical routing require signed installation. |
 
@@ -30,6 +32,9 @@ flutter test
 sh tool/test-native.sh
 sh tool/test-ios-wire.sh
 sh tool/build-android-wire.sh
+flutter build appbundle --release --target-platform android-arm64
+python3 -B tool/check-android-release.py
+sh tool/fortiswire-android.sh --release-smoke
 (cd android && ./gradlew :app:testDebugUnitTest)
 (cd ../node-os && python3 -B -m unittest discover -s tools/fortiswire -p 'test_*.py')
 sh ../node-os/tools/fortiswire/test-issue-device.sh

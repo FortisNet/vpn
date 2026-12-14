@@ -19,7 +19,7 @@ import 'palette.dart';
 void main() => runApp(
   Platform.isIOS
       ? const IosVpnApp()
-      : kDebugMode && Platform.isAndroid
+      : Platform.isAndroid
       ? const AndroidLab()
       : FortisVpnApp(
           service: const PreviewVpnService(),

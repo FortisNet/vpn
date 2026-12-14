@@ -8,7 +8,6 @@ import java.security.KeyStore
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.PrivateKey
-import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -75,25 +74,13 @@ internal object DeviceIdentity {
         verifyProfile(dir, KeyStore.getInstance(provider).apply { load(null) })
     }
 
-    class Material(val point: ByteArray, private val signer: PrivateKey) {
-        // Only the native handshake calls this. No Flutter method channel exposes it.
-        fun sign(transcript: ByteArray): ByteArray {
-            require(transcript.size in 1..65536)
-            return Signature.getInstance("SHA256withECDSA").run {
-                initSign(signer)
-                update(transcript)
-                sign()
-            }
-        }
-    }
-
-    @Synchronized fun load(dir: File): Material {
+    @Synchronized fun load(dir: File): SigningMaterial {
         val store = KeyStore.getInstance(provider).apply { load(null) }
         verifyProfile(dir, store)
         return material(dir, store)
     }
 
-    private fun material(dir: File, store: KeyStore): Material {
+    private fun material(dir: File, store: KeyStore): SigningMaterial {
         check(!File(dir, "client.key").exists() && !File(dir, "identity.v1").exists())
         val device = File(dir, "device.der")
         check(device.length() == 91L)
@@ -107,6 +94,6 @@ internal object DeviceIdentity {
             java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(it)
         }
         check(cert.publicKey.encoded.contentEquals(publicKey))
-        return Material(publicKey.copyOfRange(26, 91), privateKey)
+        return SigningMaterial(publicKey.copyOfRange(26, 91), privateKey)
     }
 }

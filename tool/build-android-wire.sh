@@ -1,11 +1,11 @@
 #!/bin/sh
-# ARM64 lab build, never packaged into release APKs.
+# Build the shared ARM64 transport. Platform enrollment is selected by the Android source set.
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
 node=$(cd ../node && pwd)
 sh "$node/scripts/fetch-openssl.sh"
-export ANDROID_NDK_ROOT=${ANDROID_NDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/ndk/28.2.13676358}
+export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/ndk/28.2.13676358}"
 export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin:$PATH"
 mkdir -p build/android-wire
 cd build/android-wire
@@ -16,8 +16,8 @@ if test ! -e openssl-3.5.10/.built; then
    make -sj4 build_libs
    touch .built)
 fi
-out="$root/android/app/src/debug/jniLibs/arm64-v8a"
+out="$root/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$out"
 aarch64-linux-android26-clang++ -std=c++20 -O2 -fPIC -shared -static-libstdc++ -fvisibility=hidden \
-  -I"$node/vpn/include" -I"$root/native" -Iopenssl-3.5.10/include "$root/android/app/src/debug/cpp/wire.cpp" \
+  -I"$node/vpn/include" -I"$root/native" -Iopenssl-3.5.10/include "$root/android/app/src/main/cpp/wire.cpp" \
   -Lopenssl-3.5.10 -lssl -lcrypto -llog -Wl,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined -o "$out/libfortis_client.so"

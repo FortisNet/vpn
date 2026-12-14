@@ -12,18 +12,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
-        val dir = java.io.File(noBackupFilesDir, "wire")
-        if (android.os.Build.HARDWARE == "ranchu" &&
-            (java.io.File(dir, "challenge").isFile || java.io.File(dir, "activate").isFile)) {
-            kotlin.concurrent.thread {
-                try {
-                    if (java.io.File(dir, "activate").isFile) DeviceIdentity.activate(dir)
-                    else DeviceIdentity.enroll(dir)
-                } catch (_: Exception) {
-                    android.util.Log.e("FortisWire", "Device enrollment failed")
-                }
-            }
-        }
+        Provisioning.initialize(applicationContext)
         MethodChannel(engine.dartExecutor.binaryMessenger, "fortiswire/android")
             .setMethodCallHandler { call, result ->
                 val managed = ManagedDevice(applicationContext)
@@ -50,19 +39,13 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     "scope" -> {
-                        result.success(when {
-                            managed.present() -> "managed"
-                            !FortisService.deviceScope(this) -> "app"
-                            java.io.File(dir, "dual").isFile -> "dual"
-                            java.io.File(dir, "public").isFile -> "public"
-                            else -> "device"
-                        })
+                        result.success(if (managed.present()) "managed" else Provisioning.scope(this))
                         return@setMethodCallHandler
                     }
                     "status" -> Unit
                     "connect" -> if (!updating.get() && !waiting && FortisService.state in listOf("down", "denied", "failed")) {
                         if (!FortisService.provisioned(this)) {
-                            result.error("missing_profile", "Start the staging launcher first", null)
+                            result.error("missing_profile", "Enroll a device before connecting", null)
                             return@setMethodCallHandler
                         }
                         val prompt = VpnService.prepare(this)
