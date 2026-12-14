@@ -13,7 +13,7 @@ final class TunnelManager {
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
-    guard ["status", "request", "install", "connect", "disconnect"].contains(call.method) else {
+    guard ["status", "request", "install", "connect", "disconnect", "forget"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -34,7 +34,13 @@ final class TunnelManager {
       let status = existing?.connection.status ?? .invalid
       if call.method == "status" {
         switch status {
-        case .invalid, .disconnected: finish(existing == nil ? "unconfigured" : "disconnected")
+        case .invalid, .disconnected:
+          self.work.async {
+            do {
+              guard try Identity.hasCurrent() else { finish("unconfigured"); return }
+              finish(existing == nil ? "installed" : "disconnected")
+            } catch { finish("invalid") }
+          }
         case .connecting: finish("connecting")
         case .reasserting: finish("recovering")
         case .disconnecting: finish("disconnecting")
@@ -49,6 +55,20 @@ final class TunnelManager {
         return
       }
       guard status == .invalid || status == .disconnected else { finish("busy"); return }
+      if call.method == "forget" {
+        let clearIdentity = {
+          self.work.async {
+            do { try Identity.forget(); finish("forgotten") }
+            catch { finish("cleanupFailed") }
+          }
+        }
+        guard let existing else { clearIdentity(); return }
+        existing.removeFromPreferences { error in
+          guard error == nil else { finish("removalFailed"); return }
+          clearIdentity()
+        }
+        return
+      }
       self.work.async {
         do {
           if call.method == "connect" {

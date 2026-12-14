@@ -36,16 +36,18 @@ struct Profile: Codable {
           let root = SecCertificateCreateWithData(nil, ca as CFData),
           let rootKey = SecCertificateCopyKey(root),
           let raw = SecKeyCopyExternalRepresentation(rootKey, nil) as Data?,
-          raw == (try P256.Signing.PublicKey(derRepresentation: invitation.issuer)).x963Representation
+          raw != device, raw == (try P256.Signing.PublicKey(derRepresentation: invitation.issuer)).x963Representation
     else { throw WireError.profile }
     for (data, host) in [(client, "client.test"), (server, "server.test")] {
       guard data.count <= 16384, let leaf = SecCertificateCreateWithData(nil, data as CFData),
             let key = SecCertificateCopyKey(leaf),
             let point = SecKeyCopyExternalRepresentation(key, nil) as Data?,
-            (host == "client.test" ? point == device : point != device)
+            point != raw, (host == "client.test" ? point == device : point != device)
       else { throw WireError.profile }
       var trust: SecTrust?
-      guard SecTrustCreateWithCertificates(leaf, SecPolicyCreateBasicX509(), &trust) == errSecSuccess,
+      let policy = host == "server.test" ? SecPolicyCreateSSL(true, host as CFString)
+        : SecPolicyCreateSSL(false, nil)
+      guard SecTrustCreateWithCertificates(leaf, policy, &trust) == errSecSuccess,
             let trust, SecTrustSetAnchorCertificates(trust, [root] as CFArray) == errSecSuccess,
             SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
             SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
@@ -149,6 +151,16 @@ enum Identity {
     return try JSONDecoder().decode(T.self, from: data)
   }
 
+  // The VPN manager must be removed first. Each step can be retried after a partial failure.
+  static func forget(delete: ([CFString: Any]) -> OSStatus = { SecItemDelete($0 as CFDictionary) }) throws {
+    var signingKey = query
+    signingKey.removeValue(forKey: kSecReturnRef)
+    for target in [record("current"), record("pending"), signingKey] {
+      let status = delete(target)
+      guard status == errSecSuccess || status == errSecItemNotFound else { throw WireError.key }
+    }
+  }
+
   static func request(_ text: String) throws -> String {
     guard text.utf8.count <= 1024 else { throw WireError.profile }
     let invite = try JSONDecoder().decode(Invitation.self, from: Data(text.utf8))
@@ -174,6 +186,15 @@ enum Identity {
     _ = try signed.verified(invite, device: point(key()))
     guard SecItemDelete(record("pending") as CFDictionary) == errSecSuccess else { throw WireError.key }
     try save(Installed(invitation: invite, signed: signed), as: "current")
+  }
+
+  // Distinguish first launch from a locked, expired or corrupt identity.
+  static func hasCurrent() throws -> Bool {
+    let status = SecItemCopyMatching(record("current") as CFDictionary, nil)
+    if status == errSecItemNotFound { return false }
+    guard status == errSecSuccess else { throw WireError.key }
+    _ = try current()
+    return true
   }
 
   static func current() throws -> (Profile, SecKey, String) {

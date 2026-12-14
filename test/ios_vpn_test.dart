@@ -31,7 +31,7 @@ void main() {
         find.textContaining('Traffic has not been verified'),
         findsOneWidget,
       );
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(calls, ['status', 'status']);
@@ -110,5 +110,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Device profile saved'), findsOneWidget);
     expect(calls, ['request', 'install']);
+  });
+
+  Future<void> openRemoval(WidgetTester tester) async {
+    final button = find.text('Forget this device');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('revoke the old device'), findsOneWidget);
+  }
+
+  testWidgets('removal needs confirmation and clears the local form', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      expect(call.arguments, isNull);
+      return 'forgotten';
+    });
+    await tester.pumpWidget(const IosVpnApp());
+    await tester.tap(find.text('Device enrollment'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'private invitation');
+    await openRemoval(tester);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    expect(find.text('private invitation'), findsOneWidget);
+    await openRemoval(tester);
+    await tester.tap(find.text('Remove profile'));
+    await tester.pumpAndSettle();
+    expect(calls, ['forget']);
+    expect(
+      find.textContaining('Local profile and device key removed'),
+      findsOneWidget,
+    );
+    expect(find.text('private invitation'), findsNothing);
+    expect(find.text('Connect'), findsNothing);
+  });
+
+  testWidgets('cleanup failure is visible and can be retried', (tester) async {
+    var attempts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'forget');
+      return ++attempts == 1 ? 'cleanupFailed' : 'forgotten';
+    });
+    await tester.pumpWidget(const IosVpnApp());
+    await tester.tap(find.text('Device enrollment'));
+    await tester.pumpAndSettle();
+    await openRemoval(tester);
+    await tester.tap(find.text('Remove profile'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('cleanup incomplete'), findsOneWidget);
+    expect(find.textContaining('device key removed'), findsNothing);
+    await openRemoval(tester);
+    await tester.tap(find.text('Remove profile'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.textContaining('device key removed'), findsOneWidget);
+  });
+
+  testWidgets(
+    'backgrounding invalidates removal confirmation and pasted enrollment',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return 'connected';
+      });
+      await tester.pumpWidget(const IosVpnApp());
+      await tester.tap(find.text('Device enrollment'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'private invitation');
+      await openRemoval(tester);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.tap(find.text('Remove profile'));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      expect(find.text('private invitation'), findsNothing);
+      await tester.ensureVisible(find.text('Check iOS VPN status'));
+      await tester.tap(find.text('Check iOS VPN status'));
+      await tester.pumpAndSettle();
+      expect(find.text('Forget this device'), findsNothing);
+      expect(calls, ['status']);
+    },
+  );
+
+  testWidgets('missing or invalid identity cannot present a connect action', (
+    tester,
+  ) async {
+    var status = 'installed';
+    messenger.setMockMethodCallHandler(channel, (call) async => status);
+    await tester.pumpWidget(const IosVpnApp());
+    for (final state in ['installed', 'invalid', 'unconfigured']) {
+      status = state;
+      await tester.tap(find.text('Check iOS VPN status'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Connect'),
+        state == 'installed' ? findsOneWidget : findsNothing,
+      );
+    }
+    expect(find.textContaining('No device profile'), findsOneWidget);
   });
 }

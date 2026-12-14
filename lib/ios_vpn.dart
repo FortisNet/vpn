@@ -32,6 +32,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     if (!foreground) {
       generation++;
       setState(() {
+        input.clear();
         proof = null;
         message = null;
         active = false;
@@ -50,6 +51,32 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<void> confirmRemoval(BuildContext context) async {
+    final epoch = generation;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Remove this device profile?'),
+        content: const Text(
+          'This deletes the local FortisNet VPN configuration, pending invitation and device signing key. '
+          'You will need a new invitation. Ask your operator to revoke the old device on the gateway.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Remove profile'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || approved != true || epoch != generation || active) return;
+    await run('forget');
+  }
+
   Future<void> run(String action) async {
     if (pending || !foreground) return;
     timer?.cancel();
@@ -58,7 +85,11 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     final enrollment = action == 'request' || action == 'install';
     setState(() {
       pending = true;
-      if (enrollment) proof = null;
+      if (enrollment || action == 'forget') proof = null;
+      if (action == 'forget') {
+        input.clear();
+        observed = false;
+      }
     });
     String? value;
     try {
@@ -89,7 +120,6 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         'disconnecting',
         'connected',
         'disconnected',
-        'unconfigured',
         'installed',
       ].contains(value)) {
         observed = true;
@@ -99,11 +129,18 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           'disconnecting',
           'connected',
         ].contains(value);
-      } else if (action == 'status') {
+      } else if (action == 'status' ||
+          value == 'unconfigured' ||
+          value == 'invalid') {
         active = observed = false;
       }
       message = switch (value) {
-        'unconfigured' => 'No FortisNet VPN profile installed in iOS.',
+        'forgotten' => 'Local profile and device key removed. Enroll again with a new invitation.',
+        'cleanupFailed' =>
+          'Device cleanup incomplete. Unlock the device and retry removal.',
+        'removalFailed' => 'iOS could not remove the configuration. Device credentials were kept.',
+        'unconfigured' =>
+          'No device profile. Open Device enrollment to get started.',
         'disconnected' => 'Disconnected',
         'recovering' => 'Traffic paused. Retrying up to four times. If this persists, disconnect and reconnect.',
         'connecting' => 'Connecting or restoring the tunnel…',
@@ -171,6 +208,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
                     children: [
                       TextField(
                         controller: input,
+                        enabled: !pending,
                         autocorrect: false,
                         enableSuggestions: false,
                         maxLines: 3,
@@ -192,6 +230,14 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
                         ],
                       ),
                       if (proof != null) SelectableText(proof!),
+                      Builder(
+                        builder: (context) => TextButton(
+                          onPressed: pending
+                              ? null
+                              : () => confirmRemoval(context),
+                          child: const Text('Forget this device'),
+                        ),
+                      ),
                     ],
                   ),
               ],

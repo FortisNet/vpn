@@ -2,7 +2,7 @@
 
 [Product overview](README.md) · [iOS build and enrollment](ios/README.md) · [Local Android test](#local-android-test-and-renewal)
 
-Run commands from the Flutter project root unless a section names another checkout. Keep `vpn`, `node` and `node-os` side by side. Use the `vpn` branch of Node and `fortiswire/remove-wireguard` branch of Node OS.
+Run commands from the Flutter project root unless a section names another checkout. Keep `vpn`, `node` and `node-os` side by side. Use matching revisions of the [Node certificate fixture](../node/vpn/tests/credentials.sh) and [Node OS issuer](../node-os/tools/fortiswire/issue-device.sh). The iOS fixture requires explicit serverAuth usage. See the [release checklist](RELEASE.md).
 
 The Android and iOS app identifier is `io.fortisnet.vpn`. The Android client remains debug-only. The [iOS development client](ios/README.md) uses operator enrollment, a Secure Enclave signing key and an embedded FortisWire packet tunnel. Physical iPhone routing is still unverified. The macOS desktop preview has a separate identity.
 

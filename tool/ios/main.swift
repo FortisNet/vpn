@@ -29,6 +29,29 @@ func test() throws {
   rejected { _ = try signed.verified(invite, device: Data()) }
   rejected { _ = try signed.verified(Invitation(challenge: Data(repeating: 0, count: 32), issuer: invite.issuer), device: device) }
   rejected { _ = try SignedProfile(body: signed.body + Data([0]), signature: signed.signature).verified(invite, device: device) }
+  // CA-signed certificates with a different DNS identity must fail at enrollment.
+  for name in ["outsider.pem", "alternate.pem"] {
+    let pem = try String(contentsOfFile: name, encoding: .utf8)
+    let der = Data(base64Encoded: pem.split(separator: "\n").dropFirst().dropLast().joined())!
+    let wrong = Profile(challenge: profile.challenge, gateway: profile.gateway,
+      slot: profile.slot, dual: profile.dual, ca: profile.ca, client: profile.client, server: der)
+    rejected { try wrong.validate(device: device, invitation: invite) }
+  }
+  var deleted: [String] = []
+  try Identity.forget { query in
+    precondition(query[kSecAttrAccessGroup] as? String == Identity.group)
+    precondition(query[kSecReturnRef] == nil)
+    if let account = query[kSecAttrAccount] as? String {
+      precondition(query[kSecAttrService] as? String == "io.fortisnet.vpn.v1")
+      deleted.append(account)
+      return errSecItemNotFound
+    }
+    precondition(query[kSecAttrApplicationTag] as? Data == Data("io.fortisnet.vpn.signing.v1".utf8))
+    deleted.append("key")
+    return errSecSuccess
+  }
+  precondition(deleted == ["current", "pending", "key"])
+  rejected { try Identity.forget { _ in errSecInteractionNotAllowed } }
   let dir = try profile.credentials()
   defer { try? FileManager.default.removeItem(at: dir) }
   precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("client.key").path))
