@@ -160,3 +160,9 @@ With the VPN active on FortisLab, run `python3 -B tool/sample-android.py` in a s
 Android and iOS use `https://vpn.fortisnet.io/api/enroll` for enrollment and renewal. For a trusted test issuer, build with `--dart-define=FORTISWIRE_ISSUER_SPKI=BASE64_DER_PUBLIC_KEY`. Obtain the public pin from the independently verified CA certificate using `openssl x509 -in ca.pem -pubkey -noout | openssl pkey -pubin -outform DER | openssl base64 -A`. Never put a private key in the app.
 
 Under **Device enrollment**, leave the invitation blank and tap **Enroll this device**. A build without a pin requires a private invitation. A supplied invitation takes precedence. The native client checks the automatic issuer pin before signing and verifies the returned profile. Connecting still requires explicit VPN permission. See the [test policy and server contract](../node-os/docs/fortiswire-mobile-enrollment.md#passwordless-enrollment-for-isolated-tests). Replace invitations issued for the former host before testing.
+
+## macOS discovery test
+
+The default Mac view reads the restricted HTTPS directory at vpn.fortisnet.io/api/nodes on startup and every 30 seconds. It shows the caller's public address and each registered node IP. Discovery does not configure a tunnel. A denied request means the operator needs to verify the test network. Run `dart run tool/check_directory.dart 138.68.172.190` from the test network to verify the live listing. The manual refresh clears old results on failure.
+
+For the sample dashboard, use `flutter run -d macos --dart-define=FORTISWIRE_PREVIEW=true`. A debug FORTISWIRE_CONTROL socket still takes precedence.
