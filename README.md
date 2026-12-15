@@ -81,11 +81,11 @@ The Node OS research driver moves packet encryption and replay checks into Linux
 
 | Three-boot median | Kernel FortisWire | Userspace FortisWire | Linux WireGuard |
 |---|---:|---:|---:|
-| Mixed bursts, Gbit/s | 2.984 | 2.495 | 1.527 |
-| 1,400-byte bursts, Gbit/s | 6.131 | 4.343 | 3.743 |
-| Mixed bursts, busy cores | 1.53 | 1.93 | 2.29 |
-| Mixed bursts, guest available memory decrease, MiB | 8.46 | 5.32 | 1.51 |
-| 64-byte round trip, µs | 36.92 | 69.13 | 67.08 |
+| Mixed bursts, Gbit/s | 3.018 | 2.497 | 1.624 |
+| 1,400-byte bursts, Gbit/s | 6.092 | 4.368 | 3.881 |
+| Mixed bursts, busy cores | 1.53 | 1.95 | 2.45 |
+| Mixed bursts, guest available memory decrease, MiB | 12.08 | 5.85 | 3.69 |
+| 64-byte round trip, µs | 39.46 | 71.58 | 70.38 |
 
 The [36-boot comparison](https://github.com/FortisNet/node/tree/experiment/fortiswire-kernel/papers/matrix#native-arm64-three-way-comparison) used Linux 6.18.66 on an Apple M3 Max with hardware virtualisation. Each path carried the same traffic on guest loopback. Memory includes setup and the generator. Internet speeds and phone battery use remain unmeasured.
 
