@@ -1,0 +1,61 @@
+package io.fortisnet.vpn
+
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
+import java.io.FileDescriptor
+
+/** The candidate cannot access user packets during verification. Observe the
+ * incumbent control socket too, so renewal, loss or cancellation takes priority. */
+internal class StandbyAdmission(
+    private val incumbent: ParcelFileDescriptor,
+    private val candidate: ParcelFileDescriptor,
+    private val isolated: FileDescriptor,
+    private val current: () -> Boolean,
+) {
+    private var deadline = SystemClock.elapsedRealtime() + 18000
+
+    private fun input(socket: FileDescriptor) = StructPollfd().apply {
+        fd = socket
+        events = OsConstants.POLLIN.toShort()
+    }
+
+    private fun awaitInput(socket: FileDescriptor) {
+        val left = deadline - SystemClock.elapsedRealtime()
+        val events = mutableListOf(input(socket), input(incumbent.fileDescriptor))
+        if (socket === isolated) events.add(input(candidate.fileDescriptor))
+        check(left > 0 && Os.poll(events.toTypedArray(), left.toInt()) > 0)
+        check(events.drop(1).all { it.revents.toInt() == 0 } && current())
+    }
+
+    private fun take(): Int {
+        awaitInput(candidate.fileDescriptor)
+        val byte = ByteArray(1)
+        check(Os.read(candidate.fileDescriptor, byte, 0, 1) == 1)
+        return byte[0].toInt()
+    }
+
+    fun verify(target: GatewaySession): String {
+        check(take() == 'P'.code && take() == target.slot)
+        check(Os.write(candidate.fileDescriptor, byteArrayOf(71), 0, 1) == 1)
+        val cipher = when (take()) {
+            'A'.code -> "aes128"
+            'C'.code -> "chacha"
+            else -> error("unknown suite")
+        }
+        check(take() == 'R'.code)
+        deadline = minOf(deadline, SystemClock.elapsedRealtime() + 4000)
+        val probe = ExitProbe(target.slot)
+        val packet = probe.query()
+        check(Os.write(isolated, packet, 0, packet.size) == packet.size)
+        val response = ByteArray(1421)
+        while (true) {
+            awaitInput(isolated)
+            val count = Os.read(isolated, response, 0, response.size)
+            check(count > 0)
+            if (probe.matches(response.copyOf(count), target.gateway)) return cipher
+        }
+    }
+}

@@ -7,11 +7,24 @@ class TabletVpn {
     required this.active,
     required this.busy,
     this.message,
+    this.gateway,
+    this.switchTo,
+    this.switching = false,
   });
   final ValueChanged<String> connect;
   final VoidCallback disconnect;
   final bool active, busy;
-  final String? message;
+  final String? message, gateway;
+  final ValueChanged<String>? switchTo;
+  final bool switching;
+
+  bool canSwitch(RegisteredNode node, List<RegisteredNode> servers) =>
+      active &&
+      switchTo != null &&
+      !switching &&
+      gateway != null &&
+      node.ip != gateway &&
+      servers.any((s) => s.ip == gateway && s.location == node.location);
 }
 
 class _TabletDashboard extends StatefulWidget {
@@ -151,7 +164,10 @@ class _TabletDashboardState extends State<_TabletDashboard> {
 
   Widget serverRow(RegisteredNode s, bool chosen) {
     final canStart =
-        widget.canCheck && s.vpnReady && !widget.vpn.active && !widget.vpn.busy;
+        widget.canCheck &&
+        s.vpnReady &&
+        !widget.vpn.busy &&
+        (!widget.vpn.active || widget.vpn.canSwitch(s, widget.servers));
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
       child: Material(
@@ -206,7 +222,11 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                           widget.connectNode(s);
                         }
                       : null,
-                  child: const Text('Connect'),
+                  child: Text(
+                    widget.vpn.active
+                        ? (widget.vpn.gateway == s.ip ? 'Current' : 'Switch')
+                        : 'Connect',
+                  ),
                 ),
               ],
             ),

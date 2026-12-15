@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:fortis_vpn/Service/mac_tunnel.dart';
@@ -13,9 +14,17 @@ class FakeWorker extends MacTunnel {
   String reply = "unconfigured";
   String start = "connecting";
   bool stopped = false;
+  final switched = Completer<String>();
+  final targets = <String>[];
   @override
   Future<String> call(String method, [String? gateway]) async {
     if (method == "status") return reply;
+    if (method == "switch") {
+      targets.add(gateway!);
+      final answer = await switched.future;
+      if (answer == 'switched' && !stopped) reply = 'connected $gateway';
+      return answer;
+    }
     if (method == "connect") {
       peer = gateway;
       if (start == "connecting") reply = "connecting $gateway";
@@ -31,6 +40,63 @@ class FakeWorker extends MacTunnel {
 void main() {
   const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
   const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
+  for (final outcome in ['switched', 'switchFailed', 'cancel']) {
+    testWidgets('manual switch keeps Disconnect usable: $outcome', (t) async {
+      const b = RegisteredNode('b', 'London', '198.51.100.3', 1, true);
+      final fake = FakeWorker()..reply = 'connected ${one.ip}';
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: fake,
+            fetch: () async =>
+                DirectorySnapshot(fake.reply.split(' ').last, [one, b, two]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Switch'),
+        60,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Switch'), findsOneWidget);
+      await t.ensureVisible(find.text('Switch'));
+      await t.tap(find.text('Switch'));
+      await t.pumpAndSettle();
+      expect(fake.targets, [b.ip]);
+      expect(fake.stopped, isFalse);
+      expect(fake.peer, isNull);
+      if (outcome == 'cancel') {
+        await t.ensureVisible(find.text('Disconnect'));
+        await t.tap(find.text('Disconnect'));
+        await t.pumpAndSettle();
+      }
+      fake.switched.complete(outcome == 'cancel' ? 'switched' : outcome);
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      if (outcome == 'cancel') {
+        expect(
+          find.text('VPN disconnected', skipOffstage: false),
+          findsOneWidget,
+        );
+      } else {
+        expect(fake.stopped, isFalse);
+        expect(
+          fake.reply,
+          'connected ${outcome == 'switched' ? b.ip : one.ip}',
+        );
+        expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
   test('requires authentication and exact exit match on every association', () {
     final state = ProbeStatus(one.ip);
     expect(() => state.receive('VERIFIED ${one.ip}'), throwsFormatException);
@@ -66,11 +132,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
       fake.reply = 'recovering ${one.ip}';
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('Reconnecting…', skipOffstage: false), findsOneWidget);
       fake.reply = 'connected ${backup.ip}';
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(
         find.text('Exit IP unverified', skipOffstage: false),
@@ -151,14 +217,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.peer, node.ip);
       fake.reply = 'connected ${node.ip}';
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
       expect(find.text('Disconnect'), findsOneWidget);
       await tester.tap(find.text('Disconnect'));
       await tester.pumpAndSettle();
       expect(fake.stopped, isTrue);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('Connect'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -181,12 +247,12 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Exit IP unverified'), findsOneWidget);
       fake.reply = 'recovering ${one.ip}';
-      await t.pump(const Duration(seconds: 2));
+      await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
       expect(find.text('Reconnecting…'), findsOneWidget);
       ip = one.ip;
       fake.reply = 'connected ${one.ip}';
-      await t.pump(const Duration(seconds: 2));
+      await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
       expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
       expect(fake.peer, isNull);

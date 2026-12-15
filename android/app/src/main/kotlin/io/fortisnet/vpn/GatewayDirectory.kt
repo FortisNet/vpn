@@ -4,7 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
 internal object GatewayDirectory {
-    private data class Candidate(val ip: String, val cpu: Int, val seen: Long)
+    private data class Candidate(val ip: String, val cpu: Int, val seen: Long, val busy: Boolean)
 
     private fun JsonObject.number(key: String): Long? =
         get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull()
@@ -22,7 +22,7 @@ internal object GatewayDirectory {
             if (ip !in allowed || ip in failed || node["location"].asString != location ||
                 !node["vpnReady"].asJsonPrimitive.isBoolean || !node["vpnReady"].asBoolean ||
                 seen !in time-29..time+5 || seen !in now-29..now+5 || cpu !in 0L..100L) null
-            else Candidate(ip, cpu.toInt(), seen)
-        }.minWithOrNull(compareBy<Candidate> { it.cpu }.thenByDescending { it.seen }.thenBy { it.ip })?.ip
+            else Candidate(ip, cpu.toInt(), seen, node["sustainedLoad"]?.asBoolean == true)
+        }.minWithOrNull(compareBy<Candidate> { it.busy }.thenBy { it.cpu }.thenByDescending { it.seen }.thenBy { it.ip })?.ip
     }
 }

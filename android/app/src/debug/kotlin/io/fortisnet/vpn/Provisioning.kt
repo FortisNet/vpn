@@ -25,7 +25,10 @@ internal object Provisioning {
 
     fun scope(ctx: Context): String {
         val root = dir(ctx)
-        if (Build.HARDWARE != "ranchu" || File(root, "scope").takeIf { it.isFile }?.readText()?.trim() != "device") return "app"
+        if (Build.HARDWARE != "ranchu") return "app"
+        val scope = File(root, "scope").takeIf { it.isFile }?.readText()?.trim()
+        if (scope == "london-aegis") return "public"
+        if (scope != "device") return "app"
         if (File(root, "dual").isFile) return "dual"
         return if (File(root, "public").isFile) "public" else "device"
     }
@@ -35,6 +38,13 @@ internal object Provisioning {
         val root = dir(ctx)
         DeviceIdentity.verify(root)
         val full = scope(ctx) != "app"
+        if (File(root, "scope").readText().trim() == "london-aegis") {
+            val peer = File(root, "endpoint").readText().trim()
+            check(full && peer == "138.68.172.190")
+            return GatewaySession(peer, 11, "192.0.2.12", temporary = false) {
+                root to DeviceIdentity.load(root)
+            }
+        }
         return GatewaySession(File(root, "endpoint").readText().trim(), 1, "192.0.2.1",
             full, File(root, "dual").isFile, full && File(root, "handover").isFile, false) {
             root to DeviceIdentity.load(root)

@@ -166,7 +166,43 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   bool foreground = true;
-  String? queued, queuedIP;
+  String? queued, queuedIP, gatewayIP, switchMessage;
+  bool switching = false;
+  int switchID = 0;
+
+  Future<void> switchExit(String target) async {
+    if (!foreground || switching || state != RouteState.active || !managed) {
+      return;
+    }
+    final attempt = ++switchID;
+    setState(() {
+      switching = true;
+      switchMessage = 'Switching to $target…';
+    });
+    String? result;
+    try {
+      result = await channel
+          .invokeMethod<String>('switch', {'gateway': target})
+          .timeout(const Duration(seconds: 24));
+    } catch (_) {
+      result = null;
+    }
+    if (!mounted || switchID != attempt) return;
+    setState(() {
+      switching = false;
+      switchMessage = result == 'switched'
+          ? null
+          : 'Switch failed. Check the active gateway.';
+    });
+    await refresh('status');
+  }
+
+  void resetSwitch() {
+    switchID++;
+    gatewayIP = switchMessage = null;
+    switching = false;
+  }
+
   String? cipher;
   TunnelUsage? usage;
   int lifecycle = 0;
@@ -175,16 +211,34 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'statusChanged' && mounted && foreground) {
+        if (pending) {
+          queued ??= 'status';
+        } else {
+          await refresh('status');
+        }
+      }
+    });
     startPolling();
   }
 
   void startPolling() {
     timer?.cancel();
     refresh('status');
-    timer = Timer.periodic(
-      const Duration(milliseconds: 500),
-      (_) => refresh('status'),
-    );
+  }
+
+  void scheduleStatus() {
+    timer?.cancel();
+    // Lab fixtures keep their rapid instrumentation loop.
+    final delay = managed || unconfigured
+        ? switch (state) {
+            RouteState.active => const Duration(seconds: 2),
+            RouteState.down || RouteState.denied => const Duration(seconds: 15),
+            _ => const Duration(seconds: 1),
+          }
+        : const Duration(milliseconds: 500);
+    timer = Timer(delay, () => refresh('status'));
   }
 
   @override
@@ -196,6 +250,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     enrollmentMessage = null;
     device = null;
     lifecycle++;
+    resetSwitch();
     generation++;
     timer?.cancel();
     lastSnapshot = null;
@@ -208,6 +263,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   Future<void> refresh(String action, {String? gateway}) async {
+    if (action == 'disconnect' || action == 'connect') resetSwitch();
     if (action == 'connect') enrollmentMessage = null;
     if (pending) {
       if (action != 'status') {
@@ -244,6 +300,13 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       missingProfile = false;
       final parts = name?.split('/') ?? [];
       if (parts.isEmpty) throw const FormatException();
+      String? peer;
+      if (managed && parts.length == 7 && parts.first == 'active') {
+        peer = parts.removeLast();
+        if (InternetAddress.tryParse(peer)?.type != InternetAddressType.IPv4) {
+          throw const FormatException();
+        }
+      }
       final metered = parts.length == 6 && parts.first == 'active';
       final sample = metered ? TunnelUsage.parse(parts.sublist(3)) : null;
       final fields = metered ? parts.sublist(0, 3) : parts;
@@ -259,6 +322,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       final next = RouteState.values.byName(fields.first);
       final suite = switch (fields) {
         ['active', _, 'aes128'] => 'AES-128-GCM',
+        ['active', _, 'aegis128l'] when !managed => 'AEGIS-128L · Lab',
         ['active', _, 'chacha'] => 'ChaCha20-Poly1305',
         ['active', _] || [_] => null,
         _ => throw const FormatException(),
@@ -266,6 +330,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       lastSnapshot = identity;
       final current = ++generation;
       setState(() {
+        if (next != RouteState.active) resetSwitch();
+        gatewayIP = peer;
         state = next;
         cipher = suite;
         usage = sample;
@@ -292,6 +358,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       });
     } finally {
       pending = false;
+      if (mounted && foreground) scheduleStatus();
       final next = queued;
       final address = queuedIP;
       queued = queuedIP = null;
@@ -315,6 +382,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    channel.setMethodCallHandler(null);
     invitation.dispose();
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
@@ -335,11 +403,13 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.permission => 'Waiting for Android permission',
       RouteState.denied => 'VPN permission denied',
       RouteState.opening => 'Authenticating gateway…',
-      RouteState.active => switch (verified) {
-        true => 'HTTPS verified',
-        false => 'Tunnel open · HTTPS failed',
-        null => 'Checking example.com…',
-      },
+      RouteState.active =>
+        switchMessage ??
+            switch (verified) {
+              true => 'HTTPS verified',
+              false => 'Tunnel open · HTTPS failed',
+              null => 'Checking example.com…',
+            },
       RouteState.reconnecting => 'Reconnecting · Traffic blocked',
       RouteState.blocked => 'Gateway lost · Traffic blocked',
       RouteState.failed => 'Tunnel unavailable',
@@ -347,6 +417,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     return MobileDashboard(
       tablet: TabletVpn(
         connect: (ip) => refresh('connect', gateway: ip),
+        gateway: gatewayIP,
+        switchTo: managed ? switchExit : null,
+        switching: switching,
         disconnect: () => refresh('disconnect'),
         active: running,
         busy: updating || !managed,

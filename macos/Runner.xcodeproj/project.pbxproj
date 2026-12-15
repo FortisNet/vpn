@@ -34,6 +34,7 @@
 		5A66F43C0221BFC29A377815 /* Identity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F097704A297861A4DB998F12 /* Identity.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		ABD8AA0C06594DA8B10EB089 /* TunnelPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7284B135E3E7E411146FD352 /* TunnelPolicy.swift */; };
+		D9E57894C8BA1AD98A5A5A17 /* ExitProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B4E5728CCBBA6D1B97FB71 /* ExitProbe.swift */; };
 		BA08D1E0098D43AFA7713BA3 /* FortisMenuBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA08D1E0098D43AFA7713BA4 /* FortisMenuBar.swift */; };
 		C63FCC78CBED16FBE16BA89B /* Wire.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4AEEDB8A405CFDF5111C79F5 /* Wire.cpp */; };
 		D1DB96FC378E8BD19FC3F25F /* PacketTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 0A239C299D399D4FB5C473B9 /* PacketTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -110,6 +111,7 @@
 		33E5194F232828860026EE4D /* AppInfo.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppInfo.xcconfig; sourceTree = "<group>"; };
 		4AEEDB8A405CFDF5111C79F5 /* Wire.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = Wire.cpp; path = ../ios/PacketTunnel/Wire.cpp; sourceTree = "<group>"; };
 		7284B135E3E7E411146FD352 /* TunnelPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TunnelPolicy.swift; path = ../ios/Shared/TunnelPolicy.swift; sourceTree = "<group>"; };
+		81B4E5728CCBBA6D1B97FB71 /* ExitProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExitProbe.swift; path = ../ios/Shared/ExitProbe.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 
@@ -247,6 +249,7 @@
 				F097704A297861A4DB998F12 /* Identity.swift */,
 				B21BEB031EFE1E76FCB3B0D9 /* TunnelManager.swift */,
 				7284B135E3E7E411146FD352 /* TunnelPolicy.swift */,
+				81B4E5728CCBBA6D1B97FB71 /* ExitProbe.swift */,
 				21DE5F6DE4DA9FE98C11F257 /* PacketTunnelProvider.swift */,
 				4AEEDB8A405CFDF5111C79F5 /* Wire.cpp */,
 
@@ -485,6 +488,7 @@
 			files = (
 				0C2501167AF9E3F732692FFB /* Identity.swift in Sources */,
 				ABD8AA0C06594DA8B10EB089 /* TunnelPolicy.swift in Sources */,
+				D9E57894C8BA1AD98A5A5A17 /* ExitProbe.swift in Sources */,
 				2CA9BFEE41B6BCB9C4C68A96 /* PacketTunnelProvider.swift in Sources */,
 				C63FCC78CBED16FBE16BA89B /* Wire.cpp in Sources */,
 			);

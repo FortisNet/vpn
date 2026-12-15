@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GatewayDirectoryTest {
+    @Test fun avoidSustainedLoadDuringRecovery() {
+        val raw = """{"version":1,"serverTime":100,"nodes":[
+            {"ipv4":"a","location":"London","vpnReady":true,"lastSeen":100,"cpuPercent":35,"sustainedLoad":true},
+            {"ipv4":"b","location":"London","vpnReady":true,"lastSeen":100,"cpuPercent":42}
+        ]}"""
+        val peers = setOf("a","b")
+        assertEquals("b", GatewayDirectory.best(raw, "London", peers, emptySet(), 100))
+        assertEquals("a", GatewayDirectory.best(raw, "London", peers, setOf("b"), 100))
+    }
+
     @Test fun chooseFreshAuthorizedPeer() {
         fun node(ip: String, cpu: Int, seen: Int = 100, city: String = "London") =
             """{"ipv4":"$ip","cpuPercent":$cpu,"lastSeen":$seen,"location":"$city","vpnReady":true}"""

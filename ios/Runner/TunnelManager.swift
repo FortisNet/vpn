@@ -9,6 +9,11 @@ final class TunnelManager {
   static let providerID = "io.fortisnet.vpn.PacketTunnel"
   private let work = DispatchQueue(label: "io.fortisnet.vpn.identity")
   private var busy = false
+  private var observer: NSObjectProtocol?
+
+  deinit {
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+  }
 
   static func register(on messenger: FlutterBinaryMessenger) {
     let manager = TunnelManager()
@@ -18,12 +23,39 @@ final class TunnelManager {
     let name = "fortiswire/ios"
     #endif
     let channel = FlutterMethodChannel(name: name, binaryMessenger: messenger)
+    manager.observer = NotificationCenter.default.addObserver(
+      forName: .NEVPNStatusDidChange, object: nil, queue: .main
+    ) { _ in channel.invokeMethod("statusChanged", arguments: nil) }
     channel.setMethodCallHandler { call, result in manager.handle(call, result) }
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
-    guard ["status", "enroll", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
+    guard ["switch", "status", "enroll", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
+      return
+    }
+    if call.method == "switch" {
+      guard let target = (call.arguments as? [String: String])?["gateway"], target.utf8.count <= 15 else {
+        result("invalid"); return
+      }
+      NETunnelProviderManager.loadAllFromPreferences { managers, error in
+        let own = managers?.filter {
+          ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.providerID
+        } ?? []
+        guard error == nil, own.count == 1, let session = own.first?.connection as? NETunnelProviderSession,
+              session.status == .connected else { result("busy"); return }
+        var answered = false
+        let complete: (Data?) -> Void = { data in
+          DispatchQueue.main.async {
+            guard !answered else { return }
+            answered = true
+            result(data == Data(target.utf8) ? "switched" : "switchFailed")
+          }
+        }
+        do { try session.sendProviderMessage(Data([2]) + Data(target.utf8), responseHandler: complete) }
+        catch { complete(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 23) { complete(nil) }
+      }
       return
     }
     guard !busy else { result("busy"); return }
@@ -41,7 +73,6 @@ final class TunnelManager {
       guard error == nil, own.count <= 1 else { finish("unknown"); return }
       let existing = own.first
       let status = existing?.connection.status ?? .invalid
-      #if os(macOS)
       if call.method == "status", let address = existing?.protocolConfiguration?.serverAddress,
          status != .invalid && status != .disconnected {
         let state: String
@@ -67,10 +98,13 @@ final class TunnelManager {
           DispatchQueue.main.asyncAfter(deadline: .now() + 1) { complete(nil) }
           return
         }
+        #if os(macOS)
         finish(state + " " + address)
+        #else
+        finish(state)
+        #endif
         return
       }
-      #endif
       if call.method == "status" {
         switch status {
         case .invalid, .disconnected:

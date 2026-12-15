@@ -26,6 +26,23 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   testWidgets(
+    'managed idle status waits for events and reconciles after 15 seconds',
+    (tester) async {
+      var polls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'scope') return 'managed';
+        if (call.method == 'status') polls++;
+        return 'down';
+      });
+      await tester.pumpWidget(const AndroidLab());
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 12));
+      expect(polls, 1);
+      await tester.pump(const Duration(seconds: 4));
+      expect(polls, 2);
+    },
+  );
+  testWidgets(
     'Android enrolls only on request and separates enrollment from connection',
     (tester) async {
       final actions = <String>[];
@@ -186,6 +203,17 @@ void main() {
     await tester.pump();
     expect(find.text('HTTPS verified'), findsNothing);
     expect(probes, 2);
+  });
+
+  testWidgets('lab AEGIS status still requires an independent HTTPS check', (
+    tester,
+  ) async {
+    status = 'active/1/aegis128l';
+    await tester.pumpWidget(AndroidLab(probe: () async => false));
+    await tester.pumpAndSettle();
+    expect(find.text('AEGIS-128L · Lab'), findsOneWidget);
+    expect(find.text('Retry HTTPS check'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
   });
 
   testWidgets('retrying HTTPS preserves the authenticated association', (

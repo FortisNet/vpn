@@ -12,6 +12,7 @@ class RegisteredNode {
   final bool vpnReady;
   final bool probeEnabled;
   final int? cpuPercent;
+  final bool sustainedLoad;
 
   const RegisteredNode(
     this.id,
@@ -21,6 +22,7 @@ class RegisteredNode {
     this.vpnReady, [
     this.probeEnabled = false,
     this.cpuPercent,
+    this.sustainedLoad = false,
   ]);
 }
 
@@ -78,6 +80,7 @@ class DirectorySnapshot {
             entry['vpnReady'] as bool,
             entry['probeEnabled'] == true,
             age < 30 ? cpu as int? : null,
+            age < 30 && cpu != null && entry['sustainedLoad'] == true,
           ),
         );
       }

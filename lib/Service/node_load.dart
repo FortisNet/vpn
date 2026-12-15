@@ -16,8 +16,11 @@ extension NodeLoad on RegisteredNode {
     return parts.length > 1 ? region : 'Other locations';
   }
 
-  String get loadLabel =>
-      cpuPercent == null || age >= 30 ? 'CPU unavailable' : 'CPU $cpuPercent%';
+  String get loadLabel => cpuPercent == null || age >= 30
+      ? 'CPU unavailable'
+      : sustainedLoad
+      ? 'Busy · CPU $cpuPercent%'
+      : 'CPU $cpuPercent%';
 }
 
 Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
@@ -50,6 +53,7 @@ RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
   if (ready.length == 1) return ready.single;
   final candidates = ready.where(_measured).toList()
     ..sort((a, b) {
+      if (a.sustainedLoad != b.sustainedLoad) return a.sustainedLoad ? 1 : -1;
       final cpu = a.cpuPercent!.compareTo(b.cpuPercent!);
       if (cpu != 0) return cpu;
       final age = a.age.compareTo(b.age);

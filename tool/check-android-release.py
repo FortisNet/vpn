@@ -41,7 +41,9 @@ def check(bundle):
         for name in libs:
             check_elf(archive.read(name), name)
         client = archive.read(prefix + 'libfortis_client.so')
-        for method in (b'transfer', b'traffic'):
+        require(b'EXPORTER-FortisWire-' not in client and b'AEGIS-128L' not in client,
+                'experimental AEGIS data transport in release')
+        for method in (b'transferWithAdapter', b'traffic'):
             require(b'Java_io_fortisnet_vpn_FortisService_' + method + b'\0' in client,
                     f'missing JNI entry point {method!r}')
         dex = b''.join(archive.read(n) for n in names if n.endswith('.dex'))
@@ -49,7 +51,7 @@ def check(bundle):
                        b'Lio/fortisnet/vpn/SigningMaterial;', b'Lio/fortisnet/vpn/FortisService;',
                        b'https://vpn.fortisnet.io/api/enroll', b'\x04sign\x00'):
             require(marker in dex, f'missing {marker!r}')
-        require(b'fortiswire.lab' not in dex, 'emulator key alias in release')
+        require(b'fortiswire.lab' not in dex and b'london-aegis' not in dex, 'emulator fixture in release')
         manifest = archive.read('base/manifest/AndroidManifest.xml')
         for marker in (b'io.fortisnet.vpn.FortisService', b'android.permission.BIND_VPN_SERVICE'):
             require(marker in manifest, f'missing manifest entry {marker!r}')

@@ -24,7 +24,7 @@ python3 -B tool/check-android-release.py
 sh tool/fortiswire-android.sh --release-smoke
 ```
 
-Gradle rebuilds the native transport before release packaging. The check inspects the unsigned bundle for the expected ARM64 libraries, ELF segment alignment, JNI symbols, VPN service and managed enrollment identifiers. It rejects emulator key aliases. File-based provisioning is compiled only in debug. An unconfigured release requires enrollment before Connect is available. The smoke test uses SDK Build Tools 36.0.0 and a fresh API 35 ARM64 Play Store emulator. It signs a separate release APK with a temporary key, checks the enrollment screen, then removes the key and emulator. Complete signed device testing before distribution.
+Gradle rebuilds the native transport before debug and release packaging. The check inspects the unsigned bundle for the expected ARM64 libraries, ELF segment alignment, JNI symbols, VPN service and managed enrollment identifiers. It rejects emulator key aliases. File-based provisioning is compiled only in debug. An unconfigured release requires enrollment before Connect is available. The smoke test uses SDK Build Tools 36.0.0 and a fresh API 35 ARM64 Play Store emulator. It signs a separate release APK with a temporary key, checks the enrollment screen, then removes the key and emulator. Complete signed device testing before distribution.
 
 ## Android VPN staging test
 
@@ -66,9 +66,11 @@ Expand a country on iPad to see each city, its IPv4 address and Connect. iOS che
 
 Each gateway signs its host CPU usage over the last heartbeat interval. The header shows the unweighted mean for ready servers with measurements, including coverage when incomplete. CPU is a proxy for host demand and does not measure ping, bandwidth or free enrollment slots. Expand a country to refresh immediately. Collapsed countries show Connect beside the country name on mobile and on hover or keyboard focus on Mac. Expanding a country hides its country-level Connect button.
 
-Choosing a country refreshes the directory before comparing eligible nodes. The lowest measured CPU wins, then the most recent sample, then the stable node ID. Readings aged 30 seconds or more are ignored. A sole ready node requires no comparison. With multiple unmeasured nodes choose one directly. The selected server must be authorized by the enrolled profile. Automatic migration between issuers or device profiles is unsupported.
+Choosing a country refreshes the directory before comparing eligible nodes. Prefer nodes without sustained CPU pressure, then the lowest measured CPU, most recent sample and stable node ID. Readings aged 30 seconds or more are ignored. A sole ready node requires no comparison. With multiple unmeasured nodes choose one directly. The selected server must be authorized by the enrolled profile. Automatic migration between issuers or device profiles is unsupported.
 
 ### Recovery within one location
+
+See [gateway switching and efficiency measurements](docs/gateway-handoff.md) for the two-gateway loopback results and native integration details.
 
 A healthy tunnel stays on its gateway even if another server becomes quieter. Routine directory reads are two minutes apart. Heartbeats and native connection monitoring run independently. Mobile hides expired CPU values after 30 seconds and marks an expired list as saved. Choosing a country or tapping a saved node starts a new request before connecting.
 
@@ -201,3 +203,47 @@ flutter build macos --release --no-pub
 ```
 
 Use the approved test network. Verify London at 138.68.172.190, then compare the app and a browser IP check after Connect. Confirm DNS, IPv6 blocking, sleep and wake, network loss and restoration of normal connectivity after Disconnect. The isolated Linux exit check cannot establish device behavior. Keep development builds local. For the simulated dashboard use `flutter run -d macos --dart-define=FORTISWIRE_PREVIEW=true`.
+
+See the [AEGIS evaluation](docs/aead-benchmark.md) for packet-size measurements and transport compatibility.
+
+For an isolated AEGIS-128L Android test, run `sh tool/fortiswire-android.sh --aegis`. This requires an Apple Silicon Mac with the Android ARM64 API 35 Play Store emulator image, NDK 28 and SDK CMake 3.22.1. The emulator-only peer discards traffic. Success verifies one authenticated packet from the Flutter app through the Android TUN. It does not verify internet access or a remote exit.
+
+### London AEGIS transport check
+
+With explicit authorization for the London test droplet, a verified ED25519 pin in `~/.ssh/fortiswire-london.known_hosts` and the operator identity in `~/.ssh/digitalocean_id_ed25519`, run from the VPN checkout on Apple Silicon with Docker available.
+
+```sh
+app=$PWD
+work=$(mktemp -d)
+(cd "$work" && sh "$app/tool/build-aegis-ssh-peer.sh") &&
+  FW_AEGIS_LONDON_SINK="$work/sink" sh tool/fortiswire-android.sh --aegis
+```
+
+Use only the freshly built test binary. The harness transports encrypted datagrams between two loopback sockets using adb and pinned SSH. The unprivileged remote process authenticates the client, receives an inner packet and discards it. Require the Flutter cipher label, remote packet receipt and confirmed scratch directory cleanup. No public listener, routing or forwarding changes are needed. This test cannot measure direct UDP performance, bidirectional internet traffic or public exit IP.
+
+### Direct London UDP exit test
+
+Use only with authorization for the dedicated London droplet. The test requires its existing NAT and forwarding policy, a verified SSH pin, an idle UDP port 41212 and an unused slot 11. The Android emulator must share the SSH client's public IPv4. Run on Apple Silicon from the VPN checkout with Docker and the matching Node and Node OS checkouts.
+
+```sh
+app=$PWD
+work=$(mktemp -d)
+(cd "$work" && sh "$app/tool/build-aegis-ssh-peer.sh" london) &&
+  sh tool/fortiswire-android.sh --london-udp "$work/london"
+```
+
+Use the freshly built test binary only. The launcher signs a separate debug APK with an ephemeral key. A second Android package checks the public address over fresh HTTPS connections to Cloudflare before connection, during the session and after disconnect. It checks the active network, default IPv4 route and DNS configuration and rejects an unexpected IPv6 unicast route. The test mode uses SSH only to provision and supervise the temporary gateway. The VPN data uses UDP directly. Do not publish the raw log, which includes the tester's public IP.
+
+#### One-hour Android stability and leak test
+
+For an authorized extended test, build the London binary as above and run the following command from the VPN checkout.
+
+```sh
+FW_LONDON_SOAK=yes sh tool/fortiswire-android.sh --london-udp "$work/london"
+```
+
+The launcher changes only the disposable emulator’s network settings. It sets a 20 Mbps link each way, confirms Android’s validated default transport changes from Wi-Fi to simulated mobile data and back and tracks the Android VPN network ID. The two emulator transports share one external address. A physical carrier change, NAT roaming to a new public address and OS lockdown across app process death require separate tests.
+
+The second app uses ordinary sockets. It checks a fresh HTTPS exit, sends a DNS query to 1.1.1.1 and attempts IPv6 TCP to Cloudflare. During a 15-second drop restricted to the temporary gateway it requires both DNS and HTTPS timeouts. Afterward it requires recovery to the London address and a working DNS response. During switching and interruption, the emulator capture must contain tunnel packets and zero direct packets to the probe address on ports 53 or 443 or to global IPv6 destinations in 2000::/3. These checks do not inspect every resolver, protocol or application. The capture is deleted with the disposable AVD.
+
+The following hour uses a fresh HTTPS request after each 20-second wait. Each first-attempt timeout or connection error is recorded as an interruption. An unsuccessful immediate retry, missing default VPN, changed VPN ID, wrong exit or invalid route fails the test. Inspect the interruption count even when the command succeeds. The log counts fresh server admissions. They include reconnects and cannot by themselves distinguish a scheduled rekey from recovery. The fixture uses a one-day certificate.

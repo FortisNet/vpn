@@ -33,8 +33,8 @@ struct DeviceSigner final : platform_key::Signer {
 };
 }
 
-void FWTransfer(int packets, int control, const char* directory, const char* gateway,
-                int port, bool dual, SecKeyRef signer) {
+static void transferWithAdapter(int packets, int control, const char* directory, const char* gateway,
+                int port, bool dual, SecKeyRef signer, int promoted) {
   using namespace vpn::point;
   try {
     DeviceSigner device(signer);
@@ -44,8 +44,19 @@ void FWTransfer(int packets, int control, const char* directory, const char* gat
     Socket socket;
     require(connect(socket.fd(), reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0, "gateway");
     transfer(false, socket, packets, true, 0, nullptr, true,
-             {control, control, std::string(directory) + "/", true, false, nullptr, key.get(), dual});
+             {control, control, std::string(directory) + "/", true, false, nullptr, key.get(), dual, promoted});
   } catch (...) {
     // The controller observes EOF. Never cross the C boundary or log profile data.
   }
 }
+
+void FWTransfer(int packets, int control, const char* directory, const char* gateway,
+                int port, bool dual, SecKeyRef signer) {
+  transferWithAdapter(packets, control, directory, gateway, port, dual, signer, -1);
+}
+
+#ifdef FW_LOOPBACK_TEST
+void testStandby(int packets, int control, const char* directory, int port, SecKeyRef key, int adapter) {
+  transferWithAdapter(packets, control, directory, "127.0.0.1", port, false, key, adapter);
+}
+#endif

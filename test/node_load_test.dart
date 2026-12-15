@@ -24,6 +24,24 @@ void main() {
     expect(leastBusy([node('a', null)], 'United Kingdom')?.id, 'a');
     expect(leastBusy([node('a', 1, age: 90)], 'United Kingdom'), isNull);
   });
+  test(
+    'prefer a stable gateway to a single low reading after sustained load',
+    () {
+      const busy = RegisteredNode(
+        'a',
+        'London, UK',
+        '192.0.2.3',
+        1,
+        true,
+        false,
+        35,
+        true,
+      );
+      expect(leastBusy([busy, node('b', 42)], 'United Kingdom')?.id, 'b');
+      expect(leastBusy([busy], 'United Kingdom'), busy);
+      expect(busy.loadLabel, contains('Busy'));
+    },
+  );
   test('equal readings prefer newest then stable identifier', () {
     final nodes = [node('b', 0), node('a', 0), node('c', 0, age: 5)];
     expect(leastBusy(nodes, 'United Kingdom')?.id, 'a');

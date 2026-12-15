@@ -97,10 +97,11 @@ internal class ManagedDevice(private val context: Context) {
         check(!present())
     }
 
-    fun prepare(slot: Int, peer: String): Pair<File, SigningMaterial> = synchronized(lock) {
+    fun prepare(slot: Int, peer: String, allowRenewal: Boolean = true): Pair<File, SigningMaterial> = synchronized(lock) {
         var profile = read()
         require(profile.invite.slot == slot && (profile.gateway == peer || peer in profile.backups))
         if (System.currentTimeMillis() / 1000 >= profile.renewAfter) {
+            check(allowRenewal)
             val next = try { fetch(profile.next, true) } catch (_: java.io.IOException) { null }
             if (next != null) {
                 profile.checkReplacement(next)

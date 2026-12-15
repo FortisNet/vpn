@@ -91,14 +91,14 @@ func test() throws {
     precondition(peer.server != current.server && peer.client == current.client && peer.slot == current.slot)
     let alternate = try peer.credentials()
     defer { try? FileManager.default.removeItem(at: alternate) }
-    // Switch the disposable loopback server to the backup identity.
+    // Separate credentials let both gateways serve the same device concurrently.
     let files = FileManager.default
-    for (source, dest) in [("backups/\(address).pem", "server.pem"), ("outsider.key", "server.key")] {
-      try files.moveItem(atPath: dest, toPath: "primary-" + dest)
-      try files.copyItem(atPath: source, toPath: dest)
+    try files.createDirectory(atPath: "second", withIntermediateDirectories: false)
+    for (source, dest) in [("backups/\(address).pem", "server.pem"), ("outsider.key", "server.key"),
+                           ("ca.pem", "ca.pem")] {
+      try files.copyItem(atPath: source, toPath: "second/" + dest)
     }
-    testWire(key, alternate.path, 0)
-    print("Renewed device exchanged traffic with the second pinned gateway")
+    testHandoff(key, dir.path, alternate.path)
   }
 }
 

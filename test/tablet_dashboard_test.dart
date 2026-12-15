@@ -52,6 +52,48 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('only a different gateway in the same city can switch', (
+    t,
+  ) async {
+    const second = RegisteredNode('b', 'London, UK', '192.0.2.3', 1, true);
+    t.view.physicalSize = const Size(1024, 1366);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final switched = <String>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ServerAtlas(
+            tablet: TabletVpn(
+              active: true,
+              busy: false,
+              gateway: london.ip,
+              connect: (_) => fail('started another tunnel'),
+              disconnect: () => fail('disconnected during switch'),
+              switchTo: switched.add,
+            ),
+            fetch: () async =>
+                const DirectorySnapshot('192.0.2.1', [london, second, other]),
+            devicePanel: const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final enabled = find.byWidgetPredicate(
+      (w) =>
+          w is FilledButton &&
+          w.onPressed != null &&
+          (w.child is Text && (w.child as Text).data == 'Switch'),
+    );
+    expect(enabled, findsOneWidget);
+    await t.tap(enabled);
+    await t.pumpAndSettle();
+    expect(switched, [second.ip]);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('country button shows mean and picks lower CPU server', (
     t,
   ) async {

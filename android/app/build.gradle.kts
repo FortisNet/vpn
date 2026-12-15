@@ -60,11 +60,11 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// Rebuild from the matching sibling Node headers before packaging a release.
-val buildFortisWireRelease by tasks.registering(Exec::class) {
+// Rebuild from the matching sibling Node headers before packaging either variant.
+val buildFortisWireNative by tasks.registering(Exec::class) {
     workingDir(project.file("../.."))
     commandLine("sh", "tool/build-android-wire.sh")
 }
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
-    dependsOn(buildFortisWireRelease)
+tasks.matching { it.name == "preReleaseBuild" || it.name == "mergeDebugJniLibFolders" }.configureEach {
+    dependsOn(buildFortisWireNative)
 }

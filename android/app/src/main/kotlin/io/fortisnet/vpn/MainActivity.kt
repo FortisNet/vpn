@@ -7,6 +7,14 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var statusCallback: (() -> Unit)? = null
+
+    override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        if (FortisService.changed === statusCallback) FortisService.changed = null
+        statusCallback = null
+        super.cleanUpFlutterEngine(engine)
+    }
+
     private var waiting = false
     private var selectedGateway: String? = null
     private companion object { val updating = java.util.concurrent.atomic.AtomicBoolean() }
@@ -14,8 +22,10 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         Provisioning.initialize(applicationContext)
-        MethodChannel(engine.dartExecutor.binaryMessenger, "fortiswire/android")
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "fortiswire/android")
+        statusCallback = { channel.invokeMethod("statusChanged", null) }
+        FortisService.changed = statusCallback
+        channel.setMethodCallHandler { call, result ->
                 val managed = ManagedDevice(applicationContext)
                 when (call.method) {
                     "enroll", "forget", "revocationID" -> {
@@ -41,6 +51,13 @@ class MainActivity : FlutterActivity() {
                     }
                     "scope" -> {
                         result.success(if (managed.present()) "managed" else Provisioning.scope(this))
+                        return@setMethodCallHandler
+                    }
+                    "switch" -> {
+                        val address = call.argument<String>("gateway")
+                        if (address == null || !FortisService.requestSwitch(address) { result.success(it) }) {
+                            result.success("switchFailed")
+                        }
                         return@setMethodCallHandler
                     }
                     "status" -> Unit

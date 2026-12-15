@@ -64,8 +64,8 @@ struct Utf {
 
 // Kotlin retains the TUN and control descriptors until this call returns.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_fortisnet_vpn_FortisService_transfer(JNIEnv* env, jobject service, jint tun,
-                                                     jint control, jstring dir, jstring host, jint slot, jboolean overlap, jboolean dual, jlong id, jbyteArray identity, jobject material) {
+Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject service, jint tun,
+                                                     jint control, jint isolated, jstring dir, jstring host, jint slot, jboolean overlap, jboolean dual, jlong id, jbyteArray identity, jobject material) {
   using namespace vpn::point;
   try {
     require(material, "platform signer");
@@ -81,7 +81,7 @@ Java_io_fortisnet_vpn_FortisService_transfer(JNIEnv* env, jobject service, jint 
     require(protect && env->CallBooleanMethod(service, protect, socket.fd()) && !env->ExceptionCheck(), "protect");
     require(connect(socket.fd(), reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0, "endpoint");
     Meter meter(id);
-    vpn::point::transfer(false, socket, tun, true, 0, nullptr, true, {control, control, std::string(path.text) + "/", true, overlap == JNI_TRUE, &meter.counters, key.get(), dual == JNI_TRUE});
+    vpn::point::transfer(false, socket, isolated >= 0 ? isolated : tun, true, 0, nullptr, true, {control, control, std::string(path.text) + "/", true, overlap == JNI_TRUE, &meter.counters, key.get(), dual == JNI_TRUE, isolated >= 0 ? tun : -1});
     return JNI_TRUE;
   } catch (const std::runtime_error& e) {
     // Only record the failing stage, never endpoints or certificate paths.

@@ -16,7 +16,36 @@ class IosVpnApp extends StatefulWidget {
 class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   static const channel = MethodChannel('fortiswire/ios');
   final input = TextEditingController();
-  String? message, proof, revocationID;
+  String? message, proof, revocationID, gatewayIP;
+  bool switching = false;
+
+  Future<void> switchExit(String target) async {
+    if (!foreground || pending || !active || switching) return;
+    final request = generation;
+    timer?.cancel();
+    setState(() {
+      switching = true;
+      message = 'Switching to $target…';
+    });
+    String? result;
+    try {
+      result = await channel
+          .invokeMethod<String>('switch', {'gateway': target})
+          .timeout(const Duration(seconds: 25));
+    } catch (_) {
+      result = null;
+    }
+    if (!mounted || request != generation) return;
+    setState(() {
+      switching = false;
+      if (result == 'switched') gatewayIP = target;
+      message = result == 'switched'
+          ? 'Switched to $target'
+          : 'Switch failed. Checking the current gateway…';
+    });
+    timer = Timer(const Duration(seconds: 1), () => run('status'));
+  }
+
   bool pending = false, foreground = true, active = false, observed = false;
   Timer? timer;
   int generation = 0;
@@ -26,6 +55,16 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'statusChanged' &&
+          mounted &&
+          foreground &&
+          interacted &&
+          !pending &&
+          !switching) {
+        await run('status');
+      }
+    });
   }
 
   @override
@@ -35,6 +74,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     if (!foreground) {
       generation++;
       setState(() {
+        switching = false;
+        gatewayIP = null;
         input.clear();
         proof = null;
         message = null;
@@ -50,6 +91,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     timer?.cancel();
+    channel.setMethodCallHandler(null);
     input.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -82,7 +124,12 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   }
 
   Future<void> run(String action, {String? gateway}) async {
-    if (pending || !foreground) return;
+    if (pending || !foreground || (switching && action != 'disconnect')) return;
+    if (action == 'disconnect') {
+      generation++;
+      switching = false;
+      gatewayIP = null;
+    }
     timer?.cancel();
     interacted = true;
     final request = ++generation;
@@ -139,6 +186,13 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         return;
       }
       if (value == 'installed') input.clear();
+      if (value?.startsWith('connected ') == true) {
+        gatewayIP = value!.substring(10);
+        value = 'connected';
+      } else if (action == 'status') {
+        gatewayIP = null;
+        if (value?.startsWith('recovering ') == true) value = 'recovering';
+      }
       if ([
         'recovering',
         'connecting',
@@ -195,6 +249,9 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) => MobileDashboard(
     tablet: TabletVpn(
       connect: (ip) => run('connect', gateway: ip),
+      gateway: gatewayIP,
+      switching: switching,
+      switchTo: switchExit,
       disconnect: () => run('disconnect'),
       busy: pending,
       active: active,

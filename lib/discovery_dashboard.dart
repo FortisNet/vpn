@@ -41,6 +41,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   int generation = 0;
 
   bool get active => gateway != null;
+  String? switching;
   bool get stopping => state == 'disconnecting';
   bool get verified =>
       state == 'connected' && active && snapshot?.clientIp == gateway;
@@ -66,6 +67,16 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     _ => 'VPN status unavailable',
   };
 
+  void scheduleStatus() {
+    polling?.cancel();
+    final delay = switch (state) {
+      'disconnected' => 30,
+      'connected' => 5,
+      _ => 2,
+    };
+    polling = Timer.periodic(Duration(seconds: delay), (_) => poll());
+  }
+
   void transition(String next, String? ip) {
     if (state == next && gateway == ip) return;
     final refreshIp = active || ip != null;
@@ -82,6 +93,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
         busy = false;
       }
     });
+    scheduleStatus();
     if (refreshIp) unawaited(load());
   }
 
@@ -109,6 +121,56 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
       transition('disconnected', null);
     } else {
       transition('unknown', gateway);
+    }
+  }
+
+  Future<void> switchTo(RegisteredNode node) async {
+    if (switching != null ||
+        busy ||
+        changing ||
+        state != 'connected' ||
+        node.ip == gateway) {
+      return;
+    }
+    final before = generation;
+    setState(() {
+      switching = node.ip;
+      failure = null;
+    });
+    try {
+      await load();
+      if (!mounted ||
+          generation != before ||
+          changing ||
+          state != 'connected') {
+        return;
+      }
+      if (selected?.location != node.location ||
+          snapshot?.nodes.any(
+                (n) =>
+                    n.id == node.id &&
+                    n.ip == node.ip &&
+                    n.location == node.location &&
+                    n.vpnReady &&
+                    n.age < 30,
+              ) !=
+              true) {
+        setState(() => failure = 'Server no longer available.');
+        return;
+      }
+      final result = await widget.tunnel.call('switch', node.ip);
+      if (!mounted || generation != before || changing || stopping) return;
+      if (result == 'switched') {
+        transition('connected', node.ip);
+      } else {
+        setState(() => failure = 'Switch failed. Checking the current exit…');
+        await poll();
+        if (mounted && before == generation && state == 'connected') {
+          setState(() => failure = 'Switch failed. Current gateway · $gateway');
+        }
+      }
+    } finally {
+      if (mounted) setState(() => switching = null);
     }
   }
 
@@ -182,7 +244,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     unawaited(widget.tray?.start((_) => change(!active)));
     unawaited(load());
     unawaited(poll());
-    polling = Timer.periodic(const Duration(seconds: 2), (_) => poll());
+    widget.tunnel.listen(poll);
+    scheduleStatus();
     refresh = Timer.periodic(directoryRefreshInterval, (_) => load());
   }
 
@@ -190,6 +253,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   void dispose() {
     refresh?.cancel();
     polling?.cancel();
+    widget.tunnel.listen(null);
     widget.tray?.dispose();
     super.dispose();
   }
@@ -468,6 +532,23 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                                             ],
                                           ),
                                         ),
+                                        if (state == 'connected' &&
+                                            n.vpnReady &&
+                                            gateway != n.ip &&
+                                            selected?.location == n.location)
+                                          TextButton(
+                                            onPressed:
+                                                switching != null ||
+                                                    busy ||
+                                                    changing
+                                                ? null
+                                                : () => switchTo(n),
+                                            child: Text(
+                                              switching == n.ip
+                                                  ? 'Switching…'
+                                                  : 'Switch',
+                                            ),
+                                          ),
                                         Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.end,

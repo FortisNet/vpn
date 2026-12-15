@@ -11,5 +11,5 @@ ssl=$(pkg-config --variable=libdir openssl)
 c++ -std=c++20 -O2 -Inative -I../node/vpn/include $(pkg-config --cflags openssl) \
   -c ios/PacketTunnel/Wire.cpp -o "$out/Wire.o"
 swiftc -O -parse-as-library -import-objc-header ios/PacketTunnel/Wire.h \
-  ios/Shared/Identity.swift macos/FortisWire/Session.swift macos/FortisWire/Probe.swift "$out/Pin.swift" \
+  ios/Shared/Identity.swift macos/FortisWire/Session.swift ios/Shared/ExitProbe.swift macos/FortisWire/Probe.swift "$out/Pin.swift" \
   "$out/Wire.o" "$ssl/libssl.a" "$ssl/libcrypto.a" -lc++ -o "$out/fortis-session"

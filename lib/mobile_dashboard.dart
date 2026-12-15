@@ -104,11 +104,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   bool recheck = false;
 
   Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
+    final origin = vpn?.gateway;
+    final switching = vpn?.active == true;
+    bool eligible() =>
+        vpn?.active == switching &&
+        (!switching ||
+            (exact != null &&
+                vpn?.gateway == origin &&
+                vpn?.canSwitch(exact, servers) == true));
     if (loading ||
         (!fresh && !recheck) ||
         !foreground ||
         vpn?.busy != false ||
-        vpn?.active != false) {
+        !eligible()) {
       return;
     }
     final before = epoch;
@@ -118,7 +126,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         epoch != before + 1 ||
         !fresh ||
         vpn?.busy != false ||
-        vpn?.active != false) {
+        !eligible()) {
       return;
     }
     final best = exact == null
@@ -141,7 +149,15 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       return;
     }
     setState(() => selected = best.id);
-    vpn!.connect(best.ip);
+    if (switching) {
+      if (best.age < 30) {
+        vpn!.switchTo!(best.ip);
+      } else {
+        setState(() => note = 'Waiting for a fresh server check-in.');
+      }
+    } else {
+      vpn!.connect(best.ip);
+    }
   }
 
   bool loading = false, fresh = false;
@@ -158,6 +174,18 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (foreground) unawaited(refresh(background: true));
     });
     unawaited(refresh());
+  }
+
+  @override
+  void didUpdateWidget(ServerAtlas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final old = oldWidget.tablet ?? oldWidget.phone;
+    if (old?.gateway == vpn?.gateway && old?.active == vpn?.active) return;
+    epoch++;
+    loading = fresh = recheck = false;
+    expiry?.cancel();
+    clientIp = null;
+    if (foreground) unawaited(refresh());
   }
 
   @override
@@ -203,6 +231,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       final available = result.nodes.where((s) => s.vpnReady).toList();
       servers = available;
       selected =
+          servers.where((s) => s.ip == vpn?.gateway).firstOrNull?.id ??
           servers.where((s) => s.id == selected).firstOrNull?.id ??
           servers.firstOrNull?.id;
       fresh = servers.isNotEmpty;
@@ -432,16 +461,24 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                         fontSize: 12,
                       ),
                     ),
-                    trailing: Text(
-                      !fresh
-                          ? 'Saved'
-                          : s.vpnReady
-                          ? 'Listed'
-                          : 'Discovery',
-                      style: TextStyle(
-                        color: fresh ? Palette.accent : Palette.secondary,
-                      ),
-                    ),
+                    trailing: vpn?.canSwitch(s, servers) == true
+                        ? TextButton(
+                            onPressed:
+                                loading || (!fresh && !recheck) || vpn!.busy
+                                ? null
+                                : () => connectCountry(s.country, s),
+                            child: const Text('Switch'),
+                          )
+                        : Text(
+                            !fresh
+                                ? 'Saved'
+                                : s.vpnReady
+                                ? 'Listed'
+                                : 'Discovery',
+                            style: TextStyle(
+                              color: fresh ? Palette.accent : Palette.secondary,
+                            ),
+                          ),
                   ),
                 ),
               ),

@@ -5,12 +5,17 @@ release=no
 if test "$#" = 1 && test "$1" = --release-smoke; then
   release=yes
   export FORTIS_EMULATOR_HEADLESS=yes
+elif test "$#" = 2 && test "$1" = --london-udp; then
+  test -s "$2"
+  export FORTIS_EMULATOR_HEADLESS=yes FW_ANDROID_SCOPE=device
+elif test "$#" = 1 && test "$1" = --aegis; then
+  export FORTIS_EMULATOR_HEADLESS=yes FW_ANDROID_SCOPE=app
 elif test "$#" = 1 && test "$1" = --local; then
   export FW_ANDROID_SCOPE=device
 elif test "$#" = 4; then
   test -s "$2" && test -s "$3" && test -s "$4/SHA256SUMS" || exit 2
 else
-  echo 'usage: fortiswire-android.sh --release-smoke | --local | IPV4 KNOWN_HOSTS IDENTITY SERVER_PACKAGE' >&2
+  echo 'usage: fortiswire-android.sh --release-smoke | --aegis | --london-udp TEST_BINARY | --local | IPV4 KNOWN_HOSTS IDENTITY SERVER_PACKAGE' >&2
   exit 2
 fi
 app=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,6 +54,11 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
+if test "$1" = --london-udp; then
+  sh "$app/tool/build-aegis-emulator.sh" "$tmp" london
+elif test "$1" = --aegis; then
+  sh "$app/tool/build-aegis-emulator.sh" "$tmp"
+fi
 if test "$release" = yes; then
   # Single-use signing material stays in the disposable emulator directory.
   FW_TEST_PASS=$(openssl rand -hex 16)
@@ -70,6 +80,13 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 adb -s "$FW_EMULATOR" emu avd name | tr -d '\r' | grep -qx FortisLab
+if test "$1" = --london-udp; then
+  . "$app/tool/test-london-udp.sh"
+  exit 0
+elif test "$1" = --aegis; then
+  . "$app/tool/test-aegis-emulator.sh"
+  exit 0
+fi
 if test "$release" = yes; then
   device() { adb -s "$FW_EMULATOR" "$@"; }
   device install "$tmp/smoke.apk"
@@ -78,11 +95,17 @@ if test "$release" = yes; then
     sleep 1
     device shell uiautomator dump /sdcard/smoke.xml >/dev/null || continue
     device exec-out cat /sdcard/smoke.xml >"$tmp/screen"
-    if grep -q 'Device enrollment' "$tmp/screen" && grep -q 'Enroll with a private invitation' "$tmp/screen"; then
-      if grep -Eq '(text|content-desc)="Connect"|Full emulator' "$tmp/screen"; then exit 1; fi
+    # The phone dashboard places the collapsed enrollment panel below the globe.
+    if grep -q 'Full emulator' "$tmp/screen" || tr '<' '\n' <"$tmp/screen" |
+      grep -E '(text|content-desc)="Connect"' | grep -q 'enabled="true"'; then
+      echo 'Unexpected test mode or enabled Connect before enrollment' >&2
+      exit 1
+    fi
+    if grep -q 'Device enrollment' "$tmp/screen" && grep -q 'No device profile' "$tmp/screen"; then
       echo 'Release requires enrollment before Connect.'
       exit 0
     fi
+    device shell input swipe 30 1800 30 500 350
   done
   echo 'Release enrollment screen unavailable' >&2
   exit 1
