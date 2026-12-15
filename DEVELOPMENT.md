@@ -16,6 +16,8 @@ Run `sh tool/build-android-wire.sh` after native changes. From the android direc
 
 ## Android release candidate
 
+Use JDK 21 for Android release lint. Set JAVA_HOME to the JDK directory and run `flutter config --jdk-dir="$JAVA_HOME"` so Flutter and Gradle use the same runtime.
+
 On the Apple Silicon build host with the sibling FortisWire checkout and Android NDK 28.2.13676358, run
 
 ```sh
