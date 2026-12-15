@@ -13,8 +13,9 @@ Future<void> main() async {
   const channel = MethodChannel('fortiswire/android');
   Future<String?> call(String name, [Object? data]) =>
       channel.invokeMethod<String>(name, data);
-  if (await call('scope') == 'managed')
+  if (await call('scope') == 'managed') {
     throw StateError('Expected clean device');
+  }
   final result = await call('enroll', enrollmentRequest(''));
   if (result != 'ok' || await call('scope') != 'managed') {
     throw StateError('Enrollment failed');
