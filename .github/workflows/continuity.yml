@@ -30,12 +30,20 @@ jobs:
           ref: 0fc8ab98403b5d36af114de61888a557e682f203
           path: node
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FortisNet/node-os
+          ref: 7ea4ded2ffd3cf5861a95ba93863aab72245317e
+          path: node-os
+          sparse-checkout: tools/fortiswire
+          persist-credentials: false
       - name: Prepare Flutter and native dependencies
         run: |
           git clone -q --depth=1 -b 3.50.1 https://github.com/flutter/flutter.git ../flutter
           test "$(git -C ../flutter rev-parse HEAD)" = "$FLUTTER_REV"
           echo "$GITHUB_WORKSPACE/flutter/bin" >> "$GITHUB_PATH"
           if [ "$RUNNER_OS" = macOS ]; then
+            echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
             echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig" >> "$GITHUB_ENV"
           fi
           ../flutter/bin/flutter pub get --enforce-lockfile
