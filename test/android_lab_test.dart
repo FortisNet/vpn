@@ -2,6 +2,7 @@ import 'dart:ui' show AppLifecycleState;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart' show TextField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/android_lab.dart';
 
@@ -23,6 +24,78 @@ void main() {
     });
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  testWidgets(
+    'managed idle status waits for events and reconciles after 15 seconds',
+    (tester) async {
+      var polls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'scope') return 'managed';
+        if (call.method == 'status') polls++;
+        return 'down';
+      });
+      await tester.pumpWidget(const AndroidLab());
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 12));
+      expect(polls, 1);
+      await tester.pump(const Duration(seconds: 4));
+      expect(polls, 2);
+    },
+  );
+  testWidgets(
+    'Android enrolls only on request and separates enrollment from connection',
+    (tester) async {
+      final actions = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'scope') return scope;
+        if (call.method == 'status') return status;
+        actions.add(call.method);
+        if (call.method == 'revocationID') return '2 ${'af' * 32}';
+        if (call.method == 'enroll') {
+          expect(call.arguments, 'app invite');
+          scope = 'managed';
+          return 'ok';
+        }
+        return 'failed';
+      });
+      await tester.pumpWidget(const AndroidLab());
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Device enrollment'));
+      await tester.tap(find.text('Device enrollment'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'app invite');
+      await tester.ensureVisible(find.text('Enroll this device'));
+      await tester.tap(find.text('Enroll this device'));
+      await tester.pumpAndSettle();
+      expect(actions, ['enroll']);
+      expect(find.text('Android  ·  Managed device'), findsOneWidget);
+      expect(find.text('Forget this device'), findsOneWidget);
+      final show = find.text('Show device ID for revocation');
+      await tester.ensureVisible(show);
+      await tester.tap(show);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Slot 2.'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Slot 2.'), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Connect'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'release without a profile offers enrollment and no test connection',
+    (tester) async {
+      scope = 'unconfigured';
+      await tester.pumpWidget(const AndroidLab());
+      await tester.pumpAndSettle();
+      expect(find.text('Device enrollment'), findsOneWidget);
+      expect(find.text('Connect'), findsNothing);
+      expect(find.textContaining('App-only'), findsNothing);
+      expect(find.text('No device profile'), findsOneWidget);
+    },
+  );
 
   testWidgets('dual profile describes IPv6 as isolated', (tester) async {
     scope = 'dual';
@@ -58,6 +131,7 @@ void main() {
           },
         ),
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
       expect(find.text('Waiting for Android permission'), findsOneWidget);
@@ -129,6 +203,17 @@ void main() {
     await tester.pump();
     expect(find.text('HTTPS verified'), findsNothing);
     expect(probes, 2);
+  });
+
+  testWidgets('lab AEGIS status still requires an independent HTTPS check', (
+    tester,
+  ) async {
+    status = 'active/1/aegis128l';
+    await tester.pumpWidget(AndroidLab(probe: () async => false));
+    await tester.pumpAndSettle();
+    expect(find.text('AEGIS-128L · Lab'), findsOneWidget);
+    expect(find.text('Retry HTTPS check'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
   });
 
   testWidgets('retrying HTTPS preserves the authenticated association', (

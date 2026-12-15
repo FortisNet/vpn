@@ -2,6 +2,10 @@ import Cocoa
 import FlutterMacOS
 import SwiftUI
 
+private func trayIconName(connected: Bool) -> String {
+  connected ? "FortisTrayConnected" : "FortisTray"
+}
+
 final class FortisMenuBar: NSObject {
   private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   private let popover = NSPopover()
@@ -56,9 +60,8 @@ final class FortisMenuBar: NSObject {
   }
 
   private func updateIcon(connected: Bool) {
-    let symbol = connected ? "shield.lefthalf.filled" : "shield"
-    statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Fortis VPN")
-    statusItem.button?.toolTip = connected ? "Fortis VPN · \(model.state.status)" : "Fortis VPN · Disconnected"
+    statusItem.button?.image = NSImage(named: trayIconName(connected: connected))
+    statusItem.button?.toolTip = "Fortis VPN · \(model.state.status)"
   }
 
   @objc private func togglePopover(_ sender: NSStatusBarButton) {
@@ -142,7 +145,7 @@ private struct TrayPanel: View {
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 9) {
-          Image(systemName: model.state.connected ? "checkmark.shield" : "shield")
+          Image(trayIconName(connected: model.state.connected))
             .foregroundColor(model.state.connected ? accent : Color.orange.opacity(0.82))
             .accessibilityHidden(true)
           Text(model.state.status)

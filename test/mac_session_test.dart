@@ -1,0 +1,324 @@
+import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:fortis_vpn/Service/mac_tunnel.dart';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fortis_vpn/Service/directory.dart';
+import 'package:fortis_vpn/Service/mac_session.dart';
+import 'package:fortis_vpn/discovery_dashboard.dart';
+import 'package:material_ui/material_ui.dart';
+
+class FakeWorker extends MacTunnel {
+  String? peer;
+  String reply = "unconfigured";
+  String start = "connecting";
+  bool stopped = false;
+  final switched = Completer<String>();
+  final targets = <String>[];
+  @override
+  Future<String> call(String method, [String? gateway]) async {
+    if (method == "status") return reply;
+    if (method == "switch") {
+      targets.add(gateway!);
+      final answer = await switched.future;
+      if (answer == 'switched' && !stopped) reply = 'connected $gateway';
+      return answer;
+    }
+    if (method == "connect") {
+      peer = gateway;
+      if (start == "connecting") reply = "connecting $gateway";
+      return start;
+    }
+    if (method != "disconnect") throw StateError(method);
+    stopped = true;
+    reply = "disconnected";
+    return "disconnecting";
+  }
+}
+
+void main() {
+  const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
+  const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
+  for (final outcome in ['switched', 'switchFailed', 'cancel']) {
+    testWidgets('manual switch keeps Disconnect usable: $outcome', (t) async {
+      const b = RegisteredNode('b', 'London', '198.51.100.3', 1, true);
+      final fake = FakeWorker()..reply = 'connected ${one.ip}';
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: fake,
+            fetch: () async =>
+                DirectorySnapshot(fake.reply.split(' ').last, [one, b, two]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Switch'),
+        60,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Switch'), findsOneWidget);
+      await t.ensureVisible(find.text('Switch'));
+      await t.tap(find.text('Switch'));
+      await t.pumpAndSettle();
+      expect(fake.targets, [b.ip]);
+      expect(fake.stopped, isFalse);
+      expect(fake.peer, isNull);
+      if (outcome == 'cancel') {
+        await t.ensureVisible(find.text('Disconnect'));
+        await t.tap(find.text('Disconnect'));
+        await t.pumpAndSettle();
+      }
+      fake.switched.complete(outcome == 'cancel' ? 'switched' : outcome);
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      if (outcome == 'cancel') {
+        expect(
+          find.text('VPN disconnected', skipOffstage: false),
+          findsOneWidget,
+        );
+      } else {
+        expect(fake.stopped, isFalse);
+        expect(
+          fake.reply,
+          'connected ${outcome == 'switched' ? b.ip : one.ip}',
+        );
+        expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  test('requires authentication and exact exit match on every association', () {
+    final state = ProbeStatus(one.ip);
+    expect(() => state.receive('VERIFIED ${one.ip}'), throwsFormatException);
+    state.receive('AUTH AES-128-GCM');
+    expect(state.verified, isFalse);
+    expect(() => state.receive('VERIFIED ${two.ip}'), throwsFormatException);
+    state.receive('VERIFIED ${one.ip}');
+    expect(state.verified, isTrue);
+    state.receive('RENEW');
+    expect(state.verified, isFalse);
+    expect(() => state.receive('VERIFIED ${one.ip}'), throwsFormatException);
+  });
+  testWidgets(
+    'failover requires a new verified exit and never triggers another Connect',
+    (tester) async {
+      const backup = RegisteredNode(
+        'backup',
+        'London',
+        '198.51.100.3',
+        0,
+        true,
+      );
+      final fake = FakeWorker()..reply = 'connected ${one.ip}';
+      var exit = one.ip;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: fake,
+            fetch: () async => DirectorySnapshot(exit, [one, backup]),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
+      fake.reply = 'recovering ${one.ip}';
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Reconnecting…', skipOffstage: false), findsOneWidget);
+      fake.reply = 'connected ${backup.ip}';
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Exit IP unverified', skipOffstage: false),
+        findsOneWidget,
+      );
+      exit = backup.ip;
+      await tester.pump(const Duration(minutes: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
+      expect(fake.peer, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  for (final multiple in [false, true]) {
+    testWidgets('select, connect, verify and disconnect multiple=$multiple', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(850, 585);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fake = FakeWorker();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: fake,
+            fetch: () async => DirectorySnapshot(
+              fake.reply.startsWith('connected ') ? fake.peer! : '198.51.100.9',
+              [one, if (multiple) two],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final node = multiple ? two : one;
+      if (multiple) {
+        await tester.scrollUntilVisible(
+          find.text('Connect'),
+          75,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.tap(find.text('Connect'));
+        await tester.pumpAndSettle();
+        expect(fake.peer, isNull);
+        expect(find.text('Select a test node'), findsOneWidget);
+      } else {
+        expect(find.text('Selected · London'), findsOneWidget);
+      }
+      await tester.scrollUntilVisible(
+        find.text(node.location),
+        65,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(node.location));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Connect'),
+        75,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(fake.peer, node.ip);
+      fake.reply = 'connected ${node.ip}';
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
+      expect(find.text('Disconnect'), findsOneWidget);
+      await tester.tap(find.text('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(fake.stopped, isTrue);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Connect'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets(
+    'restore, mismatch, recovery and verification need no fresh start',
+    (t) async {
+      final fake = FakeWorker()..reply = 'connected ${one.ip}';
+      var ip = two.ip;
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: fake,
+            fetch: () async => DirectorySnapshot(ip, [one]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Exit IP unverified'), findsOneWidget);
+      fake.reply = 'recovering ${one.ip}';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.text('Reconnecting…'), findsOneWidget);
+      ip = one.ip;
+      fake.reply = 'connected ${one.ip}';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
+      expect(fake.peer, isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('denied configuration never reports connected', (t) async {
+    final fake = FakeWorker()..start = 'denied';
+    await t.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          tunnel: fake,
+          fetch: () async => const DirectorySnapshot('198.51.100.9', [one]),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Connect'));
+    await t.tap(find.text('Connect'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('did not allow'), findsOneWidget);
+    expect(find.text('VPN disconnected', skipOffstage: false), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('desktop hover connects with refreshed country load', (t) async {
+    var reads = 0;
+    final fake = FakeWorker();
+    await t.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          tunnel: fake,
+          fetch: () async {
+            reads++;
+            return DirectorySnapshot('198.51.100.9', [
+              RegisteredNode(
+                'a',
+                'London, UK',
+                one.ip,
+                2,
+                true,
+                false,
+                reads == 1 ? 5 : 75,
+              ),
+              RegisteredNode('b', 'Manchester, UK', two.ip, 1, true, false, 25),
+            ]);
+          },
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final button = find.byKey(const ValueKey('country-United Kingdom'));
+    expect(button, findsNothing);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(t.getCenter(find.text('United Kingdom')));
+    await t.pumpAndSettle();
+    expect(find.text('Avg CPU 15%'), findsOneWidget);
+    expect(button, findsNothing);
+    await t.tap(find.text('United Kingdom'));
+    await t.pumpAndSettle();
+    expect(button, findsOneWidget);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(fake.peer, two.ip);
+    await mouse.removePointer();
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+}

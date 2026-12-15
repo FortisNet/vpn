@@ -12,6 +12,7 @@ import 'Service/preview_vpn_service.dart';
 import 'Service/vpn_service.dart';
 import 'advanced_connect_dialog.dart';
 import 'desktop_tray.dart';
+import 'discovery_dashboard.dart';
 import 'link_dashboard.dart';
 import 'network_globe.dart';
 import 'palette.dart';
@@ -19,10 +20,13 @@ import 'palette.dart';
 void main() => runApp(
   Platform.isIOS
       ? const IosVpnApp()
-      : kDebugMode && Platform.isAndroid
+      : Platform.isAndroid
       ? const AndroidLab()
       : FortisVpnApp(
           service: const PreviewVpnService(),
+          discovery:
+              Platform.isMacOS &&
+              !const bool.fromEnvironment("FORTISWIRE_PREVIEW"),
           tray: DesktopTray.forCurrentPlatform(),
           controlPath: kDebugMode
               ? const String.fromEnvironment('FORTISWIRE_CONTROL')
@@ -35,9 +39,11 @@ class FortisVpnApp extends StatelessWidget {
     required this.service,
     this.tray,
     this.controlPath = '',
+    this.discovery = false,
     super.key,
   });
   final String controlPath;
+  final bool discovery;
 
   final VpnService service;
   final DesktopTray? tray;
@@ -61,6 +67,8 @@ class FortisVpnApp extends StatelessWidget {
       ),
       home: kDebugMode && controlPath.isNotEmpty
           ? LinkDashboard(path: controlPath, tray: tray)
+          : discovery
+          ? DiscoveryDashboard(tray: tray)
           : VpnDashboard(service: service, tray: tray),
     );
   }

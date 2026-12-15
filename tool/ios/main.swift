@@ -22,18 +22,84 @@ func test() throws {
   let invite: Invitation = try decode("invite.json")
   let device = try Identity.point(key)
   let proof = try Identity.proof(invite, key: key)
-  try JSONEncoder().encode(proof).write(to: URL(fileURLWithPath: "proof.json"))
+  let data = try invite.host == nil ? JSONEncoder().encode(proof) : DeviceExchange.payload(invite, key)
+  try data.write(to: URL(fileURLWithPath: "proof.json"))
   try run(["issue", "--gateway", "127.0.0.1", "--dual"])
   let signed: SignedProfile = try decode("profile.json")
   let profile = try signed.verified(invite, device: device)
+  if FileManager.default.fileExists(atPath: "revocation-id") {
+    let expected = try String(contentsOfFile: "revocation-id", encoding: .utf8)
+    precondition(profile.revocationID == expected && !profile.dual)
+  }
   rejected { _ = try signed.verified(invite, device: Data()) }
   rejected { _ = try signed.verified(Invitation(challenge: Data(repeating: 0, count: 32), issuer: invite.issuer), device: device) }
   rejected { _ = try SignedProfile(body: signed.body + Data([0]), signature: signed.signature).verified(invite, device: device) }
-  let dir = try profile.credentials()
+  // CA-signed certificates with a different DNS identity must fail at enrollment.
+  for name in ["outsider.pem", "alternate.pem"] {
+    let pem = try String(contentsOfFile: name, encoding: .utf8)
+    let der = Data(base64Encoded: pem.split(separator: "\n").dropFirst().dropLast().joined())!
+    let wrong = Profile(challenge: profile.challenge, gateway: profile.gateway,
+      slot: profile.slot, dual: profile.dual, ca: profile.ca, client: profile.client, server: der)
+    rejected { try wrong.validate(device: device, invitation: invite) }
+  }
+  var deleted: [String] = []
+  try Identity.forget { query in
+    precondition(query[kSecAttrAccessGroup] as? String == Identity.group)
+    precondition(query[kSecReturnRef] == nil)
+    if let account = query[kSecAttrAccount] as? String {
+      precondition(query[kSecAttrService] as? String == "io.fortisnet.vpn.v1")
+      deleted.append(account)
+      return errSecItemNotFound
+    }
+    precondition(query[kSecAttrApplicationTag] as? Data == Data("io.fortisnet.vpn.signing.v1".utf8))
+    deleted.append("key")
+    return errSecSuccess
+  }
+  precondition(deleted == ["current", "pending", "key"])
+  rejected { try Identity.forget { _ in errSecInteractionNotAllowed } }
+  var current = profile
+  if invite.host != nil {
+    let old = try DeviceExchange.validated(Data(contentsOf: URL(fileURLWithPath: "profile.json")), invite, device)
+    var bad = invite
+    bad.host = "untrusted.example"
+    rejected { _ = try DeviceExchange.payload(bad, key) }
+    let due = Date(timeIntervalSince1970: Double(profile.renewAfter!))
+    let early = try DeviceExchange.next(old, profile, now: due.addingTimeInterval(-1))
+    precondition(early == nil)
+    let next = try DeviceExchange.next(old, profile, now: due)!
+    try DeviceExchange.payload(next, key).write(to: URL(fileURLWithPath: "proof.json"))
+    try run(["renew"])
+    let bytes = try Data(contentsOf: URL(fileURLWithPath: "profile.json"))
+    rejected { _ = try DeviceExchange.validated(bytes, invite, device) }
+    let updated = try DeviceExchange.validated(bytes, next, device)
+    let rotated = try DeviceExchange.rotation(old, updated, device)
+    precondition(rotated.configurationID == old.configurationID)
+    current = try rotated.signed.verified(next, device: device)
+    let expected = try String(contentsOfFile: "revocation-id", encoding: .utf8)
+    precondition(current.revocationID == expected && current.client != profile.client)
+    print("Device proof, renewal boundary, replacement pin and stable VPN configuration passed")
+  }
+  let dir = try current.credentials()
   defer { try? FileManager.default.removeItem(at: dir) }
   precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("client.key").path))
   testWire(key, dir.path, 0)
   testWire(key, dir.path, 1)
+  rejected { _ = try current.forPeer("192.0.2.10") }
+  if invite.host != nil {
+    let address = "138.68.172.190"
+    let peer = try current.forPeer(address)
+    precondition(peer.server != current.server && peer.client == current.client && peer.slot == current.slot)
+    let alternate = try peer.credentials()
+    defer { try? FileManager.default.removeItem(at: alternate) }
+    // Separate credentials let both gateways serve the same device concurrently.
+    let files = FileManager.default
+    try files.createDirectory(atPath: "second", withIntermediateDirectories: false)
+    for (source, dest) in [("backups/\(address).pem", "server.pem"), ("outsider.key", "server.key"),
+                           ("ca.pem", "ca.pem")] {
+      try files.copyItem(atPath: source, toPath: "second/" + dest)
+    }
+    testHandoff(key, dir.path, alternate.path)
+  }
 }
 
 do { try test() } catch { print("Apple integration failed", error); exit(1) }

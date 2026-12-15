@@ -32,6 +32,11 @@ def main():
     args = parser.parse_args()
     if Path(".").stat().st_mode & 0o077:
         parser.error("issuer directory must have mode 700")
+    subprocess.run(["openssl", "verify", "-CAfile", "ca.pem", "-purpose", "sslserver",
+                    "-verify_hostname", "server.test", "server.pem"], check=True)
+    usage = openssl("x509", "-in", "server.pem", "-noout", "-ext", "extendedKeyUsage")
+    if b"TLS Web Server Authentication" not in usage:
+        parser.error("iOS requires an explicit serverAuth certificate. Regenerate the lab credentials.")
     if args.action == "invite":
         issuer = openssl("pkey", "-in", "ca.key", "-pubout", "-outform", "DER")
         if len(issuer) != 91 or Path("claimed").exists():
@@ -48,8 +53,6 @@ def main():
     create("device.der", base64.b64decode(request["device"], validate=True))
     create("proof", base64.b64decode(request["proof"], validate=True))
     subprocess.run(["sh", str(ISSUER)], check=True)
-    subprocess.run(["openssl", "verify", "-CAfile", "ca.pem", "-purpose", "sslserver",
-                    "-verify_hostname", "server.test", "server.pem"], check=True)
     def cert(name):
         return encode(openssl("x509", "-in", name, "-outform", "DER"))
     body = json.dumps(dict(challenge=encode(Path("claimed").read_bytes()), gateway=str(args.gateway),

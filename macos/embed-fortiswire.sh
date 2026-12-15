@@ -1,5 +1,15 @@
 #!/bin/sh
 set -eu
+pin="$SRCROOT/../build/macos-wire/issuer.spki"
+mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+resource="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Issuer.spki"
+if test -s "$pin"; then
+  install -m 644 "$pin" "$resource"
+else
+  rm -f "$resource"
+  echo "warning: Missing FortisWire issuer pin. Native enrollment disabled."
+fi
+rm -f "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/fortis-session"
 core="${FORTISWIRE_SOURCE:-$SRCROOT/../../node/vpn/fortiswire}"
 dest="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
 lib="$dest/libfortiswire.dylib"

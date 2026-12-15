@@ -17,6 +17,8 @@ class TraySnapshot {
     required this.error,
     this.linkStatus,
     this.linkActive = false,
+    this.systemVpn = false,
+    this.exitVerified,
   }) : countries =
            {for (final node in nodes) node.countryCode: node}.values.toList()
              ..sort((a, b) => a.countryCode.compareTo(b.countryCode));
@@ -27,8 +29,14 @@ class TraySnapshot {
   final String? error;
 
   final String? linkStatus;
+  final bool systemVpn;
+  final bool? exitVerified;
   final bool linkActive;
-  String get mode => linkStatus == null ? 'Offline preview' : 'Private lab';
+  String get mode => systemVpn
+      ? 'FortisWire'
+      : linkStatus == null
+      ? 'Offline preview'
+      : 'Private lab';
   String get status =>
       linkStatus ??
       (busy
@@ -37,7 +45,9 @@ class TraySnapshot {
           ? 'Disconnected'
           : 'Simulated · ${connected!.city}');
 
-  String get action => linkStatus != null
+  String get action => systemVpn
+      ? (linkActive ? 'Disconnect' : 'Connect')
+      : linkStatus != null
       ? (linkActive ? 'Disconnect' : 'Connect to peer')
       : connected == null
       ? 'Quick connect'
@@ -78,7 +88,9 @@ class _MacTray implements DesktopTray {
   Future<void> update(TraySnapshot snapshot) =>
       _channel.invokeMethod<void>('sync', {
         'status': snapshot.status,
-        'connected': snapshot.connected != null || snapshot.linkActive,
+        'connected':
+            snapshot.exitVerified ??
+            (snapshot.connected != null || snapshot.linkActive),
         'mode': snapshot.mode,
         'countryCode': snapshot.connected?.countryCode,
         'action': snapshot.action,

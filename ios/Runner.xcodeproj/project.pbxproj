@@ -20,6 +20,7 @@
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		7C93F5753758FB4AD1471DE7 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B5A402E3B8BB83A325F7C28C /* NetworkExtension.framework */; };
 		88259FBEC9F93C1E636C024B /* TunnelPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26DDE3833F18D396314292F /* TunnelPolicy.swift */; };
+		3F5F96739DE01AC3B9C9AADA /* ExitProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE221CCD5E808968BB878E03 /* ExitProbe.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
@@ -28,6 +29,7 @@
 		CD64D920A982EE04EC9FFA41 /* PacketTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 88057FBC0ED562394BDE5062 /* PacketTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		DF50584073AE793DC3C0C451 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B5A402E3B8BB83A325F7C28C /* NetworkExtension.framework */; };
 		F849F204F36DF6E5935ABDF3 /* TunnelPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26DDE3833F18D396314292F /* TunnelPolicy.swift */; };
+		40DC55B645DF99B655E27DC5 /* ExitProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE221CCD5E808968BB878E03 /* ExitProbe.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -100,6 +102,7 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B5A402E3B8BB83A325F7C28C /* NetworkExtension.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = NetworkExtension.framework; path = System/Library/Frameworks/NetworkExtension.framework; sourceTree = SDKROOT; };
 		C26DDE3833F18D396314292F /* TunnelPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TunnelPolicy.swift; sourceTree = "<group>"; };
+		EE221CCD5E808968BB878E03 /* ExitProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExitProbe.swift; sourceTree = "<group>"; };
 		F3109BE304E69CD2F74B227C /* TunnelManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TunnelManager.swift; sourceTree = "<group>"; };
 		F597D8ED875BD91D672E5540 /* Wire.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = Wire.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -214,6 +217,7 @@
 			children = (
 				518150102F8CB346B9665587 /* Identity.swift */,
 				C26DDE3833F18D396314292F /* TunnelPolicy.swift */,
+				EE221CCD5E808968BB878E03 /* ExitProbe.swift */,
 			);
 			name = Shared;
 			path = Shared;
@@ -412,6 +416,7 @@
 				21F330B0EF9C93CD55B115D0 /* PacketTunnelProvider.swift in Sources */,
 				604D795F286C4C641511AFDD /* Identity.swift in Sources */,
 				F849F204F36DF6E5935ABDF3 /* TunnelPolicy.swift in Sources */,
+				40DC55B645DF99B655E27DC5 /* ExitProbe.swift in Sources */,
 				BA509F01ACF20B755F883EF3 /* Wire.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -426,6 +431,7 @@
 				6C3B2D1CB78CF9F0EE505340 /* TunnelManager.swift in Sources */,
 				CB8900C7A0C58487256978D6 /* Identity.swift in Sources */,
 				88259FBEC9F93C1E636C024B /* TunnelPolicy.swift in Sources */,
+				3F5F96739DE01AC3B9C9AADA /* ExitProbe.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

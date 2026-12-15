@@ -52,6 +52,27 @@ struct TunnelPolicy {
   }
 }
 
+// Defer only an already scheduled retry. Path changes never initiate
+// admission on their own or replenish the authentication budget.
+struct TransportGate {
+  private var observed = false
+  private var offline = false
+  private var pending = false
+
+  mutating func update(available: Bool) -> Bool {
+    if available { observed = true }
+    offline = observed && !available
+    guard available && pending else { return false }
+    pending = false
+    return true
+  }
+
+  mutating func shouldRetryNow() -> Bool {
+    pending = offline
+    return !offline
+  }
+}
+
 struct RetryBudget {
   private var remaining = 0
   mutating func authenticated() { remaining = 4 }
@@ -88,6 +109,12 @@ struct ReadGate {
 
 // One datagram carries one IP packet. Never replay queued data after a
 // disconnect or spin while the native worker is applying backpressure.
+// The provider runs all reads on one serial queue. Reuse scratch space, but
+// copy each accepted datagram into independent storage for packetFlow.
+final class PacketScratch {
+  fileprivate var bytes = [UInt8](repeating: 0, count: 1421)
+}
+
 enum PacketBridge {
   static func send(_ packets: [Data], families: [NSNumber], dual: Bool, to fd: Int32) throws {
     guard packets.count == families.count else { throw WireError.transport }
@@ -100,19 +127,105 @@ enum PacketBridge {
   }
 
   static func receive(from fd: Int32, dual: Bool, ready: Bool,
+                      scratch: PacketScratch = PacketScratch(),
+                      consume: ((Data) -> Bool)? = nil,
                       deliver: ([Data], [NSNumber]) -> Bool) throws {
     var packets = [Data](), families = [NSNumber]()
-    var buffer = [UInt8](repeating: 0, count: 1421)
     for _ in 0..<32 {
-      let n = read(fd, &buffer, buffer.count)
+      let n = scratch.bytes.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
       if n < 0 && (errno == EAGAIN || errno == EINTR) { break }
       guard n > 0 else { throw WireError.transport }
       guard ready else { continue }
-      let data = Data(buffer.prefix(n))
+      let data = Data(scratch.bytes.prefix(n))
       guard let family = TunnelPolicy.family(data, dual: dual) else { continue }
+      if consume?(data) == true { continue }
       packets.append(data)
       families.append(NSNumber(value: family))
     }
     if !packets.isEmpty && !deliver(packets, families) { throw WireError.transport }
+  }
+}
+
+
+// The directory ranks endpoints. Only the signed profile authorizes an address and key.
+struct GatewayDirectory: Decodable {
+  let version: Int
+  let serverTime: Int64
+  let nodes: [Entry]
+  struct Entry: Decodable {
+    let ipv4: String
+    let location: String
+    let vpnReady: Bool
+    let lastSeen: Int64
+    let cpuPercent: Int?
+    var sustainedLoad: Bool? = nil
+  }
+
+  func best(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
+    guard version == 1, nodes.count <= 256, (now-30...now+5).contains(serverTime) else { return nil }
+    return nodes.filter { n in
+      guard n.location == location, allowed.contains(n.ipv4), !failed.contains(n.ipv4),
+            n.vpnReady, (serverTime-29...serverTime+5).contains(n.lastSeen),
+            (now-29...now+5).contains(n.lastSeen), let cpu = n.cpuPercent else { return false }
+      return (0...100).contains(cpu)
+    }.min { a, b in
+      if (a.sustainedLoad == true) != (b.sustainedLoad == true) { return b.sustainedLoad == true }
+      if a.cpuPercent != b.cpuPercent { return (a.cpuPercent ?? 101) < (b.cpuPercent ?? 101) }
+      if a.lastSeen != b.lastSeen { return a.lastSeen > b.lastSeen }
+      return a.ipv4 < b.ipv4
+    }?.ipv4
+  }
+
+  static func read() async throws -> GatewayDirectory {
+    let url = URL(string: "https://vpn.fortisnet.io/api/nodes")!
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.urlCache = nil
+    config.timeoutIntervalForResource = 3
+    let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
+    defer { session.invalidateAndCancel() }
+    let (bytes, response) = try await session.bytes(from: url)
+    guard let http = response as? HTTPURLResponse, http.url == url, http.statusCode == 200,
+          http.mimeType == "application/json" else { throw WireError.transport }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < 65536 else { throw WireError.transport }
+      data.append(byte)
+    }
+    return try JSONDecoder().decode(GatewayDirectory.self, from: data)
+  }
+}
+
+// One switch at a time. Only the forwarding owner can touch packetFlow.
+// A second fresh proof is required before releasing the old association.
+struct ExitHandoff {
+  enum Phase { case preparing, checking, confirming, complete }
+  private(set) var phase = Phase.preparing
+  private(set) var probe: ExitProbe?
+  let target: String
+  let slot: Int
+
+  mutating func admitted() throws -> [UInt8] {
+    guard phase == .preparing else { throw WireError.transport }
+    phase = .checking
+    return nextProbe()
+  }
+
+  private mutating func nextProbe() -> [UInt8] {
+    let next = ExitProbe(slot: slot)
+    probe = next
+    return next.packet
+  }
+
+  mutating func accept(_ packet: Data) -> Bool {
+    guard let probe, probe.matches(Array(packet), expected: target) else { return false }
+    self.probe = nil
+    if phase == .checking {
+      phase = .confirming
+      _ = nextProbe()
+    } else {
+      phase = .complete
+    }
+    return true
   }
 }

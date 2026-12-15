@@ -1,0 +1,96 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fortis_vpn/Service/directory.dart';
+import 'package:fortis_vpn/discovery_dashboard.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  const node = {
+    'id': 'lon-test-01',
+    'location': 'London, UK',
+    'ipv4': '138.68.172.190',
+    'lastSeen': 100,
+    'vpnReady': false,
+  };
+  DirectorySnapshot read(List<Object> nodes, {int now = 105}) =>
+      DirectorySnapshot.parse(
+        jsonEncode({
+          'version': 1,
+          'clientIp': '198.51.100.9',
+          'serverTime': now,
+          'nodes': nodes,
+        }),
+      );
+
+  test('only fresh bounded CPU samples can reach selection', () {
+    expect(
+      read([
+        {...node, 'cpuPercent': 0},
+      ]).nodes.single.cpuPercent,
+      0,
+    );
+    expect(
+      read([
+        {...node, 'cpuPercent': 50},
+      ], now: 130).nodes.single.cpuPercent,
+      isNull,
+    );
+    for (final bad in [-1, 101, 4.5, '0']) {
+      expect(
+        () => read([
+          {...node, 'cpuPercent': bad},
+        ]),
+        throwsFormatException,
+      );
+    }
+  });
+  test('client and server addresses stay separate and stale nodes expire', () {
+    final data = read([node]);
+    expect(data.clientIp, '198.51.100.9');
+    expect(data.nodes.single.ip, '138.68.172.190');
+    expect(data.nodes.single.vpnReady, isFalse);
+    expect(read([node], now: 190).nodes, isEmpty);
+    expect(() => read([node, node]), throwsFormatException);
+    expect(
+      () => read([
+        {...node, 'ipv4': 'node.example'},
+      ]),
+      throwsFormatException,
+    );
+    expect(() => read([node], now: 89), throwsFormatException);
+  });
+
+  testWidgets('refresh removes old addresses on denial or failure', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(850, 585);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var calls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          fetch: () async {
+            if (++calls == 1) return read([node]);
+            if (calls == 2) throw DirectoryRestricted();
+            throw const FormatException();
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('138.68.172.190'), findsOneWidget);
+    expect(find.text('198.51.100.9'), findsOneWidget);
+    expect(find.text('Discovery only'), findsOneWidget);
+    await tester.tap(find.text('Refresh'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('restricted'), findsOneWidget);
+    expect(find.text('138.68.172.190'), findsNothing);
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not reach'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

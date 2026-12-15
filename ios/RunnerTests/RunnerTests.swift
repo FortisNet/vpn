@@ -4,6 +4,70 @@ import Testing
 @testable import Runner
 
 struct RunnerTests {
+  @Test func candidateNeedsFreshExitProofBeforeAndAfterSwitch() throws {
+    var step = ExitHandoff(target: "203.0.113.42", slot: 5)
+    func reply(_ probe: ExitProbe, _ ip: String) -> Data {
+      var p = probe.packet
+      p.replaceSubrange(12..<20, with: probe.destination + probe.source)
+      p.replaceSubrange(20..<24, with: [0, 53] + probe.port)
+      p[30] = 129
+      p[35] = 1
+      p += [192, 12, 0, 16, 0, 3, 0, 0, 0, 0, 0, UInt8(ip.utf8.count + 1), UInt8(ip.utf8.count)]
+      p += ip.utf8
+      p[3] = UInt8(p.count)
+      p[25] = UInt8(p.count - 20)
+      return Data(p)
+    }
+    #expect(step.phase == .preparing)
+    _ = try step.admitted()
+    let first = try #require(step.probe)
+    let wrong = step.accept(reply(first, "203.0.113.41"))
+    #expect(!wrong && step.phase == .checking)
+    let packet = reply(first, step.target)
+    let accepted = step.accept(packet)
+    #expect(accepted && step.phase == .confirming)
+    let replay = step.accept(packet)
+    #expect(!replay && step.phase == .confirming)
+    let last = try #require(step.probe)
+    let done = step.accept(reply(last, step.target))
+    #expect(done && step.phase == .complete)
+    #expect(throws: WireError.self) { _ = try step.admitted() }
+  }
+
+  @Test func failoverStaysWithinSignedLocation() {
+    func node(_ ip: String, _ load: Int?, _ city: String = "London", _ time: Int64 = 100) -> GatewayDirectory.Entry {
+      .init(ipv4: ip, location: city, vpnReady: true, lastSeen: time, cpuPercent: load)
+    }
+    let d = GatewayDirectory(version: 1, serverTime: 100, nodes: [
+      node("lost", 1), node("unauthorized", 0), node("far", 2, "Paris"),
+      node("stale", 1, "London", 70), node("unknown", nil), node("b", 15), node("a", 25)])
+    let pool: Set<String> = ["lost", "far", "stale", "unknown", "a", "b"]
+    #expect(d.best(location: "London", allowed: pool, failed: ["lost"], now: 100) == "b")
+    #expect(d.best(location: "London", allowed: pool, failed: ["lost", "b"], now: 100) == "a")
+    #expect(d.best(location: "London", allowed: pool, failed: ["lost", "a", "b"], now: 100) == nil)
+    #expect(d.best(location: "London", allowed: pool, failed: [], now: 150) == nil)
+  }
+
+  @Test func avoidSustainedLoadDuringRecovery() throws {
+    let directory = try JSONDecoder().decode(GatewayDirectory.self, from: Data("""
+      {"version":1,"serverTime":100,"nodes":[
+        {"ipv4":"a","location":"London","vpnReady":true,"lastSeen":100,"cpuPercent":35,"sustainedLoad":true},
+        {"ipv4":"b","location":"London","vpnReady":true,"lastSeen":100,"cpuPercent":42}
+      ]}
+      """.utf8))
+    #expect(directory.best(location: "London", allowed: ["a","b"], failed: [], now: 100) == "b")
+    #expect(directory.best(location: "London", allowed: ["a","b"], failed: ["b"], now: 100) == "a")
+  }
+
+  @Test func selectedGatewayMustMatchProfile() {
+    let ip = "138.68.172.190"
+    #expect(TunnelManager.matchesGateway(nil, ip))
+    #expect(TunnelManager.matchesGateway(["gateway": ip], ip))
+    #expect(!TunnelManager.matchesGateway(["gateway": "192.0.2.1"], ip))
+    #expect(!TunnelManager.matchesGateway(["gateway": 0], ip))
+    #expect(!TunnelManager.matchesGateway([:], ip))
+  }
+
   @Test func packagedTunnelMatchesManager() throws {
     let app = Bundle.main
     #expect(app.bundleIdentifier == "io.fortisnet.vpn")
@@ -46,6 +110,18 @@ extension RunnerTests {
     policy.authenticated()
     let refresh = policy.next(renewing: true)
     #expect(refresh == 0.25)
+  }
+
+  @Test func transportResumesOnlyPendingRetry() {
+    var gate = TransportGate()
+    let decisions = [
+      gate.update(available: false), gate.shouldRetryNow(),
+      gate.update(available: true), gate.update(available: false),
+      gate.shouldRetryNow(), gate.update(available: false),
+      gate.update(available: true), gate.update(available: true),
+      gate.shouldRetryNow()
+    ]
+    #expect(decisions == [false, true, false, false, false, false, true, false, true])
   }
 
   @Test func packetFamiliesAndRoutes() {

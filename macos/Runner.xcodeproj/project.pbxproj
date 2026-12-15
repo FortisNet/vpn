@@ -21,14 +21,23 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
-		BA08D1E0098D43AFA7713BA3 /* FortisMenuBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA08D1E0098D43AFA7713BA4 /* FortisMenuBar.swift */; };
+		0C2501167AF9E3F732692FFB /* Identity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F097704A297861A4DB998F12 /* Identity.swift */; };
+		2CA9BFEE41B6BCB9C4C68A96 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21DE5F6DE4DA9FE98C11F257 /* PacketTunnelProvider.swift */; };
+		323B0CF04741F8B6C4792BB1 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 929EEB6B8CB250AFD9B2DA8D /* Cocoa.framework */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
+		4B5E7DFEB61A00FC3EC60FFC /* TunnelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21BEB031EFE1E76FCB3B0D9 /* TunnelManager.swift */; };
+		5A66F43C0221BFC29A377815 /* Identity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F097704A297861A4DB998F12 /* Identity.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		ABD8AA0C06594DA8B10EB089 /* TunnelPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7284B135E3E7E411146FD352 /* TunnelPolicy.swift */; };
+		D9E57894C8BA1AD98A5A5A17 /* ExitProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B4E5728CCBBA6D1B97FB71 /* ExitProbe.swift */; };
+		BA08D1E0098D43AFA7713BA3 /* FortisMenuBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA08D1E0098D43AFA7713BA4 /* FortisMenuBar.swift */; };
+		C63FCC78CBED16FBE16BA89B /* Wire.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4AEEDB8A405CFDF5111C79F5 /* Wire.cpp */; };
+		D1DB96FC378E8BD19FC3F25F /* PacketTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 0A239C299D399D4FB5C473B9 /* PacketTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -46,6 +55,13 @@
 			remoteGlobalIDString = 33CC111A2044C6BA0003C045;
 			remoteInfo = FLX;
 		};
+		57F1CBF51A86192FCE22C297 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 33CC10E52044A3C60003C045 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EBAC012747E1E6DDF41C6E23;
+			remoteInfo = PacketTunnel;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -59,10 +75,24 @@
 			name = "Bundle Framework";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC96AC081EA520FCF1345A75 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D1DB96FC378E8BD19FC3F25F /* PacketTunnel.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		BA08D1E0098D43AFA7713BA4 /* FortisMenuBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FortisMenuBar.swift; sourceTree = "<group>"; };
+		0A239C299D399D4FB5C473B9 /* PacketTunnel.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PacketTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+
+
+		21DE5F6DE4DA9FE98C11F257 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PacketTunnelProvider.swift; path = ../ios/PacketTunnel/PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
@@ -79,9 +109,17 @@
 		33E51913231747F40026EE4D /* DebugProfile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DebugProfile.entitlements; sourceTree = "<group>"; };
 		33E51914231749380026EE4D /* Release.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = Release.entitlements; sourceTree = "<group>"; };
 		33E5194F232828860026EE4D /* AppInfo.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppInfo.xcconfig; sourceTree = "<group>"; };
+		4AEEDB8A405CFDF5111C79F5 /* Wire.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = Wire.cpp; path = ../ios/PacketTunnel/Wire.cpp; sourceTree = "<group>"; };
+		7284B135E3E7E411146FD352 /* TunnelPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TunnelPolicy.swift; path = ../ios/Shared/TunnelPolicy.swift; sourceTree = "<group>"; };
+		81B4E5728CCBBA6D1B97FB71 /* ExitProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExitProbe.swift; path = ../ios/Shared/ExitProbe.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+
+		929EEB6B8CB250AFD9B2DA8D /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		B21BEB031EFE1E76FCB3B0D9 /* TunnelManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TunnelManager.swift; path = ../ios/Runner/TunnelManager.swift; sourceTree = "<group>"; };
+		BA08D1E0098D43AFA7713BA4 /* FortisMenuBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FortisMenuBar.swift; sourceTree = "<group>"; };
+		F097704A297861A4DB998F12 /* Identity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Identity.swift; path = ../ios/Shared/Identity.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -97,6 +135,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA4D87DC57301B25CE23DE74 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				323B0CF04741F8B6C4792BB1 /* Cocoa.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -130,6 +176,7 @@
 				331C80D6294CF71000263BE5 /* RunnerTests */,
 				33CC10EE2044A3C60003C045 /* Products */,
 				D73912EC22F37F3D000D13A0 /* Frameworks */,
+				DF77D7347C2338B78897A857 /* FortisWire */,
 			);
 			sourceTree = "<group>";
 		};
@@ -138,6 +185,7 @@
 			children = (
 				33CC10ED2044A3C60003C045 /* Fortis VPN.app */,
 				331C80D5294CF71000263BE5 /* RunnerTests.xctest */,
+				0A239C299D399D4FB5C473B9 /* PacketTunnel.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -179,11 +227,34 @@
 			path = Runner;
 			sourceTree = "<group>";
 		};
+		85C08713A7F0B5ED90B63E2C /* OS X */ = {
+			isa = PBXGroup;
+			children = (
+				929EEB6B8CB250AFD9B2DA8D /* Cocoa.framework */,
+			);
+			name = "OS X";
+			sourceTree = "<group>";
+		};
 		D73912EC22F37F3D000D13A0 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				85C08713A7F0B5ED90B63E2C /* OS X */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		DF77D7347C2338B78897A857 /* FortisWire */ = {
+			isa = PBXGroup;
+			children = (
+				F097704A297861A4DB998F12 /* Identity.swift */,
+				B21BEB031EFE1E76FCB3B0D9 /* TunnelManager.swift */,
+				7284B135E3E7E411146FD352 /* TunnelPolicy.swift */,
+				81B4E5728CCBBA6D1B97FB71 /* ExitProbe.swift */,
+				21DE5F6DE4DA9FE98C11F257 /* PacketTunnelProvider.swift */,
+				4AEEDB8A405CFDF5111C79F5 /* Wire.cpp */,
+
+			);
+			name = FortisWire;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -214,6 +285,7 @@
 				33CC10E92044A3C60003C045 /* Sources */,
 				33CC10EA2044A3C60003C045 /* Frameworks */,
 				33CC10EB2044A3C60003C045 /* Resources */,
+				AC96AC081EA520FCF1345A75 /* Embed App Extensions */,
 				33CC110E2044A8840003C045 /* Bundle Framework */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
 				A4F7A65D1CAB494ABCDE1234 /* Embed FortisWire */,
@@ -222,6 +294,7 @@
 			);
 			dependencies = (
 				33CC11202044C79F0003C045 /* PBXTargetDependency */,
+				F86CF800AA775BA3B0CA23C4 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -230,6 +303,23 @@
 			productName = Runner;
 			productReference = 33CC10ED2044A3C60003C045 /* Fortis VPN.app */;
 			productType = "com.apple.product-type.application";
+		};
+		EBAC012747E1E6DDF41C6E23 /* PacketTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 43018C83C6AE4E1A2876BBE7 /* Build configuration list for PBXNativeTarget "PacketTunnel" */;
+			buildPhases = (
+				B94A05AF98338919242BC7DA /* Sources */,
+				FA4D87DC57301B25CE23DE74 /* Frameworks */,
+				CF6FE3E1CE80760B0B22BB50 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PacketTunnel;
+			productName = PacketTunnel;
+			productReference = 0A239C299D399D4FB5C473B9 /* PacketTunnel.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -272,7 +362,7 @@
 			);
 			mainGroup = 33CC10E42044A3C60003C045;
 			packageReferences = (
-				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */,
+				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */,
 			);
 			productRefGroup = 33CC10EE2044A3C60003C045 /* Products */;
 			projectDirPath = "";
@@ -281,6 +371,7 @@
 				33CC10EC2044A3C60003C045 /* Runner */,
 				331C80D4294CF70F00263BE5 /* RunnerTests */,
 				33CC111A2044C6BA0003C045 /* Flutter Assemble */,
+				EBAC012747E1E6DDF41C6E23 /* PacketTunnel */,
 			);
 		};
 /* End PBXProject section */
@@ -302,21 +393,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CF6FE3E1CE80760B0B22BB50 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		A4F7A65D1CAB494ABCDE1234 /* Embed FortisWire */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = ();
-			inputPaths = ("$(SRCROOT)/embed-fortiswire.sh",);
-			name = "Embed FortisWire";
-			outputPaths = ("$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libfortiswire.dylib",);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$SRCROOT/embed-fortiswire.sh\"";
-		};
 		3399D490228B24CF009A79C7 /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -355,6 +441,23 @@
 			shellPath = /bin/sh;
 			shellScript = "\"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh && touch Flutter/ephemeral/tripwire";
 		};
+		A4F7A65D1CAB494ABCDE1234 /* Embed FortisWire */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/embed-fortiswire.sh",
+			);
+			name = "Embed FortisWire";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libfortiswire.dylib",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/embed-fortiswire.sh\"";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -374,6 +477,20 @@
 				BA08D1E0098D43AFA7713BA3 /* FortisMenuBar.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
+				5A66F43C0221BFC29A377815 /* Identity.swift in Sources */,
+				4B5E7DFEB61A00FC3EC60FFC /* TunnelManager.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B94A05AF98338919242BC7DA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0C2501167AF9E3F732692FFB /* Identity.swift in Sources */,
+				ABD8AA0C06594DA8B10EB089 /* TunnelPolicy.swift in Sources */,
+				D9E57894C8BA1AD98A5A5A17 /* ExitProbe.swift in Sources */,
+				2CA9BFEE41B6BCB9C4C68A96 /* PacketTunnelProvider.swift in Sources */,
+				C63FCC78CBED16FBE16BA89B /* Wire.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -389,6 +506,12 @@
 			isa = PBXTargetDependency;
 			target = 33CC111A2044C6BA0003C045 /* Flutter Assemble */;
 			targetProxy = 33CC111F2044C79F0003C045 /* PBXContainerItemProxy */;
+		};
+		F86CF800AA775BA3B0CA23C4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = PacketTunnel;
+			target = EBAC012747E1E6DDF41C6E23 /* PacketTunnel */;
+			targetProxy = 57F1CBF51A86192FCE22C297 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -503,8 +626,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/DebugProfile.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = C7Z98WBK8H;
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -635,8 +760,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/DebugProfile.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = C7Z98WBK8H;
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -655,8 +782,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Release.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = C7Z98WBK8H;
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -682,6 +811,120 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
+		};
+		810FD5FFFD996D00DB56F72D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../native",
+					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/include",
+				);
+				INFOPLIST_FILE = PacketTunnel/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libssl.a",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libcrypto.a",
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.fortisnet.vpn.PacketTunnel;
+				PRODUCT_NAME = PacketTunnel;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = ../ios/PacketTunnel/Wire.h;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		B0BA6EA3D3BC7D9F9C7A461E /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../native",
+					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/include",
+				);
+				INFOPLIST_FILE = PacketTunnel/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libssl.a",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libcrypto.a",
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.fortisnet.vpn.PacketTunnel;
+				PRODUCT_NAME = PacketTunnel;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = ../ios/PacketTunnel/Wire.h;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		F09E133D19A24465334AFAC6 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../native",
+					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/include",
+				);
+				INFOPLIST_FILE = PacketTunnel/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libssl.a",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libcrypto.a",
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.fortisnet.vpn.PacketTunnel;
+				PRODUCT_NAME = PacketTunnel;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = ../ios/PacketTunnel/Wire.h;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Profile;
 		};
 /* End XCBuildConfiguration section */
 
@@ -726,10 +969,20 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		43018C83C6AE4E1A2876BBE7 /* Build configuration list for PBXNativeTarget "PacketTunnel" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B0BA6EA3D3BC7D9F9C7A461E /* Release */,
+				810FD5FFFD996D00DB56F72D /* Debug */,
+				F09E133D19A24465334AFAC6 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */ = {
+		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage;
 		};

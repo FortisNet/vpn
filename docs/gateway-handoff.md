@@ -1,0 +1,47 @@
+# FortisWire gateway switching and recovery
+
+**Decision for the first release.** Use one OS tunnel with one active packet owner. Open a second encrypted association only during a requested switch. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
+
+## What works today
+
+The development app now exposes **Switch** while connected to a gateway with a second ready node in the same city. The native service checks the selected IP against the signed profile. Discovery alone cannot authorize a switch. A device with a single authorized server requires re-enrollment in a pool. The production gateway must serve the same client slot and certificate on each member. Each gateway has a different server key. Manual handoff does not renew credentials. An overdue renewal must run first.
+
+On [Apple](../ios/PacketTunnel/PacketTunnelProvider.swift), the incumbent continues forwarding during the candidate handshake and first exit probe. The provider changes the packet owner on its serial queue while keeping the existing packetFlow read, routes and DNS. A second probe through the new owner must succeed before the old session is cancelled. Failure restores the incumbent if still available. The entire attempt has a 20-second deadline including at most four seconds for exit checks.
+
+On [Android](../android/app/src/main/kotlin/io/fortisnet/vpn/FortisService.kt), a standby uses a separate datagram socket. [Standby admission](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyAdmission.kt) observes the active control channel for loss or renewal while verifying the candidate. The controller waits for the old worker to acknowledge M (park), then sends T (take the TUN) to the new worker. If promotion fails, U can resume the old worker only after the candidate exits and the old lease remains valid. Uncertain ownership enters bounded recovery. A successful switch closes the original lease. H remains reserved for same-gateway lab renewal. These are local control commands, with no wire format change. Rebuild the native Android library together with the Kotlin app and the matching Node headers.
+
+Both platforms send a randomized DNS TXT probe for whoami.cloudflare to 1.1.1.1 inside the candidate tunnel. The exact observed public IPv4 address must equal the candidate IP. The test is unsuitable for a gateway with a different NAT address or a resolver that blocks this query. A DNS reply is not an independently authenticated HTTPS receipt. macOS checks the observed address through the directory after switching. Android rechecks HTTPS availability. Use two independent test gateways before treating these transitions as release-qualified.
+
+Run `sh tool/test-ios-wire.sh` on macOS. The [test](../tool/ios/Loopback.cpp) uses two loopback UDP endpoints with different server keys, a common renewed device identity and independent packet channels. It cancels one admitted candidate to simulate a rejected health check. It then checks A while a new B waits for admission, checks both directions on each endpoint at 64, 1280, 1360 and 1420 bytes, selects B, retires A and checks B again. Both AES-128-GCM and ChaCha20-Poly1305 passed on the development Mac.
+
+The test selects a packet channel in the harness. It does not change OS routes, exercise a real outage, measure loss during continuous traffic, or test a public IP transition. Packet sizes are functional cases, not speed measurements.
+
+## Target release behavior
+
+1. **Request.** Show Switch on a different authorized server. Refresh directory readiness. Pass the target to the native owner, which verifies membership and the server pin independently. Serialize switches with automatic recovery and certificate renewal. If renewal would retire A's credential, finish renewal first.
+2. **Prepare.** Create one candidate with a unique attempt ID, separate socket, control channel and packet queues. Keep A on the current routes and DNS. Use the existing authenticated slot and readiness sequence. Keep candidate traffic out of the user packet stream.
+3. **Verify.** Send a fresh DNS query and an authenticated request for the observed exit IP solely through B. Check the expected exit, reply freshness and supported packet size. A normal app HTTPS request still goes through A, so it cannot certify B. Use a candidate-only probe path with a bounded deadline. Reject an incorrect response, timeout or expired grant, close B and keep A.
+4. **Commit.** Swap the active packet owner on a serialized native queue. No two workers may read the OS adapter. Drop late inbound packets from A and never replay packets already sent. Check the new path again, then close A. Roll back only while A remains healthy and authorized. If both fail, suspend forwarding and enter bounded recovery.
+5. **Cancel.** Explicit Disconnect invalidates both attempts, cancels recovery, stops workers and restores OS networking. Revocation disables all affected associations. Discard late callbacks by attempt ID. If A dies during preparation, keep traffic blocked until a candidate passes verification.
+
+## User-visible behavior
+
+* **Connect** keeps the UI in Connecting until authentication and routing succeed. Show protection as verified only after checking the exit. Offer a separate strict policy for blocking direct traffic during startup where the OS supports it.
+* **Switch** shows the current exit and pending destination. On failure say “Still connected to London A” only if A remains healthy. Never silently switch countries.
+* **Disconnect** is explicit permission to resume direct networking. Keep it available during preparation. Show Disconnected once the OS confirms teardown.
+* **Existing flows** may reset when the public IP changes. Optional flow draining can keep existing flows on A for a short period while new ones use B, but it prolongs use of A. Do not drain after explicit disconnect, revocation or a request to leave an exit immediately. Preserving the same public IP through gateway loss would require a shared egress design.
+
+## Efficiency and traffic health
+
+* [Packet benchmark](packet-benchmark.md) covers 240 timed samples. Four remains the production cap. The Apple packet reader now reuses a serial-queue scratch buffer and copies accepted packets before handing them to the OS.
+* Android managed sessions on API 29 and later use the local non-VPN link MTU at startup where available. The client reserves 80 bytes and clamps the inner value to 1280–1420. Unknown links keep 1420. This is a local hint only. Full path probing, black-hole recovery and authenticated size negotiation remain open.
+* Native status events trigger reconciliation. The Android managed foreground timer falls back to 15 seconds when idle and two seconds when active. The instrumented lab keeps 500 ms. Mac status normally reconciles every 30 seconds disconnected and five seconds connected. The node directory still refreshes every two minutes and on explicit selection.
+* The directory flags sustained CPU pressure after three consecutive signed readings of 85% or higher. Two at 70% or lower clear it. A missing reading or a gap of at least 30 seconds resets history. Selection favors unflagged peers with fresh CPU samples. Healthy tunnels stay in place. Hardware capacity, available slots, client-specific RTT and loss are separate signals that still need instrumentation.
+
+## Open architecture work
+
+Flow draining would require flow-level ownership, bounded lifetimes and immediate termination on revocation. The current single-owner switch deliberately closes A. Maintaining the same public address across hosts additionally requires an operator-controlled shared exit, compatible routing and NAT state continuity. A shared address alone cannot preserve established TCP sessions. No such deployment is configured.
+
+## Release evidence
+
+Use two independently provisioned gateways and physical devices. Test Wi-Fi, cellular, network changes, idle, small interactive packets, sustained upload, download and mixed duplex. Repeat with each cipher on supported hardware. Record time from request to verified B separately from the longest gap between delivered sequence-numbered packets. Count loss, duplicates, reorder, DNS failures, unexpected direct egress, active-flow resets, CPU, memory and energy. Include cancellation at every stage, a wrong pin, an authenticated gateway with broken internet, A failing first, both failing, renewal and revocation. Require zero unintended direct egress, no simultaneous TUN readers and no stale callbacks reclaiming the tunnel before enabling switching by default.

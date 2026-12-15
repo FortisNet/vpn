@@ -1,0 +1,210 @@
+package io.fortisnet.vpn
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.io.File
+import java.net.URL
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.net.ssl.HttpsURLConnection
+
+/** Independent from the emulator's file provisioning and Keystore aliases. */
+internal class ManagedDevice(private val context: Context) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "managed.v1"))
+    private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
+    fun present() = file.baseFile.exists()
+    private fun pair() = KeyPair(store.getCertificate(SIGN).publicKey,
+        (store.getKey(SIGN, null) as PrivateKey).also { check(it.encoded == null) })
+
+    private fun tag(bytes: ByteArray) = Mac.getInstance("HmacSHA256").run {
+        init(store.getKey(MAC, null))
+        doFinal(bytes)
+    }
+
+    private fun save(profile: ManagedProfile) {
+        val record = JsonObject().apply {
+            addProperty("issuer", profile.invite.issuer)
+            addProperty("slot", profile.invite.slot)
+            addProperty("challenge", profile.invite.challenge)
+            addProperty("envelope", profile.envelope)
+        }.toString().toByteArray()
+        val bytes = tag(record) + record
+        val out = file.startWrite()
+        try {
+            out.write(bytes)
+            file.finishWrite(out)
+        } catch (error: Exception) {
+            file.failWrite(out)
+            throw error
+        }
+    }
+
+    fun read(): ManagedProfile {
+        require(file.baseFile.length() in 33L..131072L)
+        val bytes = file.readFully()
+        val record = bytes.copyOfRange(32, bytes.size)
+        check(MessageDigest.isEqual(bytes.copyOf(32), tag(record)))
+        val data = JsonParser.parseString(record.decodeToString()).asJsonObject
+        val invite = AppInvite(data["issuer"].asString, data["slot"].asInt, data["challenge"].asString)
+        return ManagedProfile(invite, data["envelope"].asString, pair().public)
+    }
+
+    fun enroll(input: Any?) = synchronized(lock) {
+        val manual = (input as? String)?.let { AppInvite.parse(it) }
+        val pin = (input as? Map<*, *>)?.get("issuer") as? String
+        require(manual != null || (pin != null && Base64.getDecoder().decode(pin).size == 91))
+        check(!present() && !Provisioning.hasFixture(context))
+        if (!store.containsAlias(SIGN)) {
+            val spec = KeyGenParameterSpec.Builder(SIGN, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256).build()
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+                .apply { initialize(spec) }.generateKeyPair()
+        }
+        if (!store.containsAlias(MAC)) {
+            val spec = KeyGenParameterSpec.Builder(MAC, KeyProperties.PURPOSE_SIGN).setKeySize(256).build()
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
+                .apply { init(spec) }.generateKey()
+        }
+        val invite = manual ?: run {
+            val body = JsonObject().apply {
+                addProperty("device", Base64.getEncoder().encodeToString(pair().public.encoded))
+            }
+            AppInvite.parse(post(body.toString().toByteArray(), false, 1024)).also {
+                require(it.issuer == pin)
+            }
+        }
+        save(fetch(invite, false))
+    }
+
+    fun forget() = synchronized(lock) {
+        store.deleteEntry(SIGN)
+        store.deleteEntry(MAC)
+        file.delete()
+        check(!present())
+    }
+
+    fun prepare(slot: Int, peer: String, allowRenewal: Boolean = true): Pair<File, SigningMaterial> = synchronized(lock) {
+        var profile = read()
+        require(profile.invite.slot == slot && (profile.gateway == peer || peer in profile.backups))
+        if (System.currentTimeMillis() / 1000 >= profile.renewAfter) {
+            check(allowRenewal)
+            val next = try { fetch(profile.next, true) } catch (_: java.io.IOException) { null }
+            if (next != null) {
+                profile.checkReplacement(next)
+                save(next)
+                profile = next
+            }
+        }
+        val pair = pair()
+        val material = SigningMaterial(pair.public.encoded.copyOfRange(26, 91), pair.private)
+        val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "fw-").toFile()
+        try {
+            for ((role, original) in profile.certificates) {
+                val cert = if (role == "server" && profile.gateway != peer) profile.backups.getValue(peer) else original
+                val pem = Base64.getMimeEncoder(64, byteArrayOf(10)).encodeToString(cert.encoded)
+                File(dir, "$role.pem").writeText("-----BEGIN CERTIFICATE-----\n$pem\n-----END CERTIFICATE-----\n")
+            }
+            dir to material
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw e
+        }
+    }
+
+    private fun fetch(invite: AppInvite, renewing: Boolean): ManagedProfile {
+        val pair = pair()
+        return ManagedProfile(invite, post(invite.request(pair), renewing, 65536), pair.public)
+    }
+
+    fun best(profile: ManagedProfile, failed: Set<String>): String? {
+        val location = profile.location ?: return null
+        val connection = open(URL("https://${AppInvite.host}/api/nodes"), true)
+        try {
+            connection.apply {
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = 1500
+                readTimeout = 1500
+            }
+            require(connection.responseCode == 200 && connection.contentType?.substringBefore(';') == "application/json")
+            val bytes = ByteArray(65537)
+            var size = 0
+            connection.inputStream.use {
+                while (size < bytes.size) {
+                    val count = it.read(bytes, size, bytes.size - size)
+                    if (count < 0) break
+                    size += count
+                }
+            }
+            require(size < bytes.size)
+            return GatewayDirectory.best(bytes.decodeToString(0, size), location, profile.backups.keys + profile.gateway,
+                failed, System.currentTimeMillis() / 1000)
+        } finally { connection.disconnect() }
+    }
+
+    private fun open(url: URL, underlying: Boolean): HttpsURLConnection {
+        // During reconnect the TUN cannot carry HTTPS. Bind just this request
+        // to a validated underlying network, never the process or other apps.
+        return (if (!underlying) url.openConnection() else {
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+            @Suppress("DEPRECATION")
+            val network = manager.allNetworks.firstOrNull {
+                val caps = manager.getNetworkCapabilities(it)
+                caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } ?: throw java.io.IOException("No underlying network")
+            network.openConnection(url)
+        }) as HttpsURLConnection
+    }
+
+    private fun post(body: ByteArray, renewing: Boolean, limit: Int): String {
+        val url = URL("https://${AppInvite.host}/api/enroll")
+        val connection = open(url, renewing)
+        try {
+            connection.apply {
+                requestMethod = "POST"
+                doOutput = true
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = 8000
+                readTimeout = 50000
+                setRequestProperty("Content-Type", "application/json")
+                setFixedLengthStreamingMode(body.size)
+            }
+            connection.outputStream.use { it.write(body) }
+            if (connection.responseCode != 200) throw java.io.IOException("Enrollment unavailable")
+            require(connection.contentType?.substringBefore(';') == "application/json")
+            val bytes = ByteArray(limit + 1)
+            var size = 0
+            connection.inputStream.use {
+                while (size < bytes.size) {
+                    val count = it.read(bytes, size, bytes.size - size)
+                    if (count < 0) break
+                    size += count
+                }
+            }
+            require(size in 1..limit)
+            return String(bytes, 0, size, Charsets.UTF_8)
+        } finally { connection.disconnect() }
+    }
+
+    companion object {
+        private const val SIGN = "fortiswire.managed.sign.v1"
+        private const val MAC = "fortiswire.managed.mac.v1"
+        private val lock = Any()
+    }
+}

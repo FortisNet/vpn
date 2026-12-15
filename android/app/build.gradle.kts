@@ -14,11 +14,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Ignore stale output from the former debug-only transport build.
+    sourceSets.getByName("debug").jniLibs.setSrcDirs(emptyList<String>())
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = null
+            proguardFiles("proguard-rules.pro")
+        }
+    }
+
     defaultConfig {
         applicationId = "io.fortisnet.vpn"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 28
+        ndk { abiFilters += "arm64-v8a" }
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -30,9 +41,9 @@ android {
 
 }
 
-// The staging client is intentionally debug-only.
+// Release artifacts are unsigned. Never fall back to debug signing.
 androidComponents {
-    beforeVariants { variant -> if (variant.buildType != "debug") variant.enable = false }
+    beforeVariants { variant -> if (variant.buildType == "profile") variant.enable = false }
 }
 
 kotlin {
@@ -44,4 +55,16 @@ kotlin {
 flutter {
     source = "../.."
 }
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    implementation("com.google.code.gson:gson:2.11.0")
+    testImplementation("junit:junit:4.13.2")
+}
+
+// Rebuild from the matching sibling Node headers before packaging either variant.
+val buildFortisWireNative by tasks.registering(Exec::class) {
+    workingDir(project.file("../.."))
+    commandLine("sh", "tool/build-android-wire.sh")
+}
+tasks.matching { it.name == "preReleaseBuild" || it.name == "mergeDebugJniLibFolders" }.configureEach {
+    dependsOn(buildFortisWireNative)
+}

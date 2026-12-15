@@ -30,7 +30,7 @@ class EnrollmentTest {
 
     @Test fun onlyBoundedTranscriptsAreSigned() {
         val pair = key()
-        val signer = DeviceIdentity.Material(pair.public.encoded.takeLast(65).toByteArray(), pair.private)
+        val signer = SigningMaterial(pair.public.encoded.takeLast(65).toByteArray(), pair.private)
         for (size in listOf(1, 65536)) {
             val transcript = ByteArray(size) { it.toByte() }
             val signature = signer.sign(transcript)
