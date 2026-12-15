@@ -8,7 +8,7 @@
 PRODUCT_NAME = Fortis VPN
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = io.fortisnet.fortisVpn
+PRODUCT_BUNDLE_IDENTIFIER = io.fortisnet.vpn
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 io.fortisnet. All rights reserved.

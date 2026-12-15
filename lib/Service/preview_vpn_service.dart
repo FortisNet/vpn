@@ -8,7 +8,7 @@ class PreviewVpnService implements VpnService {
   final bool Function(String) canConnect;
 
   @override
-  Future<List<VpnNode>> loadNodes() async => _nodes;
+  Future<List<VpnNode>> loadNodes() async => previewLocations;
 
   @override
   Future<void> connect(VpnNode node) =>
@@ -18,7 +18,7 @@ class PreviewVpnService implements VpnService {
   Future<void> disconnect() async {}
 }
 
-const _nodes = [
+const previewLocations = [
   VpnNode(
     id: 'UK-LON-01',
     country: 'United Kingdom',

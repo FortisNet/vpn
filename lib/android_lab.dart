@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'enrollment.dart';
+import 'mobile_dashboard.dart';
 
 enum RouteState {
   down,
@@ -165,7 +166,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   bool foreground = true;
-  String? queued;
+  String? queued, queuedIP;
   String? cipher;
   TunnelUsage? usage;
   int lifecycle = 0;
@@ -206,10 +207,13 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     if (resumed) startPolling();
   }
 
-  Future<void> refresh(String action) async {
+  Future<void> refresh(String action, {String? gateway}) async {
     if (action == 'connect') enrollmentMessage = null;
     if (pending) {
-      if (action != 'status') queued = action;
+      if (action != 'status') {
+        queued = action;
+        queuedIP = gateway;
+      }
       return;
     }
     pending = true;
@@ -228,7 +232,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           device = managed || publicTransport || scope == 'device';
         });
       }
-      final response = channel.invokeMethod<String>(action);
+      final response = channel.invokeMethod<String>(
+        action,
+        gateway == null ? null : {'gateway': gateway},
+      );
       final name = action == 'status'
           ? await response.timeout(const Duration(seconds: 3))
           : await response;
@@ -286,11 +293,12 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     } finally {
       pending = false;
       final next = queued;
-      queued = null;
+      final address = queuedIP;
+      queued = queuedIP = null;
       if (mounted &&
           (next == 'disconnect' ||
               (foreground && (next != null || epoch != lifecycle)))) {
-        unawaited(refresh(next ?? 'status'));
+        unawaited(refresh(next ?? 'status', gateway: address));
       }
     }
   }
@@ -336,162 +344,137 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.blocked => 'Gateway lost · Traffic blocked',
       RouteState.failed => 'Tunnel unavailable',
     };
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true),
-      home: Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Image.asset('assets/fortis_mark.png', height: 70),
-                  const SizedBox(height: 20),
-                  const Text(
-                    'FortisWire',
-                    style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    unconfigured || device == null
-                        ? 'FortisNet VPN for Android'
-                        : managed
-                        ? 'Android  ·  Managed device'
-                        : device == true
-                        ? 'Android  ·  Full emulator'
-                        : 'Android  ·  App-only test',
-                    style: const TextStyle(color: Colors.tealAccent),
-                  ),
-                  const SizedBox(height: 48),
-                  Text(
-                    error ??
-                        (unconfigured && !running
-                            ? 'No device profile'
-                            : message),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 20),
-                  ),
-                  if (cipher != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      cipher!,
-                      style: const TextStyle(color: Colors.tealAccent),
-                    ),
-                  ],
-                  if (usage case final sample?) ...[
-                    const SizedBox(height: 18),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 20,
-                      runSpacing: 12,
-                      children: [
-                        for (final item in [
-                          ('Session', sample.duration),
-                          ('Uploaded', TunnelUsage.bytes(sample.upload)),
-                          ('Downloaded', TunnelUsage.bytes(sample.download)),
-                        ])
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                item.$1,
-                                style: const TextStyle(color: Colors.white70),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                item.$2,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 24),
-                  if (running || (!unconfigured && device != null))
-                    FilledButton(
-                      onPressed: updating
-                          ? null
-                          : () => refresh(running ? 'disconnect' : 'connect'),
-                      child: Text(running ? 'Disconnect' : 'Connect'),
-                    ),
-                  if (state == RouteState.active && verified == false)
-                    TextButton(
-                      onPressed: () {
-                        if (state != RouteState.active || verified != false) {
-                          return;
-                        }
-                        setState(() => verified = null);
-                        unawaited(check(++generation));
-                      },
-                      child: const Text('Retry HTTPS check'),
-                    ),
-                  if (!running && (managed || device == false)) ...[
-                    if (enrollmentMessage != null)
-                      SelectableText(enrollmentMessage!),
-                    if (managed)
-                      TextButton(
-                        onPressed: updating ? null : showDeviceID,
-                        child: const Text('Show device ID for revocation'),
-                      ),
-                    if (managed)
-                      TextButton(
-                        onPressed: updating
-                            ? null
-                            : () => updateDevice(forget: true),
-                        child: const Text('Forget this device'),
-                      )
-                    else
-                      ExpansionTile(
-                        title: const Text('Device enrollment'),
-                        children: [
-                          const Text(
-                            '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
-                          ),
-                          TextField(
-                            controller: invitation,
-                            obscureText: true,
-                            enableIMEPersonalizedLearning: false,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            enabled: !updating,
-                            maxLength: 1024,
-                            decoration: const InputDecoration(
-                              labelText: 'App invitation',
-                            ),
-                          ),
-                          FilledButton(
-                            onPressed: updating ? null : () => updateDevice(),
-                            child: const Text('Enroll this device'),
-                          ),
-                        ],
-                      ),
-                  ],
-                  const SizedBox(height: 32),
-                  Text(
-                    unconfigured || device == null
-                        ? 'Open Device enrollment before connecting.'
-                        : managed
-                        ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
-                        : device == true
-                        ? dual
-                              ? 'All emulator apps use this test VPN. Public IPv4 TCP and UDP are forwarded. IPv6 is limited to the isolated test server.'
-                              : publicTransport
-                              ? 'All emulator apps use this test VPN. Public IPv4 TCP and UDP are forwarded. DNS is limited to the configured resolver.'
-                              : 'All emulator apps use this test VPN. Only DNS and HTTPS are forwarded. Disconnect to restore routing.'
-                        : 'Only this app uses the VPN. Disconnect to release its route.',
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+    return MobileDashboard(
+      tablet: TabletVpn(
+        connect: (ip) => refresh('connect', gateway: ip),
+        disconnect: () => refresh('disconnect'),
+        active: running,
+        busy: updating || !managed,
+        message: error ?? message,
       ),
+      controls: [
+        Text(
+          unconfigured || device == null
+              ? 'FortisNet VPN for Android'
+              : managed
+              ? 'Android  ·  Managed device'
+              : device == true
+              ? 'Android  ·  Full emulator'
+              : 'Android  ·  App-only test',
+          style: const TextStyle(color: Colors.tealAccent),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          error ?? (unconfigured && !running ? 'No device profile' : message),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 20),
+        ),
+        if (cipher != null) ...[
+          const SizedBox(height: 12),
+          Text(cipher!, style: const TextStyle(color: Colors.tealAccent)),
+        ],
+        if (usage case final sample?) ...[
+          const SizedBox(height: 18),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 20,
+            runSpacing: 12,
+            children: [
+              for (final item in [
+                ('Session', sample.duration),
+                ('Uploaded', TunnelUsage.bytes(sample.upload)),
+                ('Downloaded', TunnelUsage.bytes(sample.download)),
+              ])
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      item.$1,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      item.$2,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 24),
+        if (running || (!unconfigured && device != null))
+          FilledButton(
+            onPressed: updating
+                ? null
+                : () => refresh(running ? 'disconnect' : 'connect'),
+            child: Text(running ? 'Disconnect' : 'Connect'),
+          ),
+        if (state == RouteState.active && verified == false)
+          TextButton(
+            onPressed: () {
+              if (state != RouteState.active || verified != false) {
+                return;
+              }
+              setState(() => verified = null);
+              unawaited(check(++generation));
+            },
+            child: const Text('Retry HTTPS check'),
+          ),
+        if (!running && (managed || device == false)) ...[
+          if (enrollmentMessage != null) SelectableText(enrollmentMessage!),
+          if (managed)
+            TextButton(
+              onPressed: updating ? null : showDeviceID,
+              child: const Text('Show device ID for revocation'),
+            ),
+          if (managed)
+            TextButton(
+              onPressed: updating ? null : () => updateDevice(forget: true),
+              child: const Text('Forget this device'),
+            )
+          else
+            ExpansionTile(
+              title: const Text('Device enrollment'),
+              children: [
+                const Text(
+                  '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
+                ),
+                TextField(
+                  controller: invitation,
+                  obscureText: true,
+                  enableIMEPersonalizedLearning: false,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enabled: !updating,
+                  maxLength: 1024,
+                  decoration: const InputDecoration(
+                    labelText: 'App invitation',
+                  ),
+                ),
+                FilledButton(
+                  onPressed: updating ? null : () => updateDevice(),
+                  child: const Text('Enroll this device'),
+                ),
+              ],
+            ),
+        ],
+        const SizedBox(height: 32),
+        Text(
+          unconfigured || device == null
+              ? 'Open Device enrollment before connecting.'
+              : managed
+              ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
+              : device == true
+              ? dual
+                    ? 'All emulator apps use this test VPN. Public IPv4 TCP and UDP are forwarded. IPv6 is limited to the isolated test server.'
+                    : publicTransport
+                    ? 'All emulator apps use this test VPN. Public IPv4 TCP and UDP are forwarded. DNS is limited to the configured resolver.'
+                    : 'All emulator apps use this test VPN. Only DNS and HTTPS are forwarded. Disconnect to restore routing.'
+              : 'Only this app uses the VPN. Disconnect to release its route.',
+          textAlign: TextAlign.center,
+        ),
+      ],
     );
   }
 }

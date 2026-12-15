@@ -1,0 +1,464 @@
+part of 'mobile_dashboard.dart';
+
+class TabletVpn {
+  const TabletVpn({
+    required this.connect,
+    required this.disconnect,
+    required this.active,
+    required this.busy,
+    this.message,
+  });
+  final ValueChanged<String> connect;
+  final VoidCallback disconnect;
+  final bool active, busy;
+  final String? message;
+}
+
+class _TabletDashboard extends StatefulWidget {
+  const _TabletDashboard({
+    required this.vpn,
+    required this.connectCountry,
+    required this.canCheck,
+    required this.connectNode,
+    required this.chosen,
+    required this.device,
+    required this.servers,
+    required this.points,
+    required this.clientIp,
+    required this.note,
+    required this.fresh,
+    required this.refresh,
+  });
+  final TabletVpn vpn;
+  final ValueChanged<String> connectCountry;
+  final bool canCheck;
+  final ValueChanged<RegisteredNode> connectNode;
+  final String? chosen;
+  final Widget device;
+  final List<RegisteredNode> servers;
+  final List<VpnNode> points;
+  final String? clientIp, note;
+  final bool fresh;
+  final VoidCallback? refresh;
+
+  @override
+  State<_TabletDashboard> createState() => _TabletDashboardState();
+}
+
+class _TabletDashboardState extends State<_TabletDashboard> {
+  final search = TextEditingController();
+  final list = ScrollController();
+  final expanded = <String>{};
+  String? selected;
+  bool device = false, revealIp = false;
+  static const muted = TextStyle(color: Palette.secondary);
+  static const heading = TextStyle(fontSize: 19, fontWeight: FontWeight.w700);
+
+  @override
+  void initState() {
+    super.initState();
+    expandFirst();
+  }
+
+  void expandFirst() {
+    if (widget.servers.isNotEmpty) expanded.add(country(widget.servers.first));
+  }
+
+  @override
+  void didUpdateWidget(covariant _TabletDashboard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chosen != widget.chosen) selected = widget.chosen;
+    if (widget.servers.isEmpty) {
+      selected = null;
+      expanded.clear();
+    } else if (oldWidget.servers.isEmpty ||
+        (selected != null && !widget.servers.any((s) => s.id == selected))) {
+      selected = null;
+      expandFirst();
+    }
+  }
+
+  @override
+  void dispose() {
+    list.dispose();
+    search.dispose();
+    super.dispose();
+  }
+
+  VpnNode? pin(RegisteredNode s) =>
+      widget.points.where((p) => p.id == s.id).firstOrNull;
+  String country(RegisteredNode s) => s.country;
+
+  void focusPin(VpnNode p) {
+    final server = widget.servers.where((s) => s.id == p.id).firstOrNull;
+    setState(() {
+      device = false;
+      selected = p.id;
+      search.clear();
+      if (server != null) expanded.add(country(server));
+    });
+    if (list.hasClients) list.jumpTo(0);
+  }
+
+  Widget group(
+    String name,
+    String flag,
+    List<RegisteredNode> servers,
+    String? current,
+  ) {
+    final key = name;
+    final open = expanded.contains(key) || search.text.trim().isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: open ? Palette.surface : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          children: [
+            CountryHeader(
+              name: name,
+              flag: flag,
+              nodes: widget.servers.where((s) => s.country == name).toList(),
+              expanded: open,
+              fresh: widget.fresh,
+              onToggle: () {
+                setState(() {
+                  search.clear();
+                  if (open) {
+                    expanded.remove(key);
+                  } else {
+                    expanded.add(key);
+                  }
+                });
+                if (!open) widget.refresh?.call();
+              },
+              onConnect:
+                  widget.canCheck &&
+                      widget.refresh != null &&
+                      !widget.vpn.active &&
+                      !widget.vpn.busy
+                  ? () => widget.connectCountry(name)
+                  : null,
+            ),
+            if (open) ...[
+              for (final s in servers) serverRow(s, current == s.id),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget serverRow(RegisteredNode s, bool chosen) {
+    final canStart =
+        widget.canCheck && s.vpnReady && !widget.vpn.active && !widget.vpn.busy;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+      child: Material(
+        color: chosen ? const Color(0xff20434b) : Palette.sidebar,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: () => setState(() => selected = s.id),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.location.split(',').first,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        s.ip,
+                        style: const TextStyle(
+                          color: Palette.secondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      if (widget.fresh)
+                        Text(
+                          s.loadLabel,
+                          style: const TextStyle(
+                            color: Palette.secondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (!widget.fresh || !s.vpnReady)
+                        Text(
+                          widget.fresh ? 'Discovery only' : 'Saved',
+                          style: const TextStyle(color: Palette.muted),
+                        ),
+                    ],
+                  ),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(88, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  onPressed: canStart
+                      ? () {
+                          setState(() => selected = s.id);
+                          widget.connectNode(s);
+                        }
+                      : null,
+                  child: const Text('Connect'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pins = widget.points;
+    final node =
+        widget.servers.where((s) => s.id == selected).firstOrNull ??
+        widget.servers.firstOrNull;
+    final current = node?.id;
+    final focus = node == null ? null : pin(node);
+    final query = search.text.trim().toLowerCase();
+    final live = <String, List<RegisteredNode>>{};
+
+    for (final s in widget.servers) {
+      if ('${country(s)} ${s.location} ${s.ip}'.toLowerCase().contains(query)) {
+        (live[country(s)] ??= []).add(s);
+      }
+    }
+    return Row(
+      children: [
+        Container(
+          width: (MediaQuery.sizeOf(context).width * .32).clamp(308, 366),
+          color: Palette.sidebar,
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Image.asset('assets/fortis_mark.png', height: 32),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Fortis VPN',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Refresh directory',
+                    onPressed: widget.refresh,
+                    icon: const Icon(Icons.refresh, color: Palette.accent),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  for (final tab in [false, true])
+                    Expanded(
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          backgroundColor: tab == device ? Palette.line : null,
+                          foregroundColor: tab == device
+                              ? Palette.accent
+                              : Palette.secondary,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () => setState(() => device = tab),
+                        child: Text(tab ? 'Device' : 'Countries'),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (device)
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Material(
+                      color: Palette.sidebar,
+                      child: widget.device,
+                    ),
+                  ),
+                )
+              else ...[
+                TextField(
+                  controller: search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: 'Country, city or IP',
+                    hintStyle: muted,
+                    prefixIcon: const Icon(Icons.search),
+                    filled: true,
+                    fillColor: Palette.background,
+                    suffixIcon: query.isEmpty
+                        ? null
+                        : IconButton(
+                            onPressed: () => setState(search.clear),
+                            icon: const Icon(Icons.close),
+                          ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Expanded(
+                  child: ListView(
+                    controller: list,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    children: [
+                      if (widget.note != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(widget.note!, style: muted),
+                        ),
+                      if (live.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            widget.fresh
+                                ? 'VPN servers · ${widget.servers.where((s) => s.vpnReady).length} available'
+                                : 'Saved servers',
+                            style: muted,
+                          ),
+                        ),
+                      for (final e in live.entries)
+                        group(
+                          e.key,
+                          pin(e.value.first)?.flag ?? '🌐',
+                          e.value,
+                          current,
+                        ),
+                      if (live.isEmpty && widget.servers.isNotEmpty)
+                        const Text('No matching locations', style: muted),
+                    ],
+                  ),
+                ),
+                const Divider(),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.shield_outlined,
+                      color: Palette.muted,
+                      size: 19,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.vpn.message ?? 'VPN status unchecked',
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Public IP   ${widget.clientIp == null
+                            ? '—'
+                            : revealIp
+                            ? widget.clientIp
+                            : '••• ••• ••• •••'}',
+                        style: muted,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: revealIp ? 'Hide public IP' : 'Show public IP',
+                      onPressed: widget.clientIp == null
+                          ? null
+                          : () => setState(() => revealIp = !revealIp),
+                      icon: Icon(
+                        revealIp
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 18,
+                      ),
+                    ),
+                  ],
+                ),
+                if (widget.vpn.active)
+                  FilledButton(
+                    onPressed: widget.vpn.busy ? null : widget.vpn.disconnect,
+                    child: const Text('Disconnect'),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: Container(
+            margin: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Palette.map,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Palette.line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Network globe', style: heading),
+                const SizedBox(height: 4),
+                const Text('vpn.fortisnet.io · Server directory', style: muted),
+                Expanded(
+                  child: NetworkGlobe(
+                    nodes: pins,
+                    selected: focus,
+                    onSelect: focusPin,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (node != null)
+                  Material(
+                    color: Palette.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    child: ListTile(
+                      leading: Text(
+                        focus?.flag ?? '🌐',
+                        style: const TextStyle(fontSize: 24),
+                      ),
+                      title: Text(
+                        node.location.split(',').first,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        node.ip,
+                        style: const TextStyle(
+                          color: Palette.secondary,
+                          fontSize: 13,
+                        ),
+                      ),
+                      trailing: Text(
+                        !widget.fresh
+                            ? 'Saved'
+                            : node.vpnReady
+                            ? 'FortisWire'
+                            : 'Discovery',
+                        style: const TextStyle(color: Palette.accent),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -1,4 +1,8 @@
+#if os(macOS)
+import FlutterMacOS
+#else
 import Flutter
+#endif
 import NetworkExtension
 
 final class TunnelManager {
@@ -8,7 +12,12 @@ final class TunnelManager {
 
   static func register(on messenger: FlutterBinaryMessenger) {
     let manager = TunnelManager()
-    let channel = FlutterMethodChannel(name: "fortiswire/ios", binaryMessenger: messenger)
+    #if os(macOS)
+    let name = "fortiswire/macos"
+    #else
+    let name = "fortiswire/ios"
+    #endif
+    let channel = FlutterMethodChannel(name: name, binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in manager.handle(call, result) }
   }
 
@@ -32,15 +41,49 @@ final class TunnelManager {
       guard error == nil, own.count <= 1 else { finish("unknown"); return }
       let existing = own.first
       let status = existing?.connection.status ?? .invalid
+      #if os(macOS)
+      if call.method == "status", let address = existing?.protocolConfiguration?.serverAddress,
+         status != .invalid && status != .disconnected {
+        let state: String
+        switch status {
+        case .connected: state = "connected"
+        case .reasserting: state = "recovering"
+        case .disconnecting: state = "disconnecting"
+        default: state = "connecting"
+        }
+        if status == .connected, let session = existing?.connection as? NETunnelProviderSession {
+          var answered = false
+          let complete: (Data?) -> Void = { data in
+            DispatchQueue.main.async {
+              guard !answered else { return }
+              answered = true
+              if let data, let ip = String(data: data, encoding: .utf8), !ip.isEmpty {
+                finish("connected " + ip)
+              } else { finish("recovering " + address) }
+            }
+          }
+          do { try session.sendProviderMessage(Data([1]), responseHandler: complete) }
+          catch { complete(nil) }
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1) { complete(nil) }
+          return
+        }
+        finish(state + " " + address)
+        return
+      }
+      #endif
       if call.method == "status" {
         switch status {
         case .invalid, .disconnected:
+          #if os(macOS)
+          finish("disconnected")
+          #else
           self.work.async {
             do {
               guard try Identity.hasCurrent() else { finish("unconfigured"); return }
               finish(existing == nil ? "installed" : "disconnected")
             } catch { finish("invalid") }
           }
+        #endif
         case .connecting: finish("connecting")
         case .reasserting: finish("recovering")
         case .disconnecting: finish("disconnecting")
@@ -55,6 +98,30 @@ final class TunnelManager {
         return
       }
       guard status == .invalid || status == .disconnected else { finish("busy"); return }
+      #if os(macOS)
+      if call.method == "connect" {
+        guard let args = call.arguments as? [String: String],
+              let selected = args["gateway"],
+              let url = Bundle.main.url(forResource: "Issuer", withExtension: "spki"),
+              let pin = try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+              Data(base64Encoded: pin)?.count == 91 else { finish("invalid"); return }
+        Task {
+          do {
+            if try !Identity.hasCurrent() {
+              try await Identity.enroll("", pin: pin, expectedGateway: selected)
+            }
+            let (profile, _, id) = try Identity.current()
+            guard let peer = try? profile.forPeer(selected), try Identity.matchesIssuer(pin) else {
+              finish("wrongGateway"); return
+            }
+            DispatchQueue.main.async {
+              self.connect(existing ?? NETunnelProviderManager(), peer, id, finish)
+            }
+          } catch { finish("enrollmentFailed") }
+        }
+        return
+      }
+      #endif
       if call.method == "enroll" {
         let pin = (call.arguments as? [String: String])?["issuer"]
         guard let text = call.arguments as? String ?? pin.map({ _ in "" }) else { finish("invalid"); return }
@@ -83,9 +150,14 @@ final class TunnelManager {
           if call.method == "revocationID" {
             finish(try Identity.current().0.revocationID)
           } else if call.method == "connect" {
+            guard try Identity.hasCurrent() else { finish("unconfigured"); return }
             let (profile, _, id) = try Identity.current()
+            let selected = (call.arguments as? [String: String])?["gateway"] ?? profile.gateway
+            guard Self.matchesGateway(call.arguments, selected), let peer = try? profile.forPeer(selected) else {
+              finish("wrongGateway"); return
+            }
             DispatchQueue.main.async {
-              self.connect(existing ?? NETunnelProviderManager(), profile, id, finish)
+              self.connect(existing ?? NETunnelProviderManager(), peer, id, finish)
             }
           } else if let text = call.arguments as? String {
             if call.method == "request" { finish(try Identity.request(text)) }
@@ -94,6 +166,12 @@ final class TunnelManager {
         } catch { finish("invalid") }
       }
     }
+  }
+
+  // Phone controls use the enrolled profile. A tablet selection must match it exactly.
+  static func matchesGateway(_ arguments: Any?, _ gateway: String) -> Bool {
+    guard let arguments else { return true }
+    return (arguments as? [String: String])?["gateway"] == gateway
   }
 
   private func connect(_ manager: NETunnelProviderManager, _ profile: Profile, _ id: String,
@@ -113,6 +191,7 @@ final class TunnelManager {
         guard error == nil, manager.isEnabled,
               let saved = manager.protocolConfiguration as? NETunnelProviderProtocol,
               saved.providerBundleIdentifier == Self.providerID,
+              saved.serverAddress == profile.gateway,
               saved.providerConfiguration?["profile"] as? String == id,
               saved.includeAllNetworks, !saved.excludeLocalNetworks else { finish("unknown"); return }
         do {

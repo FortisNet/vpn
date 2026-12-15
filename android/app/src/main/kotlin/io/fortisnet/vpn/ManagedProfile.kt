@@ -40,6 +40,8 @@ private fun encode(bytes: ByteArray) = Base64.getEncoder().encodeToString(bytes)
 private fun decode(text: String) = Base64.getDecoder().decode(text).also { require(encode(it) == text) }
 
 internal class ManagedProfile(val invite: AppInvite, val envelope: String, device: PublicKey) {
+    val location: String?
+    val backups: Map<String, X509Certificate>
     val gateway: String
     val next: AppInvite
     val renewAfter: Long
@@ -64,25 +66,29 @@ internal class ManagedProfile(val invite: AppInvite, val envelope: String, devic
         require(data["challenge"].asString == invite.challenge && data["slot"].asString.toInt() == invite.slot)
         require(data["dual"].asJsonPrimitive.isBoolean && !data["dual"].asBoolean)
         gateway = data["gateway"].asString
-        val octets = gateway.split(".")
-        require(octets.size == 4 && octets.all { it.toInt() in 0..255 && it.toInt().toString() == it }
+        fun checkAddress(address: String) {
+            val octets = address.split(".")
+            require(octets.size == 4 && octets.all { it.toInt() in 0..255 && it.toInt().toString() == it }
             && octets.first().toInt() in 1..223)
+        }
+        checkAddress(gateway)
         next = invite.copy(challenge = data["nextChallenge"].asString)
         renewAfter = data["renewAfter"].asString.toLong()
         require(next != invite && renewAfter > 0)
         val factory = CertificateFactory.getInstance("X.509")
-        certificates = listOf("ca", "server", "client").associateWith { name ->
-            val der = decode(data[name].asString)
+        fun parse(text: String): X509Certificate {
+            val der = decode(text)
             val cert = factory.generateCertificate(der.inputStream()) as X509Certificate
             require(der.contentEquals(cert.encoded))
             cert.checkValidity()
-            cert
+            return cert
         }
+        certificates = listOf("ca", "server", "client").associateWith { parse(data[it].asString) }
         val root = certificates.getValue("ca")
         require(root.basicConstraints >= 0 && root.publicKey.encoded.contentEquals(invite.key.encoded))
         root.verify(root.publicKey)
-        for ((name, usage) in mapOf("server" to 1, "client" to 2)) {
-            val leaf = certificates.getValue(name)
+        fun verifyLeaf(name: String, leaf: X509Certificate) {
+            val usage = if (name == "client") 2 else 1
             require(leaf.basicConstraints < 0 && leaf.issuerX500Principal == root.subjectX500Principal)
             leaf.verify(root.publicKey)
             require(leaf.extendedKeyUsage?.contains("1.3.6.1.5.5.7.3.$usage") == true)
@@ -90,9 +96,21 @@ internal class ManagedProfile(val invite: AppInvite, val envelope: String, devic
             require(leaf.publicKey.encoded.contentEquals(device.encoded) == (name == "client"))
             require(!leaf.publicKey.encoded.contentEquals(root.publicKey.encoded))
         }
+        for (name in listOf("server","client")) verifyLeaf(name, certificates.getValue(name))
+        location = data["location"]?.asString
+        backups = data["backups"]?.asJsonObject?.entrySet()?.also {
+            require(it.size in 1..3 && !location.isNullOrBlank())
+        }?.associate { (ip, value) ->
+            checkAddress(ip)
+            require(ip != gateway)
+            ip to parse(value.asString).also { verifyLeaf("server", it) }
+        }.orEmpty()
+        require((backups.isEmpty()) == (location == null))
+        require((backups.values + certificates.getValue("server")).map { it.publicKey }.distinct().size == backups.size + 1)
     }
 
     fun checkReplacement(new: ManagedProfile) {
+        require(location == new.location && backups == new.backups)
         require(new.invite == next && new.gateway == gateway && new.renewAfter > renewAfter)
         for (role in listOf("ca", "server")) require(certificates[role] == new.certificates[role])
         require(certificates["client"] != new.certificates["client"])

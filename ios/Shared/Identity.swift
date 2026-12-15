@@ -19,14 +19,28 @@ struct Proof: Codable {
 
 struct Profile: Codable {
   let challenge: Data
-  let gateway: String
+  var gateway: String
   let slot: Int
   let dual: Bool
   let ca: Data
   let client: Data
-  let server: Data
+  var server: Data
   var nextChallenge: Data? = nil
   var renewAfter: Int64? = nil
+
+  var location: String? = nil
+  var backups: [String: Data]? = nil
+
+  func forPeer(_ address: String) throws -> Profile {
+    if address == gateway { return self }
+    guard let pin = backups?[address] else { throw WireError.profile }
+    var peer = self
+    peer.gateway = address
+    peer.server = pin
+    peer.location = nil
+    peer.backups = nil
+    return peer
+  }
 
   var revocationID: String {
     let digest = SHA256.hash(data: client).map { String(format: "%02x", $0) }.joined()
@@ -38,6 +52,22 @@ struct Profile: Codable {
   var address6: String { "fd46:5700:\(String(slot, radix: 16))::1" }
 
   func validate(device: Data, invitation: Invitation) throws {
+    guard (backups == nil) == (location == nil) else { throw WireError.profile }
+    if let backups {
+      guard let location, !location.isEmpty, location.count <= 70, (1...3).contains(backups.count),
+            backups[gateway] == nil, !backups.values.contains(server),
+            Set(backups.values).count == backups.count else { throw WireError.profile }
+      var keys = Set<Data>()
+      for der in [server] + Array(backups.values) {
+        guard der.count <= 16384, let cert = SecCertificateCreateWithData(nil, der as CFData),
+              let key = SecCertificateCopyKey(cert),
+              let point = SecKeyCopyExternalRepresentation(key, nil) as Data?,
+              keys.insert(point).inserted else { throw WireError.profile }
+      }
+      for address in backups.keys {
+        try forPeer(address).validate(device: device, invitation: invitation)
+      }
+    }
     var ip = in_addr()
     guard (1...32).contains(slot), challenge.count == 32, challenge == invitation.challenge,
           !gateway.utf8.contains(0), inet_pton(AF_INET, gateway, &ip) == 1,
@@ -109,7 +139,7 @@ enum Identity {
   static let group = "C7Z98WBK8H.io.fortisnet.vpn.wire"
   private static let tag = Data("io.fortisnet.vpn.signing.v1".utf8)
   private static var query: [CFString: Any] {
-    [kSecClass: kSecClassKey, kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+    [kSecUseDataProtectionKeychain: true, kSecClass: kSecClassKey, kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
      kSecAttrKeyClass: kSecAttrKeyClassPrivate, kSecAttrApplicationTag: tag,
      kSecAttrAccessGroup: group, kSecAttrTokenID: kSecAttrTokenIDSecureEnclave,
      kSecReturnRef: true]
@@ -124,7 +154,7 @@ enum Identity {
                                                        .privateKeyUsage, nil) else { throw WireError.key }
     let attrs: [CFString: Any] = [
       kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256,
-      kSecAttrTokenID: kSecAttrTokenIDSecureEnclave,
+      kSecUseDataProtectionKeychain: true, kSecAttrTokenID: kSecAttrTokenIDSecureEnclave,
       kSecPrivateKeyAttrs: [kSecAttrApplicationTag: tag, kSecAttrIsPermanent: true,
                            kSecAttrAccessGroup: group, kSecAttrAccessControl: access] as [CFString: Any]]
     guard let key = SecKeyCreateRandomKey(attrs as CFDictionary, nil) else { throw WireError.key }
@@ -139,7 +169,7 @@ enum Identity {
   }
 
   private static func record(_ name: String) -> [CFString: Any] {
-    [kSecClass: kSecClassGenericPassword, kSecAttrService: "io.fortisnet.vpn.v1",
+    [kSecUseDataProtectionKeychain: true, kSecClass: kSecClassGenericPassword, kSecAttrService: "io.fortisnet.vpn.v1",
      kSecAttrAccount: name, kSecAttrAccessGroup: group]
   }
   private static func save<T: Encodable>(_ item: T, as name: String) throws {
@@ -172,7 +202,12 @@ enum Identity {
     }
   }
 
-  static func enroll(_ text: String, pin: String? = nil) async throws {
+  static func matchesIssuer(_ pin: String) throws -> Bool {
+    let stored: Installed = try load("current")
+    return stored.invitation.issuer == Data(base64Encoded: pin)
+  }
+
+  static func enroll(_ text: String, pin: String? = nil, expectedGateway: String? = nil) async throws {
     guard text.utf8.count <= 1024, try !hasCurrent() else { throw WireError.profile }
     let invite: Invitation
     if let pin {
@@ -189,6 +224,10 @@ enum Identity {
     try DeviceExchange.check(invite)
     let signer = try key(create: true)
     let installed = try await DeviceExchange.fetch(invite, signer)
+    if let expectedGateway {
+      let profile = try installed.signed.verified(invite, device: point(signer))
+      _ = try profile.forPeer(expectedGateway)
+    }
     guard try !hasCurrent() else { throw WireError.busy }
     let result = SecItemDelete(record("pending") as CFDictionary)
     guard result == errSecSuccess || result == errSecItemNotFound else { throw WireError.key }
@@ -311,6 +350,7 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
           before.nextChallenge == after.challenge, before.client != after.client,
           before.ca == after.ca, before.server == after.server, before.slot == after.slot,
           before.dual == after.dual, before.gateway == after.gateway,
+          before.backups == after.backups, before.location == after.location,
           let due = after.renewAfter, let prior = before.renewAfter, due > prior else { throw WireError.profile }
     return Installed(invitation: new.invitation, signed: new.signed, originalID: old.configurationID)
   }

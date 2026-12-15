@@ -32,6 +32,9 @@ class ManagedProfileTest {
             }
             val initial = request(invite, "issue")
             assertEquals("192.0.2.1", initial.address)
+            assertEquals("London, UK", initial.location)
+            assertEquals(setOf("138.68.172.190"), initial.backups.keys)
+            assertNotEquals(initial.certificates["server"], initial.backups.values.single())
             assertThrows(Exception::class.java) { ManagedProfile(invite, initial.envelope, generator.generateKeyPair().public) }
             assertThrows(Exception::class.java) { ManagedProfile(invite.copy(slot = 2), initial.envelope, pair.public) }
             val renewed = request(initial.next, "renew")

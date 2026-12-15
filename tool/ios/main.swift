@@ -84,6 +84,22 @@ func test() throws {
   precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("client.key").path))
   testWire(key, dir.path, 0)
   testWire(key, dir.path, 1)
+  rejected { _ = try current.forPeer("192.0.2.10") }
+  if invite.host != nil {
+    let address = "138.68.172.190"
+    let peer = try current.forPeer(address)
+    precondition(peer.server != current.server && peer.client == current.client && peer.slot == current.slot)
+    let alternate = try peer.credentials()
+    defer { try? FileManager.default.removeItem(at: alternate) }
+    // Switch the disposable loopback server to the backup identity.
+    let files = FileManager.default
+    for (source, dest) in [("backups/\(address).pem", "server.pem"), ("outsider.key", "server.key")] {
+      try files.moveItem(atPath: dest, toPath: "primary-" + dest)
+      try files.copyItem(atPath: source, toPath: dest)
+    }
+    testWire(key, alternate.path, 0)
+    print("Renewed device exchanged traffic with the second pinned gateway")
+  }
 }
 
 do { try test() } catch { print("Apple integration failed", error); exit(1) }

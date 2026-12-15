@@ -4,6 +4,29 @@ import Testing
 @testable import Runner
 
 struct RunnerTests {
+  @Test func failoverStaysWithinSignedLocation() {
+    func node(_ ip: String, _ load: Int?, _ city: String = "London", _ time: Int64 = 100) -> GatewayDirectory.Entry {
+      .init(ipv4: ip, location: city, vpnReady: true, lastSeen: time, cpuPercent: load)
+    }
+    let d = GatewayDirectory(version: 1, serverTime: 100, nodes: [
+      node("lost", 1), node("unauthorized", 0), node("far", 2, "Paris"),
+      node("stale", 1, "London", 70), node("unknown", nil), node("b", 15), node("a", 25)])
+    let pool: Set<String> = ["lost", "far", "stale", "unknown", "a", "b"]
+    #expect(d.best(location: "London", allowed: pool, failed: ["lost"], now: 100) == "b")
+    #expect(d.best(location: "London", allowed: pool, failed: ["lost", "b"], now: 100) == "a")
+    #expect(d.best(location: "London", allowed: pool, failed: ["lost", "a", "b"], now: 100) == nil)
+    #expect(d.best(location: "London", allowed: pool, failed: [], now: 150) == nil)
+  }
+
+  @Test func selectedGatewayMustMatchProfile() {
+    let ip = "138.68.172.190"
+    #expect(TunnelManager.matchesGateway(nil, ip))
+    #expect(TunnelManager.matchesGateway(["gateway": ip], ip))
+    #expect(!TunnelManager.matchesGateway(["gateway": "192.0.2.1"], ip))
+    #expect(!TunnelManager.matchesGateway(["gateway": 0], ip))
+    #expect(!TunnelManager.matchesGateway([:], ip))
+  }
+
   @Test func packagedTunnelMatchesManager() throws {
     let app = Bundle.main
     #expect(app.bundleIdentifier == "io.fortisnet.vpn")

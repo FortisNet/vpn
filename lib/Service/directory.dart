@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+const directoryRefreshInterval = Duration(minutes: 2);
+
 class RegisteredNode {
   final String id;
   final String location;
@@ -9,6 +11,7 @@ class RegisteredNode {
   final int age;
   final bool vpnReady;
   final bool probeEnabled;
+  final int? cpuPercent;
 
   const RegisteredNode(
     this.id,
@@ -17,6 +20,7 @@ class RegisteredNode {
     this.age,
     this.vpnReady, [
     this.probeEnabled = false,
+    this.cpuPercent,
   ]);
 }
 
@@ -50,6 +54,10 @@ class DirectorySnapshot {
       final id = entry['id'] as String;
       final label = entry['location'] as String;
       final ip = address(entry['ipv4']);
+      final cpu = entry['cpuPercent'];
+      if (cpu != null && (cpu is! int || cpu < 0 || cpu > 100)) {
+        throw const FormatException('Invalid CPU reading');
+      }
       final age = now - (entry['lastSeen'] as int);
       if (!RegExp(r'^[a-z][a-z0-9-]{1,31}$').hasMatch(id) ||
           !ids.add(id) ||
@@ -69,6 +77,7 @@ class DirectorySnapshot {
             age < 0 ? 0 : age,
             entry['vpnReady'] as bool,
             entry['probeEnabled'] == true,
+            age < 30 ? cpu as int? : null,
           ),
         );
       }

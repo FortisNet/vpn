@@ -1,0 +1,143 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fortis_vpn/Service/directory.dart';
+import 'package:fortis_vpn/mobile_dashboard.dart';
+import 'package:fortis_vpn/network_globe.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  const london = RegisteredNode(
+    'uk1',
+    'London, UK',
+    '192.0.2.1',
+    0,
+    true,
+    false,
+    80,
+  );
+  const other = RegisteredNode(
+    'uk2',
+    'Manchester, UK',
+    '192.0.2.2',
+    0,
+    true,
+    false,
+    10,
+  );
+  final requests = <String>[];
+  Future<void> show(WidgetTester t, Size size, {bool offline = false}) async {
+    requests.clear();
+    t.view.physicalSize = size;
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ServerAtlas(
+            fetch: () async {
+              if (offline) throw DirectoryRestricted();
+              return const DirectorySnapshot('192.0.2.12', [london, other]);
+            },
+            devicePanel: const Text('Enrollment settings'),
+            tablet: TabletVpn(
+              connect: requests.add,
+              disconnect: () {},
+              active: false,
+              busy: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('country button shows mean and picks lower CPU server', (
+    t,
+  ) async {
+    await show(t, const Size(1024, 1366));
+    expect(find.text('Avg CPU 45%'), findsOneWidget);
+    expect(find.text('CPU 10%'), findsOneWidget);
+    final countryButton = find.byKey(const ValueKey('country-United Kingdom'));
+    expect(countryButton, findsNothing);
+    await t.tap(find.text('United Kingdom'));
+    await t.pumpAndSettle();
+    expect(countryButton, findsOneWidget);
+    await t.tap(countryButton);
+    await t.pumpAndSettle();
+    expect(requests, [other.ip]);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('expired statistics trigger a new check before connecting', (
+    t,
+  ) async {
+    await show(t, const Size(1024, 1366));
+    await t.pump(const Duration(seconds: 31));
+    expect(find.text('CPU 10%'), findsNothing);
+    await t.pump(const Duration(seconds: 61));
+    expect(find.text('Saved'), findsWidgets);
+    final countryButton = find.byKey(const ValueKey('country-United Kingdom'));
+    expect(countryButton, findsNothing);
+    await t.tap(find.text('United Kingdom'));
+    await t.pumpAndSettle();
+    expect(countryButton, findsOneWidget);
+    await t.tap(countryButton);
+    await t.pumpAndSettle();
+    expect(requests, [other.ip]);
+    expect(find.text('Avg CPU 45%'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  for (final size in [const Size(1366, 1024), const Size(744, 1133)]) {
+    testWidgets('country expands and connects only the chosen IP $size', (
+      t,
+    ) async {
+      await show(t, size);
+      await t.tap(find.text('United Kingdom'));
+      await t.pumpAndSettle();
+      expect(find.text(other.ip), findsNothing);
+      await t.tap(find.text('United Kingdom'));
+      await t.pumpAndSettle();
+      expect(find.text(london.ip), findsNWidgets(2));
+      expect(find.text(other.ip), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('country-United Kingdom')),
+        findsNothing,
+      );
+      expect(find.text('Connect'), findsNWidgets(2));
+      await t.tap(find.text(other.ip));
+      await t.pumpAndSettle();
+      expect(
+        t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected!.id,
+        other.id,
+      );
+      expect(requests, isEmpty);
+      await t.tap(find.text('Connect').last);
+      await t.pumpAndSettle();
+      expect(requests, [other.ip]);
+      await t.enterText(find.byType(TextField), 'tokyo');
+      await t.pumpAndSettle();
+      expect(find.text('Connect'), findsNothing);
+      expect(find.text('Tokyo'), findsNothing);
+      expect(find.text('No matching locations'), findsOneWidget);
+      expect(
+        t
+            .widget<NetworkGlobe>(find.byType(NetworkGlobe))
+            .nodes
+            .map((s) => s.id),
+        [london.id, other.id],
+      );
+      await t.tap(find.text('Device'));
+      await t.pumpAndSettle();
+      expect(find.text('Enrollment settings'), findsOneWidget);
+      expect(requests, [other.ip]);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  testWidgets('restricted iPad has no sample servers or Connect', (t) async {
+    await show(t, const Size(1024, 1366), offline: true);
+    expect(find.text('138.68.172.190'), findsNothing);
+    expect(find.text('Connect'), findsNothing);
+    expect(find.text('Restricted directory'), findsOneWidget);
+    expect(requests, isEmpty);
+  });
+}

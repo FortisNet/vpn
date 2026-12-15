@@ -137,3 +137,51 @@ enum PacketBridge {
     if !packets.isEmpty && !deliver(packets, families) { throw WireError.transport }
   }
 }
+
+
+// The directory ranks endpoints. Only the signed profile authorizes an address and key.
+struct GatewayDirectory: Decodable {
+  let version: Int
+  let serverTime: Int64
+  let nodes: [Entry]
+  struct Entry: Decodable {
+    let ipv4: String
+    let location: String
+    let vpnReady: Bool
+    let lastSeen: Int64
+    let cpuPercent: Int?
+  }
+
+  func best(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
+    guard version == 1, nodes.count <= 256, (now-30...now+5).contains(serverTime) else { return nil }
+    return nodes.filter { n in
+      guard n.location == location, allowed.contains(n.ipv4), !failed.contains(n.ipv4),
+            n.vpnReady, (serverTime-29...serverTime+5).contains(n.lastSeen),
+            (now-29...now+5).contains(n.lastSeen), let cpu = n.cpuPercent else { return false }
+      return (0...100).contains(cpu)
+    }.min { a, b in
+      if a.cpuPercent != b.cpuPercent { return (a.cpuPercent ?? 101) < (b.cpuPercent ?? 101) }
+      if a.lastSeen != b.lastSeen { return a.lastSeen > b.lastSeen }
+      return a.ipv4 < b.ipv4
+    }?.ipv4
+  }
+
+  static func read() async throws -> GatewayDirectory {
+    let url = URL(string: "https://vpn.fortisnet.io/api/nodes")!
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.urlCache = nil
+    config.timeoutIntervalForResource = 3
+    let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
+    defer { session.invalidateAndCancel() }
+    let (bytes, response) = try await session.bytes(from: url)
+    guard let http = response as? HTTPURLResponse, http.url == url, http.statusCode == 200,
+          http.mimeType == "application/json" else { throw WireError.transport }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < 65536 else { throw WireError.transport }
+      data.append(byte)
+    }
+    return try JSONDecoder().decode(GatewayDirectory.self, from: data)
+  }
+}

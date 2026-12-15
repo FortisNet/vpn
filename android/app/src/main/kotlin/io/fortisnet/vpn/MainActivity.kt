@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var waiting = false
+    private var selectedGateway: String? = null
     private companion object { val updating = java.util.concurrent.atomic.AtomicBoolean() }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -48,6 +49,11 @@ class MainActivity : FlutterActivity() {
                             result.error("missing_profile", "Enroll a device before connecting", null)
                             return@setMethodCallHandler
                         }
+                        selectedGateway = call.argument<String>("gateway")
+                        if (call.arguments != null && (selectedGateway == null || !managed.present())) {
+                            result.error("missing_profile", "Managed device required", null)
+                            return@setMethodCallHandler
+                        }
                         val prompt = VpnService.prepare(this)
                         if (prompt == null) launch() else {
                             waiting = true
@@ -69,7 +75,7 @@ class MainActivity : FlutterActivity() {
     private fun launch() {
         FortisService.state = "opening"
         try {
-            startForegroundService(Intent(this, FortisService::class.java))
+            startForegroundService(Intent(this, FortisService::class.java).putExtra("gateway", selectedGateway))
         } catch (_: Exception) {
             FortisService.state = "failed"
         }

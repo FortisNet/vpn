@@ -63,6 +63,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private var generation = 0
   private var reads = ReadGate()
   private var routesInstalled = false
+  private var peer: String?
+  private var failed = Set<String>()
+
+  override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
+    queue.async {
+      guard messageData == Data([1]), self.session?.ready == true,
+            let peer = self.peer else { completionHandler?(nil); return }
+      completionHandler?(Data(peer.utf8))
+    }
+  }
 
   override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
     queue.async {
@@ -73,6 +83,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return
       }
       self.profileID = id
+      self.peer = config.serverAddress
+      self.failed.removeAll()
       self.startReply = completionHandler
       self.retry = RetryBudget()
       self.transport = TransportGate()
@@ -92,6 +104,28 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   private func connect() {
+    // Keep the installed routes and packet pump suspended during recovery.
+    guard routesInstalled, !failed.isEmpty, let (profile, _, id) = try? Identity.current(),
+          id == profileID, let location = profile.location, let backups = profile.backups else {
+      prepareSession()
+      return
+    }
+    let allowed = Set(backups.keys).union([profile.gateway])
+    let epoch = generation
+    refresh = Task { [weak self] in
+      let listing = try? await GatewayDirectory.read()
+      guard let self else { return }
+      self.queue.async {
+        guard self.generation == epoch, self.profileID == id else { return }
+        self.refresh = nil
+        self.peer = listing?.best(location: location, allowed: allowed, failed: self.failed,
+                                   now: Int64(Date().timeIntervalSince1970)) ?? self.protocolConfiguration.serverAddress
+        self.prepareSession()
+      }
+    }
+  }
+
+  private func prepareSession() {
     do {
       guard let id = profileID, let (old, invite, key) = try Identity.renewal(id) else {
         openSession()
@@ -116,8 +150,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
   private func openSession() {
     do {
-      let (profile, key, id) = try Identity.current()
-      guard id == profileID, profile.gateway == protocolConfiguration.serverAddress else { throw WireError.profile }
+      let (signed, key, id) = try Identity.current()
+      guard id == profileID, let peer, let configured = protocolConfiguration.serverAddress else { throw WireError.profile }
+      _ = try signed.forPeer(configured)
+      let profile = try signed.forPeer(peer)
       let dir = try profile.credentials()
       let current: Session
       do { current = try Session(slot: profile.slot, queue: queue) }
@@ -176,6 +212,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private func activate(_ current: Session, _ profile: Profile) {
     current.ready = true
     retry.authenticated()
+    failed.removeAll()
     reasserting = false
     reads.activate(dual: profile.dual)
     readFlow()
@@ -207,6 +244,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   private func lost(renewing: Bool = false) {
+    if !renewing, let peer { failed.insert(peer) }
     reads.suspend()
     session?.cancel()
     session = nil

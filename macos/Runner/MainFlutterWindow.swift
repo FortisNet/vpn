@@ -13,6 +13,7 @@ class MainFlutterWindow: NSWindow {
     self.setContentSize(contentSize)
     self.center()
 
+    TunnelManager.register(on: flutterViewController.engine.binaryMessenger)
     RegisterGeneratedPlugins(registry: flutterViewController)
     menuBar = FortisMenuBar(window: self, messenger: flutterViewController.engine.binaryMessenger)
 

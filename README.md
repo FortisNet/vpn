@@ -113,13 +113,15 @@ independent security review remain open.
 | [Android](DEVELOPMENT.md#local-android-test-and-renewal) | The debug app routes traffic from a disposable emulator through a Node OS gateway. Tests cover HTTPS, suspension, recovery and session renewal. |
 | [iOS](ios/README.md) | Native packet tunnel extension and operator enrollment. The unsigned build and simulator checks pass. Signed iPhone routing still needs verification. |
 | [Linux](DEVELOPMENT.md#direct-linux-development-client) | The isolated client exercises real routing, DNS and HTTPS through the gateway. |
+| [macOS](DEVELOPMENT.md#native-macos-vpn) | Signed development app with a native packet tunnel and restricted London IPv4 exit. Mac routing needs on-device verification. |
 | [Desktop preview](DEVELOPMENT.md#offline-preview) | Explore the Flutter interface on macOS, Windows and Linux. The preview uses simulated connections and leaves system routes unchanged. |
 
 To explore the interface on macOS from this checkout, run
 
 ```sh
 flutter pub get
-flutter run -d macos
+sh tool/build-macos-wire.sh arm64 x86_64
+flutter run -d macos --dart-define=FORTISWIRE_PREVIEW=true
 ```
 
 For a real test tunnel, follow the [development guide](DEVELOPMENT.md).

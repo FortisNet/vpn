@@ -56,6 +56,28 @@ Only the isolated Linux client routes 192.0.2.2. Your computer keeps its usual n
 
 Run `FW_FLUTTER_TEST=1 sh vpn/point/linux-test.sh` from the sibling Node checkout for automated controller and dashboard tests.
 
+## Mobile globe and server list
+
+Android and iOS fetch `https://vpn.fortisnet.io/api/nodes` on launch, on resume and every two minutes in the foreground. Only fresh entries marked `vpnReady` appear. Local geography places markers for known cities. All servers remain searchable by location or IP. The iPad sidebar masks the caller IP until revealed. A failed fetch keeps the last list in memory for offline browsing with Connect disabled. A successful empty response clears the list. A cold offline launch shows the bundled globe without servers.
+
+Expand a country on iPad to see each city, its IPv4 address and Connect. iOS checks the chosen address against the enrolled profile before starting the tunnel. Use Device for enrollment and status. Run `flutter test test/mobile_dashboard_test.dart test/tablet_dashboard_test.dart` to check directory expiry, offline behavior and selection.
+
+### Country selection and CPU readings
+
+Each gateway signs its host CPU usage over the last heartbeat interval. The header shows the unweighted mean for ready servers with measurements, including coverage when incomplete. CPU is a proxy for host demand and does not measure ping, bandwidth or free enrollment slots. Expand a country to refresh immediately. Collapsed countries show Connect beside the country name on mobile and on hover or keyboard focus on Mac. Expanding a country hides its country-level Connect button.
+
+Choosing a country refreshes the directory before comparing eligible nodes. The lowest measured CPU wins, then the most recent sample, then the stable node ID. Readings aged 30 seconds or more are ignored. A sole ready node requires no comparison. With multiple unmeasured nodes choose one directly. The selected server must be authorized by the enrolled profile. Automatic migration between issuers or device profiles is unsupported.
+
+### Recovery within one location
+
+A healthy tunnel stays on its gateway even if another server becomes quieter. Routine directory reads are two minutes apart. Heartbeats and native connection monitoring run independently. Mobile hides expired CPU values after 30 seconds and marks an expired list as saved. Choosing a country or tapping a saved node starts a new request before connecting.
+
+After an authenticated connection drops, the Apple extension or Android service checks the directory during recovery, even when the Flutter view is closed. Only the directory request and necessary tunnel control traffic use the underlying network during recovery. The directory sees the source IP. A previously signed profile limits the candidates to its primary and up to three pinned backups in the exact same location, for example London, UK. Another UK city is ineligible. The native worker skips failed peers, stale heartbeats, missing CPU samples and unavailable servers. It prefers the lowest CPU, then the newest heartbeat, then the lowest IP in text order. It authenticates the chosen gateway using that gateway’s own certificate before resuming packet forwarding.
+
+An unavailable directory or empty candidate list leads to a retry of the originally selected gateway. Planned key renewal keeps the current peer. Initial authentication failures do not trigger migration. Recovery has four attempts after authentication. On exhaustion, disconnect and reconnect explicitly. Changing the exit IP can interrupt calls, downloads and other established connections.
+
+Single-gateway profiles continue to work. To enable failover the operator must configure the pool on the issuer and provision a new profile. See Node OS `tools/fortiswire/README.md`. Run `sh tool/test-ios-wire.sh` for the disposable two-identity loopback test. It checks renewal and data transfer with a different pin under both cipher policies. A physical-device outage test with two separate gateways remains a release gate.
+
 ## Offline preview
 
 An offline Flutter prototype with sample nodes, country and city search, and a rotatable globe. Selecting a city or a globe marker opens its details. The connection button simulates a session. All node names, latencies, and connection status are local preview data.
@@ -161,25 +183,21 @@ Android and iOS use `https://vpn.fortisnet.io/api/enroll` for enrollment and ren
 
 Under **Device enrollment**, leave the invitation blank and tap **Enroll this device**. A build without a pin requires a private invitation. A supplied invitation takes precedence. The native client checks the automatic issuer pin before signing and verifies the returned profile. Connecting still requires explicit VPN permission. See the [test policy and server contract](../node-os/docs/fortiswire-mobile-enrollment.md#passwordless-enrollment-for-isolated-tests). Replace invitations issued for the former host before testing.
 
-## macOS discovery test
+## Native macOS VPN
 
-The default Mac view reads the restricted HTTPS directory at vpn.fortisnet.io/api/nodes on startup and every 30 seconds. It shows the caller's public address and each registered node IP. Discovery does not configure a tunnel. A denied request means the operator needs to verify the test network. Run `dart run tool/check_directory.dart 138.68.172.190` from the test network to verify the live listing. The manual refresh clears old results on failure.
+The default Mac dashboard polls the restricted HTTPS directory every two minutes. A lone eligible node is preselected. Opening the app only reads VPN status and directory data. Connect requires a fresh operator-approved `vpnReady` entry. The Mac creates a Secure Enclave key and verifies the enrollment response against the bundled public pin, device key and selected address. The app and extension share the data protection Keychain. An expired test identity may need operator recovery.
 
-For the sample dashboard, use `flutter run -d macos --dart-define=FORTISWIRE_PREVIEW=true`. A debug FORTISWIRE_CONTROL socket still takes precedence.
+On first Connect, approve the macOS VPN configuration. The embedded packet tunnel uses the shared Apple FortisWire worker, default IPv4 and IPv6 routes and DNS at 1.1.1.1. London provides IPv4 egress and the extension drops IPv6 packets. The dashboard checks the observed IP over a fresh HTTPS connection when the OS reports connected. An unverified exit means the IP was unavailable or different. Disconnect before leaving the test. Closing or quitting the app can leave the system VPN active. Use System Settings → VPN if needed.
 
-## Mac test connection
+### Apple Silicon development build
 
-The test directory marks operator-approved probe targets with `probeEnabled`. A single eligible node is selected automatically. Connect creates or reuses a P-256 signing key in the local Keychain. The helper checks the issuer public key embedded at build time, verifies the signed profile against the device key, and requires its gateway address to match the selected IP. It uses the same FWTransfer implementation as the iOS packet tunnel. The profile is fetched again on connect. The test slot must have a valid certificate. After expiry an operator may need to reset test enrollment.
-
-The only packets generated by this client are DNS exit checks inside the encrypted session. A matching response from the selected exit is required before displaying a verified connection. The check repeats every 15 seconds. Disconnect closes the control channel. This client does not install a macOS Network Extension, change routes, tunnel other applications or provide a system kill switch. The original public IP remains visible.
-
-For a local Apple Silicon test build use the test issuer SPKI obtained over the trusted administrative channel. The helper links the host architecture's static OpenSSL libraries using pkg-config. Rebuild after cleaning build outputs or changing native code. Do not distribute this local test build.
+Use Xcode with team C7Z98WBK8H and development profiles for io.fortisnet.vpn and io.fortisnet.vpn.PacketTunnel. Obtain the Base64 DER P-256 issuer public key through the trusted operator channel. Never put a private key in the app. Restore the public pin and static libraries after cleaning build outputs.
 
 ```sh
-FORTISWIRE_ISSUER_SPKI="$TEST_PUBLIC_PIN" sh tool/build-mac-session.sh
-swiftc macos/FortisWire/Probe.swift tool/test_mac_probe.swift -o build/mac-session/probe-tests
-build/mac-session/probe-tests
-flutter build macos --release --no-pub -t lib/main.dart
+flutter pub get
+sh tool/build-macos-wire.sh arm64
+printf %s "${TEST_PUBLIC_PIN:?}" >build/macos-wire/issuer.spki
+flutter build macos --release --no-pub
 ```
 
-The explicit test entry point tool/mac_session_smoke.dart enrolls a real test device, verifies the selected exit, disconnects and reconnects using the same key. Rebuild lib/main.dart afterwards. Use only with an approved test issuer and gateway. Closing the desktop window hides it, so disconnect or quit the app to end the session.
+Use the approved test network. Verify London at 138.68.172.190, then compare the app and a browser IP check after Connect. Confirm DNS, IPv6 blocking, sleep and wake, network loss and restoration of normal connectivity after Disconnect. The isolated Linux exit check cannot establish device behavior. Keep development builds local. For the simulated dashboard use `flutter run -d macos --dart-define=FORTISWIRE_PREVIEW=true`.

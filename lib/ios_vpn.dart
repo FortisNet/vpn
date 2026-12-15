@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'enrollment.dart';
+import 'mobile_dashboard.dart';
 
 class IosVpnApp extends StatefulWidget {
   const IosVpnApp({super.key});
@@ -80,13 +81,15 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     await run('forget');
   }
 
-  Future<void> run(String action) async {
+  Future<void> run(String action, {String? gateway}) async {
     if (pending || !foreground) return;
     timer?.cancel();
     interacted = true;
     final request = ++generation;
     final enrollment = ['request', 'install', 'enroll'].contains(action);
-    final payload = action == 'enroll'
+    final payload = gateway != null
+        ? {'gateway': gateway}
+        : action == 'enroll'
         ? enrollmentRequest(input.text)
         : enrollment
         ? input.text.trim()
@@ -173,6 +176,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         'installed' =>
           'Device profile saved. Connect to authorize the VPN in iOS.',
         'denied' => 'iOS did not save the VPN configuration.',
+        'wrongGateway' => 'This device profile belongs to another server. Check Device enrollment.',
         'failed' => 'iOS could not start the tunnel.',
         'invalid' => 'Check the enrollment data, certificate validity and access to the device key.',
         'busy' => 'Wait for the current operation or disconnect first.',
@@ -188,102 +192,87 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData.dark(useMaterial3: true),
-    home: Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+  Widget build(BuildContext context) => MobileDashboard(
+    tablet: TabletVpn(
+      connect: (ip) => run('connect', gateway: ip),
+      disconnect: () => run('disconnect'),
+      busy: pending,
+      active: active,
+      message: message,
+    ),
+    controls: [
+      if (message != null) Text(message!, textAlign: TextAlign.center),
+      const SizedBox(height: 12),
+      if (revocationID != null) SelectableText(revocationID!),
+      if (observed && !active)
+        TextButton(
+          onPressed: pending ? null : () => run('revocationID'),
+          child: const Text('Show device ID for revocation'),
+        ),
+      if (observed)
+        FilledButton(
+          onPressed: pending
+              ? null
+              : () => run(active ? 'disconnect' : 'connect'),
+          child: Text(active ? 'Disconnect' : 'Connect'),
+        ),
+      TextButton(
+        onPressed: pending ? null : () => run('status'),
+        child: const Text('Check iOS VPN status'),
+      ),
+      if (!active)
+        ExpansionTile(
+          title: const Text('Device enrollment'),
+          children: [
+            TextField(
+              controller: input,
+              enabled: !pending,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              obscureText: true,
+              maxLines: 1,
+              maxLength: 65536,
+              decoration: const InputDecoration(
+                labelText: 'Invitation or signed profile',
+              ),
+            ),
+            const Text(
+              '$enrollmentHint Enrollment sends your public key and proof to vpn.fortisnet.io. The VPN renews this certificate automatically while in use.',
+            ),
+            FilledButton(
+              onPressed: pending ? null : () => run('enroll'),
+              child: const Text('Enroll this device'),
+            ),
+            const Text('Manual enrollment'),
+            Wrap(
               children: [
-                Image.asset('assets/fortis_mark.png', height: 64),
-                const SizedBox(height: 16),
-                const Text(
-                  'FortisNet VPN',
-                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Device testing only. Enrollment shares your public key and proof with the operator. Connecting routes device traffic through the selected gateway. It sees your source IP, destination addresses and traffic timing. DNS queries go to 1.1.1.1. Use only a trusted operator.',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                if (message != null)
-                  Text(message!, textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                if (revocationID != null) SelectableText(revocationID!),
-                if (observed && !active)
-                  TextButton(
-                    onPressed: pending ? null : () => run('revocationID'),
-                    child: const Text('Show device ID for revocation'),
-                  ),
-                if (observed)
-                  FilledButton(
-                    onPressed: pending
-                        ? null
-                        : () => run(active ? 'disconnect' : 'connect'),
-                    child: Text(active ? 'Disconnect' : 'Connect'),
-                  ),
                 TextButton(
-                  onPressed: pending ? null : () => run('status'),
-                  child: const Text('Check iOS VPN status'),
+                  onPressed: pending ? null : () => run('request'),
+                  child: const Text('Create proof'),
                 ),
-                if (!active)
-                  ExpansionTile(
-                    title: const Text('Device enrollment'),
-                    children: [
-                      TextField(
-                        controller: input,
-                        enabled: !pending,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        enableIMEPersonalizedLearning: false,
-                        obscureText: true,
-                        maxLines: 1,
-                        maxLength: 65536,
-                        decoration: const InputDecoration(
-                          labelText: 'Invitation or signed profile',
-                        ),
-                      ),
-                      const Text(
-                        '$enrollmentHint Enrollment sends your public key and proof to vpn.fortisnet.io. The VPN renews this certificate automatically while in use.',
-                      ),
-                      FilledButton(
-                        onPressed: pending ? null : () => run('enroll'),
-                        child: const Text('Enroll this device'),
-                      ),
-                      const Text('Manual enrollment'),
-                      Wrap(
-                        children: [
-                          TextButton(
-                            onPressed: pending ? null : () => run('request'),
-                            child: const Text('Create proof'),
-                          ),
-                          TextButton(
-                            onPressed: pending ? null : () => run('install'),
-                            child: const Text('Install profile'),
-                          ),
-                        ],
-                      ),
-                      if (proof != null) SelectableText(proof!),
-                      Builder(
-                        builder: (context) => TextButton(
-                          onPressed: pending
-                              ? null
-                              : () => confirmRemoval(context),
-                          child: const Text('Forget this device'),
-                        ),
-                      ),
-                    ],
-                  ),
+                TextButton(
+                  onPressed: pending ? null : () => run('install'),
+                  child: const Text('Install profile'),
+                ),
               ],
             ),
-          ),
+            if (proof != null) SelectableText(proof!),
+            Builder(
+              builder: (context) => TextButton(
+                onPressed: pending ? null : () => confirmRemoval(context),
+                child: const Text('Forget this device'),
+              ),
+            ),
+          ],
         ),
+      const SizedBox(height: 16),
+      const Text(
+        'Device testing only. Enrollment shares your public key and proof with the operator. Connecting routes device traffic through the enrolled gateway. It sees your source IP, destination addresses and traffic timing. DNS queries go to 1.1.1.1. Use only a trusted operator.',
+        style: TextStyle(fontSize: 12, color: Colors.white70),
+        textAlign: TextAlign.center,
       ),
-    ),
+      const SizedBox(height: 16),
+    ],
   );
 }

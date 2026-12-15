@@ -68,7 +68,7 @@ class FortisVpnApp extends StatelessWidget {
       home: kDebugMode && controlPath.isNotEmpty
           ? LinkDashboard(path: controlPath, tray: tray)
           : discovery
-          ? const DiscoveryDashboard()
+          ? DiscoveryDashboard(tray: tray)
           : VpnDashboard(service: service, tray: tray),
     );
   }

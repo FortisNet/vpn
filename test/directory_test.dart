@@ -23,6 +23,28 @@ void main() {
         }),
       );
 
+  test('only fresh bounded CPU samples can reach selection', () {
+    expect(
+      read([
+        {...node, 'cpuPercent': 0},
+      ]).nodes.single.cpuPercent,
+      0,
+    );
+    expect(
+      read([
+        {...node, 'cpuPercent': 50},
+      ], now: 130).nodes.single.cpuPercent,
+      isNull,
+    );
+    for (final bad in [-1, 101, 4.5, '0']) {
+      expect(
+        () => read([
+          {...node, 'cpuPercent': bad},
+        ]),
+        throwsFormatException,
+      );
+    }
+  });
   test('client and server addresses stay separate and stale nodes expire', () {
     final data = read([node]);
     expect(data.clientIp, '198.51.100.9');
@@ -66,7 +88,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('restricted'), findsOneWidget);
     expect(find.text('138.68.172.190'), findsNothing);
-    await tester.pump(const Duration(seconds: 30));
+    await tester.pump(const Duration(minutes: 2));
     await tester.pumpAndSettle();
     expect(find.textContaining('Could not reach'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

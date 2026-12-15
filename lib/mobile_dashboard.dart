@@ -1,0 +1,456 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'Service/directory.dart';
+import 'Service/preview_vpn_service.dart';
+import 'Service/vpn_service.dart';
+import 'network_globe.dart';
+import 'palette.dart';
+import 'Service/node_load.dart';
+import 'country_header.dart';
+
+part 'tablet_dashboard.dart';
+
+/// The directory is for browsing. Only a native signed profile sets the peer.
+class MobileDashboard extends StatelessWidget {
+  const MobileDashboard({super.key, required this.controls, this.tablet});
+  final TabletVpn? tablet;
+  final List<Widget> controls;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: const ColorScheme.dark(
+        primary: Palette.accent,
+        onPrimary: Palette.darkInk,
+        surface: Palette.sidebar,
+        onSurface: Palette.text,
+      ),
+      scaffoldBackgroundColor: Palette.background,
+      dividerColor: Palette.line,
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(minimumSize: const Size(180, 48)),
+      ),
+    ),
+    home: Scaffold(
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final wide = box.maxWidth >= 720;
+            final panel = Column(
+              mainAxisSize: MainAxisSize.min,
+              children: controls,
+            );
+            if (wide &&
+                tablet != null &&
+                MediaQuery.sizeOf(context).shortestSide > 600) {
+              return ServerAtlas(tablet: tablet, devicePanel: panel);
+            }
+            final map = ServerAtlas(phone: tablet);
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1000),
+                  child: wide
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: map),
+                            const SizedBox(width: 24),
+                            Expanded(child: panel),
+                          ],
+                        )
+                      : Column(
+                          children: [map, const SizedBox(height: 18), panel],
+                        ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+class ServerAtlas extends StatefulWidget {
+  const ServerAtlas({
+    super.key,
+    this.fetch = fetchDirectory,
+    this.tablet,
+    this.devicePanel,
+    this.phone,
+  });
+  final TabletVpn? tablet;
+  final Widget? devicePanel;
+  final TabletVpn? phone;
+  final Future<DirectorySnapshot> Function() fetch;
+  @override
+  State<ServerAtlas> createState() => _ServerAtlasState();
+}
+
+class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
+  List<RegisteredNode> servers = const [];
+  String? selected;
+  String query = '';
+  bool searching = false;
+  final collapsed = <String>{};
+  TabletVpn? get vpn => widget.tablet ?? widget.phone;
+
+  bool recheck = false;
+
+  Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
+    if (loading ||
+        (!fresh && !recheck) ||
+        !foreground ||
+        vpn?.busy != false ||
+        vpn?.active != false) {
+      return;
+    }
+    final before = epoch;
+    await refresh(background: true);
+    if (!mounted ||
+        !foreground ||
+        epoch != before + 1 ||
+        !fresh ||
+        vpn?.busy != false ||
+        vpn?.active != false) {
+      return;
+    }
+    final best = exact == null
+        ? leastBusy(servers, country)
+        : servers
+              .where(
+                (s) =>
+                    s.id == exact.id &&
+                    s.ip == exact.ip &&
+                    s.location == exact.location &&
+                    s.vpnReady,
+              )
+              .firstOrNull;
+    if (best == null) {
+      setState(
+        () => note = exact != null
+            ? 'This server is no longer available.'
+            : 'No current CPU samples for $country. Select a server directly.',
+      );
+      return;
+    }
+    setState(() => selected = best.id);
+    vpn!.connect(best.ip);
+  }
+
+  bool loading = false, fresh = false;
+  String? note, clientIp;
+  Timer? expiry, polling;
+  bool foreground = true;
+  int epoch = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    polling = Timer.periodic(directoryRefreshInterval, (_) {
+      if (foreground) unawaited(refresh(background: true));
+    });
+    unawaited(refresh());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    if (foreground) {
+      unawaited(refresh());
+    } else {
+      epoch++;
+      expiry?.cancel();
+      setState(() {
+        clientIp = null;
+        recheck = fresh = loading = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    polling?.cancel();
+    expiry?.cancel();
+    super.dispose();
+  }
+
+  Future<void> refresh({bool background = false}) async {
+    if (loading || !foreground) return;
+    final request = ++epoch;
+    setState(() {
+      recheck = false;
+      loading = true;
+      if (!background) {
+        fresh = false;
+        clientIp = null;
+      }
+      note = null;
+    });
+    try {
+      final result = await widget.fetch();
+      if (!mounted || request != epoch) return;
+      expiry?.cancel();
+      if (widget.tablet != null) clientIp = result.clientIp;
+      final available = result.nodes.where((s) => s.vpnReady).toList();
+      servers = available;
+      selected =
+          servers.where((s) => s.id == selected).firstOrNull?.id ??
+          servers.firstOrNull?.id;
+      fresh = servers.isNotEmpty;
+      note = fresh ? null : 'No VPN servers are currently available.';
+      if (fresh) scheduleExpiry(0);
+    } on DirectoryRestricted {
+      if (request == epoch) note = 'Restricted directory';
+    } catch (_) {
+      if (request == epoch) note = 'Directory unavailable';
+    } finally {
+      if (mounted && request == epoch) {
+        setState(() {
+          if (note != null) {
+            if (servers.isNotEmpty) note = '$note · Saved list';
+            recheck = fresh = false;
+            clientIp = null;
+            expiry?.cancel();
+          }
+          loading = false;
+        });
+      }
+    }
+  }
+
+  // Each heartbeat has its own deadline. One stale node must not disable the others.
+  void scheduleExpiry(int elapsed) {
+    final next = servers
+        .expand(
+          (s) => [
+            90 - s.age,
+            if (s.cpuPercent != null && s.age + elapsed < 30) 30 - s.age,
+          ],
+        )
+        .reduce((a, b) => a < b ? a : b);
+    expiry = Timer(Duration(seconds: next - elapsed), () {
+      if (!mounted) return;
+      setState(() {
+        final remaining = servers.where((s) => 90 - s.age > next).toList();
+        if (remaining.isEmpty) {
+          fresh = false;
+          clientIp = null;
+          recheck = true;
+          note = 'Saved list · Connect checks availability';
+        } else {
+          servers = [
+            for (final s in remaining)
+              if (s.age + next >= 30 && s.cpuPercent != null)
+                RegisteredNode(
+                  s.id,
+                  s.location,
+                  s.ip,
+                  s.age,
+                  s.vpnReady,
+                  s.probeEnabled,
+                )
+              else
+                s,
+          ];
+          if (!servers.any((s) => s.id == selected)) {
+            selected = servers.first.id;
+          }
+          scheduleExpiry(next);
+        }
+      });
+    });
+  }
+
+  // Avoid inventing coordinates for locations the directory does not geocode.
+  VpnNode? marker(RegisteredNode s) {
+    final city = s.location.split(',').first.trim().toLowerCase();
+    final geo = previewLocations
+        .where((p) => p.city.toLowerCase() == city)
+        .firstOrNull;
+    if (geo == null) return null;
+    return VpnNode(
+      id: s.id,
+      country: geo.country,
+      countryCode: geo.countryCode,
+      city: geo.city,
+      latitude: geo.latitude,
+      longitude: geo.longitude,
+      latencyMs: 0,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final points = servers.map(marker).whereType<VpnNode>().toList();
+    if (widget.tablet case final vpn?) {
+      return _TabletDashboard(
+        vpn: vpn,
+        connectCountry: connectCountry,
+        canCheck: (fresh || recheck) && !loading,
+        connectNode: (s) => connectCountry(s.country, s),
+        chosen: selected,
+        device: widget.devicePanel!,
+        servers: servers,
+        points: points,
+        clientIp: clientIp,
+        note: loading && servers.isEmpty ? 'Fetching servers…' : note,
+        fresh: fresh,
+        refresh: loading ? null : refresh,
+      );
+    }
+    final visible = servers
+        .where(
+          (s) => '${s.location} ${s.ip} ${marker(s)?.country ?? ''}'
+              .toLowerCase()
+              .contains(query),
+        )
+        .toList();
+    final focus = points.where((p) => p.id == selected).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Image.asset('assets/fortis_mark.png', width: 28, height: 28),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Fortis VPN',
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+              ),
+            ),
+            IconButton(
+              tooltip: searching ? 'Close search' : 'Search servers',
+              icon: Icon(
+                searching ? Icons.close : Icons.search,
+                color: Palette.accent,
+              ),
+              onPressed: () => setState(() {
+                searching = !searching;
+                query = '';
+              }),
+            ),
+          ],
+        ),
+        SizedBox(
+          height: (MediaQuery.sizeOf(context).height * .30).clamp(180, 320),
+          child: NetworkGlobe(
+            nodes: points,
+            selected: focus,
+            onSelect: (p) => setState(() => selected = p.id),
+          ),
+        ),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Servers',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: loading ? null : refresh,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: Text(loading ? 'Checking…' : 'Refresh'),
+            ),
+          ],
+        ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              note!,
+              style: const TextStyle(color: Palette.secondary),
+            ),
+          ),
+        if (searching)
+          TextField(
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'Country, city or IP'),
+            onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
+          ),
+        if (visible.isEmpty && servers.isNotEmpty)
+          const Text('No matching servers'),
+        for (final group in byCountry(visible).entries) ...[
+          CountryHeader(
+            name: group.key,
+            nodes: servers.where((s) => s.country == group.key).toList(),
+            fresh: fresh,
+            expanded: !collapsed.contains(group.key),
+            onToggle: () {
+              setState(() {
+                if (!collapsed.add(group.key)) collapsed.remove(group.key);
+              });
+              if (!collapsed.contains(group.key)) {
+                unawaited(refresh(background: true));
+              }
+            },
+            onConnect:
+                !loading &&
+                    (fresh || recheck) &&
+                    vpn?.active == false &&
+                    vpn?.busy == false
+                ? () => connectCountry(group.key)
+                : null,
+          ),
+          if (!collapsed.contains(group.key))
+            for (final s in group.value)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: Palette.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(
+                      color: s.id == selected ? Palette.accent : Palette.line,
+                    ),
+                  ),
+                  child: ListTile(
+                    onTap: () => setState(() => selected = s.id),
+                    selected: s.id == selected,
+                    leading: Text(
+                      marker(s)?.flag ?? '🌐',
+                      style: const TextStyle(fontSize: 23),
+                    ),
+                    title: Text(
+                      s.location,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      fresh ? '${s.ip} · ${s.loadLabel}' : s.ip,
+                      style: const TextStyle(
+                        color: Palette.secondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    trailing: Text(
+                      !fresh
+                          ? 'Saved'
+                          : s.vpnReady
+                          ? 'Listed'
+                          : 'Discovery',
+                      style: TextStyle(
+                        color: fresh ? Palette.accent : Palette.secondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        ],
+        const Text(
+          'Your enrolled profile determines the VPN server.',
+          style: TextStyle(color: Palette.secondary, fontSize: 12),
+        ),
+      ],
+    );
+  }
+}

@@ -84,10 +84,19 @@ class FortisService : VpnService() {
             System.loadLibrary("fortis_client")
             val target = if (managed.present()) {
                 val profile = managed.read()
-                GatewaySession(profile.gateway, profile.invite.slot, profile.address) {
-                    managed.prepare(profile.invite.slot, profile.gateway)
-                }
+                val preferred = intent?.getStringExtra("gateway") ?: profile.gateway
+                require(preferred == profile.gateway || preferred in profile.backups)
+                fun sessionFor(address: String): GatewaySession =
+                    GatewaySession(address, profile.invite.slot, profile.address,
+                        failover = if (profile.backups.isEmpty()) null else { failed ->
+                            val best = try { managed.best(profile, failed) } catch (_: Exception) { null }
+                            sessionFor(best ?: preferred)
+                        }) { managed.prepare(profile.invite.slot, address) }
+                sessionFor(preferred)
             } else Provisioning.fixture(this)
+            intent?.getStringExtra("gateway")?.let { selected ->
+                check(managed.present() && selected == target.gateway)
+            }
             val full = target.full
             val builder = Builder().setSession("FortisNet VPN").setMtu(1420)
                 .addAddress(target.address, 32).addRoute("0.0.0.0", 0)
@@ -164,13 +173,17 @@ class FortisService : VpnService() {
         }
     }
 
-    private fun startWorker(device: ParcelFileDescriptor, target: GatewaySession, policy: RetryPolicy) {
+    private fun startWorker(device: ParcelFileDescriptor, initial: GatewaySession, policy: RetryPolicy, failed: Set<String> = emptySet()) {
         val session = ++generation
         thread(name = "FortisControl") {
+            var target = initial
+            var tried = failed
             var renewal = false
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
             try {
+                if (failed.isNotEmpty()) target = initial.failover?.invoke(failed) ?: initial
+                check(session == generation)
                 val overlap = target.overlap
                 val byte = ByteArray(1)
                 fun read(ui: ParcelFileDescriptor): Int {
@@ -210,6 +223,7 @@ class FortisService : VpnService() {
                         else -> error("unknown suite")
                     }
                     check(read(ui) == 'R'.code)
+                    tried = emptySet()
                     old?.let { closeChannel(it) }
                     old = null
                     mainExecutor.execute {
@@ -239,7 +253,7 @@ class FortisService : VpnService() {
                         state = if (delay == null) "blocked" else "reconnecting"
                         if (delay != null) handler.postDelayed({
                             if (session == generation) transport.retry {
-                                if (session == generation) startWorker(device, target, policy)
+                                if (session == generation) startWorker(device, target, policy, if (renewal) emptySet() else tried + target.gateway)
                             }
                         }, delay)
                     }

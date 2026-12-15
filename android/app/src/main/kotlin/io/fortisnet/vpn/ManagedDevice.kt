@@ -99,7 +99,7 @@ internal class ManagedDevice(private val context: Context) {
 
     fun prepare(slot: Int, peer: String): Pair<File, SigningMaterial> = synchronized(lock) {
         var profile = read()
-        require(profile.invite.slot == slot && profile.gateway == peer)
+        require(profile.invite.slot == slot && (profile.gateway == peer || peer in profile.backups))
         if (System.currentTimeMillis() / 1000 >= profile.renewAfter) {
             val next = try { fetch(profile.next, true) } catch (_: java.io.IOException) { null }
             if (next != null) {
@@ -112,7 +112,8 @@ internal class ManagedDevice(private val context: Context) {
         val material = SigningMaterial(pair.public.encoded.copyOfRange(26, 91), pair.private)
         val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "fw-").toFile()
         try {
-            for ((role, cert) in profile.certificates) {
+            for ((role, original) in profile.certificates) {
+                val cert = if (role == "server" && profile.gateway != peer) profile.backups.getValue(peer) else original
                 val pem = Base64.getMimeEncoder(64, byteArrayOf(10)).encodeToString(cert.encoded)
                 File(dir, "$role.pem").writeText("-----BEGIN CERTIFICATE-----\n$pem\n-----END CERTIFICATE-----\n")
             }
@@ -128,11 +129,36 @@ internal class ManagedDevice(private val context: Context) {
         return ManagedProfile(invite, post(invite.request(pair), renewing, 65536), pair.public)
     }
 
-    private fun post(body: ByteArray, renewing: Boolean, limit: Int): String {
-        val url = URL("https://${AppInvite.host}/api/enroll")
+    fun best(profile: ManagedProfile, failed: Set<String>): String? {
+        val location = profile.location ?: return null
+        val connection = open(URL("https://${AppInvite.host}/api/nodes"), true)
+        try {
+            connection.apply {
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = 1500
+                readTimeout = 1500
+            }
+            require(connection.responseCode == 200 && connection.contentType?.substringBefore(';') == "application/json")
+            val bytes = ByteArray(65537)
+            var size = 0
+            connection.inputStream.use {
+                while (size < bytes.size) {
+                    val count = it.read(bytes, size, bytes.size - size)
+                    if (count < 0) break
+                    size += count
+                }
+            }
+            require(size < bytes.size)
+            return GatewayDirectory.best(bytes.decodeToString(0, size), location, profile.backups.keys + profile.gateway,
+                failed, System.currentTimeMillis() / 1000)
+        } finally { connection.disconnect() }
+    }
+
+    private fun open(url: URL, underlying: Boolean): HttpsURLConnection {
         // During reconnect the TUN cannot carry HTTPS. Bind just this request
         // to a validated underlying network, never the process or other apps.
-        val connection = (if (!renewing) url.openConnection() else {
+        return (if (!underlying) url.openConnection() else {
             val manager = context.getSystemService(ConnectivityManager::class.java)
             @Suppress("DEPRECATION")
             val network = manager.allNetworks.firstOrNull {
@@ -142,6 +168,11 @@ internal class ManagedDevice(private val context: Context) {
             } ?: throw java.io.IOException("No underlying network")
             network.openConnection(url)
         }) as HttpsURLConnection
+    }
+
+    private fun post(body: ByteArray, renewing: Boolean, limit: Int): String {
+        val url = URL("https://${AppInvite.host}/api/enroll")
+        val connection = open(url, renewing)
         try {
             connection.apply {
                 requestMethod = "POST"
