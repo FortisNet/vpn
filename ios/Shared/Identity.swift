@@ -172,9 +172,20 @@ enum Identity {
     }
   }
 
-  static func enroll(_ text: String) async throws {
+  static func enroll(_ text: String, pin: String? = nil) async throws {
     guard text.utf8.count <= 1024, try !hasCurrent() else { throw WireError.profile }
-    let invite = try JSONDecoder().decode(Invitation.self, from: Data(text.utf8))
+    let invite: Invitation
+    if let pin {
+      guard text.isEmpty, let trusted = Data(base64Encoded: pin), trusted.count == 91 else {
+        throw WireError.profile
+      }
+      let device = try P256.Signing.PublicKey(x963Representation: point(key(create: true))).derRepresentation
+      let response = try await DeviceExchange.post(JSONEncoder().encode(["device": device]), limit: 1024)
+      invite = try JSONDecoder().decode(Invitation.self, from: response)
+      guard invite.issuer == trusted else { throw WireError.profile }
+    } else {
+      invite = try JSONDecoder().decode(Invitation.self, from: Data(text.utf8))
+    }
     try DeviceExchange.check(invite)
     let signer = try key(create: true)
     let installed = try await DeviceExchange.fetch(invite, signer)
@@ -245,9 +256,9 @@ enum Identity {
   }
 }
 
-// Device requests may only reach the dedicated enrollment origin.
+// Never follow redirects or accept an enrollment URL supplied by an invitation.
 final class DeviceExchange: NSObject, URLSessionTaskDelegate {
-  static let endpoint = URL(string: "https://enroll.fortisnet.io/v1/device")!
+  static let endpoint = URL(string: "https://vpn.fortisnet.io/api/enroll")!
 
   func urlSession(_ session: URLSession, task: URLSessionTask,
                   willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -305,9 +316,14 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
   }
 
   static func fetch(_ invite: Invitation, _ key: SecKey) async throws -> Installed {
+    let data = try await post(payload(invite, key), limit: 65536)
+    return try validated(data, invite, Identity.point(key))
+  }
+
+  static func post(_ body: Data, limit: Int) async throws -> Data {
     var request = URLRequest(url: endpoint)
     request.httpMethod = "POST"
-    request.httpBody = try payload(invite, key)
+    request.httpBody = body
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
@@ -322,9 +338,9 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
           http.url == endpoint, http.mimeType == "application/json" else { throw WireError.transport }
     var data = Data()
     for try await byte in bytes {
-      guard data.count < 65536 else { throw WireError.profile }
+      guard data.count < limit else { throw WireError.profile }
       data.append(byte)
     }
-    return try validated(data, invite, Identity.point(key))
+    return data
   }
 }

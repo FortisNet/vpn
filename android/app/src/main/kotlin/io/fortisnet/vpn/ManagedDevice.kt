@@ -62,8 +62,10 @@ internal class ManagedDevice(private val context: Context) {
         return ManagedProfile(invite, data["envelope"].asString, pair().public)
     }
 
-    fun enroll(text: String) = synchronized(lock) {
-        val invite = AppInvite.parse(text)
+    fun enroll(input: Any?) = synchronized(lock) {
+        val manual = (input as? String)?.let { AppInvite.parse(it) }
+        val pin = (input as? Map<*, *>)?.get("issuer") as? String
+        require(manual != null || (pin != null && Base64.getDecoder().decode(pin).size == 91))
         check(!present() && !Provisioning.hasFixture(context))
         if (!store.containsAlias(SIGN)) {
             val spec = KeyGenParameterSpec.Builder(SIGN, KeyProperties.PURPOSE_SIGN)
@@ -76,6 +78,14 @@ internal class ManagedDevice(private val context: Context) {
             val spec = KeyGenParameterSpec.Builder(MAC, KeyProperties.PURPOSE_SIGN).setKeySize(256).build()
             KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
                 .apply { init(spec) }.generateKey()
+        }
+        val invite = manual ?: run {
+            val body = JsonObject().apply {
+                addProperty("device", Base64.getEncoder().encodeToString(pair().public.encoded))
+            }
+            AppInvite.parse(post(body.toString().toByteArray(), false, 1024)).also {
+                require(it.issuer == pin)
+            }
         }
         save(fetch(invite, false))
     }
@@ -114,7 +124,12 @@ internal class ManagedDevice(private val context: Context) {
     }
 
     private fun fetch(invite: AppInvite, renewing: Boolean): ManagedProfile {
-        val url = URL("https://${AppInvite.host}/v1/device")
+        val pair = pair()
+        return ManagedProfile(invite, post(invite.request(pair), renewing, 65536), pair.public)
+    }
+
+    private fun post(body: ByteArray, renewing: Boolean, limit: Int): String {
+        val url = URL("https://${AppInvite.host}/api/enroll")
         // During reconnect the TUN cannot carry HTTPS. Bind just this request
         // to a validated underlying network, never the process or other apps.
         val connection = (if (!renewing) url.openConnection() else {
@@ -128,8 +143,6 @@ internal class ManagedDevice(private val context: Context) {
             network.openConnection(url)
         }) as HttpsURLConnection
         try {
-            val pair = pair()
-            val body = invite.request(pair)
             connection.apply {
                 requestMethod = "POST"
                 doOutput = true
@@ -143,7 +156,7 @@ internal class ManagedDevice(private val context: Context) {
             connection.outputStream.use { it.write(body) }
             if (connection.responseCode != 200) throw java.io.IOException("Enrollment unavailable")
             require(connection.contentType?.substringBefore(';') == "application/json")
-            val bytes = ByteArray(65537)
+            val bytes = ByteArray(limit + 1)
             var size = 0
             connection.inputStream.use {
                 while (size < bytes.size) {
@@ -152,8 +165,8 @@ internal class ManagedDevice(private val context: Context) {
                     size += count
                 }
             }
-            require(size in 1..65536)
-            return ManagedProfile(invite, String(bytes, 0, size, Charsets.UTF_8), pair.public)
+            require(size in 1..limit)
+            return String(bytes, 0, size, Charsets.UTF_8)
         } finally { connection.disconnect() }
     }
 

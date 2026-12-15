@@ -56,9 +56,10 @@ final class TunnelManager {
       }
       guard status == .invalid || status == .disconnected else { finish("busy"); return }
       if call.method == "enroll" {
-        guard let text = call.arguments as? String else { finish("invalid"); return }
+        let pin = (call.arguments as? [String: String])?["issuer"]
+        guard let text = call.arguments as? String ?? pin.map({ _ in "" }) else { finish("invalid"); return }
         Task {
-          do { try await Identity.enroll(text); finish("installed") }
+          do { try await Identity.enroll(text, pin: pin); finish("installed") }
           catch { finish("enrollmentFailed") }
         }
         return

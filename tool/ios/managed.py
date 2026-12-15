@@ -22,7 +22,7 @@ def grant(message):
 
 authority = Authority(sqlite3.connect("state.sqlite3"), grant)
 if sys.argv[1] == "invite":
-    Path("accounts.json").write_text(json.dumps(dict(gateway="127.0.0.1", enrollmentHost="enroll.fortisnet.io", slots={"1": "apple"})))
+    Path("accounts.json").write_text(json.dumps(dict(gateway="127.0.0.1", enrollmentHost="vpn.fortisnet.io", slots={"1": "apple"})))
     invite = authority.handle("apple", dict(action="app-invite", slot=1))
     Path("invite.json").write_text(json.dumps(invite))
 else:

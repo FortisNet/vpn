@@ -154,3 +154,9 @@ Only the lab backend receives IPv6 traffic. Public IPv4 forwarding follows the e
 ### Emulator resource sample
 
 With the VPN active on FortisLab, run `python3 -B tool/sample-android.py` in a separate terminal. It reads six consecutive five-second intervals from the VPN process. The CPU column divides the app's user and system ticks by its reported clock frequency and elapsed host monotonic time. One busy core is 100%. The memory columns reproduce Android's total PSS, RSS and swap PSS. Keep the swap measurement with the others when reporting results. A change of process identity invalidates the sample. The readings exclude the separate probe application and gateway. They describe the debug emulator workload and cannot estimate phone battery use.
+
+## Passwordless test builds
+
+Android and iOS use `https://vpn.fortisnet.io/api/enroll` for enrollment and renewal. For a trusted test issuer, build with `--dart-define=FORTISWIRE_ISSUER_SPKI=BASE64_DER_PUBLIC_KEY`. Obtain the public pin from the independently verified CA certificate using `openssl x509 -in ca.pem -pubkey -noout | openssl pkey -pubin -outform DER | openssl base64 -A`. Never put a private key in the app.
+
+Under **Device enrollment**, leave the invitation blank and tap **Enroll this device**. A build without a pin requires a private invitation. A supplied invitation takes precedence. The native client checks the automatic issuer pin before signing and verifies the returned profile. Connecting still requires explicit VPN permission. See the [test policy and server contract](../node-os/docs/fortiswire-mobile-enrollment.md#passwordless-enrollment-for-isolated-tests). Replace invitations issued for the former host before testing.

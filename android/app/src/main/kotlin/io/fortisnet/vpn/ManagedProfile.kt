@@ -26,7 +26,7 @@ internal data class AppInvite(val issuer: String, val slot: Int, val challenge: 
     }.toString().toByteArray()
 
     companion object {
-        const val host = "enroll.fortisnet.io"
+        const val host = "vpn.fortisnet.io"
         fun parse(text: String): AppInvite {
             require(text.length <= 1024)
             val json = JsonParser.parseString(text).asJsonObject

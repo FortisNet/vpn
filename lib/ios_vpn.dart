@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'enrollment.dart';
+
 class IosVpnApp extends StatefulWidget {
   const IosVpnApp({super.key});
 
@@ -84,7 +86,11 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     interacted = true;
     final request = ++generation;
     final enrollment = ['request', 'install', 'enroll'].contains(action);
-    final payload = enrollment ? input.text.trim() : null;
+    final payload = action == 'enroll'
+        ? enrollmentRequest(input.text)
+        : enrollment
+        ? input.text.trim()
+        : null;
     setState(() {
       pending = true;
       revocationID = null;
@@ -98,7 +104,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     try {
       value = await channel
           .invokeMethod<String>(action, payload)
-          .timeout(Duration(seconds: action == 'status' ? 5 : 90));
+          .timeout(Duration(seconds: action == 'status' ? 5 : 120));
     } catch (_) {
       value = null;
     }
@@ -243,7 +249,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
                         ),
                       ),
                       const Text(
-                        'Use a private app invitation from your operator. Enrollment sends your public key and proof to enroll.fortisnet.io. The VPN renews this certificate automatically while in use.',
+                        '$enrollmentHint Enrollment sends your public key and proof to vpn.fortisnet.io. The VPN renews this certificate automatically while in use.',
                       ),
                       FilledButton(
                         onPressed: pending ? null : () => run('enroll'),

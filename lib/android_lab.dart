@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'enrollment.dart';
+
 enum RouteState {
   down,
   permission,
@@ -107,7 +109,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   Future<void> updateDevice({bool forget = false}) async {
     if (updating || !foreground) return;
     final epoch = lifecycle;
-    final payload = invitation.text.trim();
+    final payload = enrollmentRequest(invitation.text);
     if (forget) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -448,7 +450,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                         title: const Text('Device enrollment'),
                         children: [
                           const Text(
-                            'Use an app invitation from a trusted operator. The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to enroll.fortisnet.io outside the tunnel.',
+                            '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
                           ),
                           TextField(
                             controller: invitation,
@@ -472,7 +474,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                   const SizedBox(height: 32),
                   Text(
                     unconfigured || device == null
-                        ? 'Enroll with a private invitation from your operator before connecting.'
+                        ? 'Open Device enrollment before connecting.'
                         : managed
                         ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
                         : device == true

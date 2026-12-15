@@ -26,7 +26,7 @@ class MainActivity : FlutterActivity() {
                         kotlin.concurrent.thread {
                             val response = try {
                                 when (call.method) {
-                                    "enroll" -> { managed.enroll(call.arguments as String); "ok" }
+                                    "enroll" -> { managed.enroll(call.arguments); "ok" }
                                     "forget" -> { managed.forget(); "ok" }
                                     else -> managed.read().revocationID
                                 }

@@ -47,7 +47,7 @@ def check(bundle):
         dex = b''.join(archive.read(n) for n in names if n.endswith('.dex'))
         for marker in (b'fortiswire.managed.mac.v1', b'fortiswire.managed.sign.v1',
                        b'Lio/fortisnet/vpn/SigningMaterial;', b'Lio/fortisnet/vpn/FortisService;',
-                       b'https://enroll.fortisnet.io/v1/device', b'\x04sign\x00'):
+                       b'https://vpn.fortisnet.io/api/enroll', b'\x04sign\x00'):
             require(marker in dex, f'missing {marker!r}')
         require(b'fortiswire.lab' not in dex, 'emulator key alias in release')
         manifest = archive.read('base/manifest/AndroidManifest.xml')
