@@ -75,7 +75,21 @@ starts with the VPN gateway disabled.
 [Kernel integration](https://github.com/FortisNet/node-os/blob/fortiswire/remove-wireguard/docs/fortiswire-kernel-check.md) ·
 [Gateway setup and tests](https://github.com/FortisNet/node-os/blob/fortiswire/remove-wireguard/tools/fortiswire/README.md)
 
-## FortisWire with AEGIS-128L vs native WireGuard
+## Experimental kernel FortisWire on ARM64
+
+The Node OS research driver moves packet encryption and replay checks into Linux. Authentication stays in userspace. This build supports a restricted UDP test link. The app and release gateway do not use the driver.
+
+| Three-boot median | Kernel FortisWire | Userspace FortisWire | Linux WireGuard |
+|---|---:|---:|---:|
+| Mixed bursts, Gbit/s | 2.984 | 2.495 | 1.527 |
+| 1,400-byte bursts, Gbit/s | 6.131 | 4.343 | 3.743 |
+| Mixed bursts, busy cores | 1.53 | 1.93 | 2.29 |
+| Mixed bursts, guest available memory decrease, MiB | 8.46 | 5.32 | 1.51 |
+| 64-byte round trip, µs | 36.92 | 69.13 | 67.08 |
+
+The [36-boot comparison](https://github.com/FortisNet/node/tree/experiment/fortiswire-kernel/papers/matrix#native-arm64-three-way-comparison) used Linux 6.18.66 on an Apple M3 Max with hardware virtualisation. Each path carried the same traffic on guest loopback. Memory includes setup and the generator. Internet speeds and phone battery use remain unmeasured.
+
+## Earlier userspace FortisWire with AEGIS-128L vs native WireGuard
 
 On mixed 64-packet bursts, the experimental Linux worker delivered **2.65× the throughput** of kernel WireGuard. At a matched 100 Mb/s target, it used **67.6% less estimated CPU** in the packet train test. WireGuard had **8.29 MiB less container memory growth** during mixed bursts.
 
