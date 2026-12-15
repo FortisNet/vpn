@@ -28,7 +28,7 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
                 val managed = ManagedDevice(applicationContext)
                 when (call.method) {
-                    "enroll", "forget", "revocationID" -> {
+                    "accountProof", "activateAccount", "enroll", "forget", "revocationID" -> {
                         if (waiting || FortisService.state !in listOf("down", "denied", "failed") ||
                             !updating.compareAndSet(false, true)) {
                             result.error("busy", "Disconnect first", null)
@@ -37,6 +37,8 @@ class MainActivity : FlutterActivity() {
                         kotlin.concurrent.thread {
                             val response = try {
                                 when (call.method) {
+                                    "accountProof" -> managed.accountProof(call.arguments as String)
+                                    "activateAccount" -> { managed.activateAccount(); "ok" }
                                     "enroll" -> { managed.enroll(call.arguments); "ok" }
                                     "forget" -> { managed.forget(); "ok" }
                                     else -> managed.read().revocationID

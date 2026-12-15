@@ -18,7 +18,7 @@ class ManagedProfileTest {
             assertEquals(log, 0, proc.waitFor())
         }
         try {
-            run("sh", File(project, "../node/vpn/tests/credentials.sh").path)
+            run("sh", File(project, "../fortiswire/vpn/tests/credentials.sh").path)
             run("python3", issuer.path, "invite")
             val text = File(dir, "invite.json").readText()
             val invite = AppInvite.parse(text)

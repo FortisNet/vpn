@@ -26,14 +26,14 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: FortisNet/node
-          ref: 0fc8ab98403b5d36af114de61888a557e682f203
-          path: node
+          repository: FortisNet/fortiswire
+          ref: aaddfc177cc8715f8cd8aa3cb4c33a689a8b68ba
+          path: fortiswire
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/node-os
-          ref: 7ea4ded2ffd3cf5861a95ba93863aab72245317e
+          ref: 6f83174b4359ec39e362147ebc1f51506612d7a8
           path: node-os
           sparse-checkout: tools/fortiswire
           persist-credentials: false
@@ -65,6 +65,11 @@ jobs:
       - name: Android transport, ARM64 artifact and Kotlin tests
         if: runner.os == 'Linux'
         run: |
+          # Android lint's JavaDoc parser calls List.removeLast(), added in Java 21.
+          export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 is required for Android lint}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          flutter config --jdk-dir="$JAVA_HOME"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
           sh tool/build-android-wire.sh
           flutter build appbundle --release --no-pub --target-platform android-arm64

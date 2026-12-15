@@ -825,7 +825,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../native",
-					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../../fortiswire/vpn/include",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/include",
 				);
 				INFOPLIST_FILE = PacketTunnel/Info.plist;
@@ -863,7 +863,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../native",
-					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../../fortiswire/vpn/include",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/include",
 				);
 				INFOPLIST_FILE = PacketTunnel/Info.plist;
@@ -901,7 +901,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../native",
-					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../../fortiswire/vpn/include",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/include",
 				);
 				INFOPLIST_FILE = PacketTunnel/Info.plist;

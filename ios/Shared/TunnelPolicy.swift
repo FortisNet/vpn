@@ -138,6 +138,12 @@ final class PacketScratch {
 enum PacketBridge {
   @discardableResult
   static func send(_ packets: [Data], families: [NSNumber], dual: Bool, to fd: Int32) throws -> Int {
+    var ignored: UInt64 = 0
+    return try send(packets, families: families, dual: dual, to: fd, uploaded: &ignored)
+  }
+
+  static func send(_ packets: [Data], families: [NSNumber], dual: Bool, to fd: Int32,
+                   uploaded: inout UInt64) throws -> Int {
     var drops = 0
     guard packets.count == families.count else { throw WireError.transport }
     for (data, family) in zip(packets, families) {
@@ -148,6 +154,7 @@ enum PacketBridge {
       } while count < 0 && errno == EINTR
       if count < 0 && (errno == EAGAIN || errno == ENOBUFS) { drops += 1; continue }
       guard count == data.count else { throw WireError.transport }
+      uploaded &+= UInt64(count)
     }
     return drops
   }

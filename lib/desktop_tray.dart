@@ -6,6 +6,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'Service/vpn_service.dart';
+import 'traffic_chart.dart';
 
 typedef TrayConnectionAction = Future<void> Function(String? countryCode);
 
@@ -16,6 +17,10 @@ class TraySnapshot {
     required this.busy,
     required this.error,
     this.linkStatus,
+    this.nodeLocation,
+    this.nodeIp,
+    this.traffic,
+    this.cpu,
     this.linkActive = false,
     this.systemVpn = false,
     this.exitVerified,
@@ -27,6 +32,24 @@ class TraySnapshot {
   final VpnNode? connected;
   final bool busy;
   final String? error;
+
+  final String? nodeLocation;
+  final String? nodeIp;
+  final List<Rate>? traffic;
+  final int? cpu;
+
+  Map<String, Object>? get chartPayload {
+    final data = traffic;
+    if (!systemVpn || !linkActive || data == null) return null;
+    return {
+      'download': formatRate(data.lastOrNull?.down),
+      'upload': formatRate(data.lastOrNull?.up),
+      'cpu': cpu == null ? '—' : '$cpu%',
+      'points': [
+        for (final p in trafficPoints(data)) [p.x, p.down, p.up],
+      ],
+    };
+  }
 
   final String? linkStatus;
   final bool systemVpn;
@@ -88,6 +111,9 @@ class _MacTray implements DesktopTray {
   Future<void> update(TraySnapshot snapshot) =>
       _channel.invokeMethod<void>('sync', {
         'status': snapshot.status,
+        'location': snapshot.nodeLocation,
+        'ip': snapshot.nodeIp,
+        'chart': snapshot.chartPayload,
         'connected':
             snapshot.exitVerified ??
             (snapshot.connected != null || snapshot.linkActive),
@@ -103,7 +129,16 @@ class _MacTray implements DesktopTray {
       });
 
   @override
-  void dispose() => _channel.setMethodCallHandler(null);
+  void dispose() {
+    _channel.setMethodCallHandler(null);
+    unawaited(
+      _channel.invokeMethod<void>('sync', {
+        'mode': 'FortisWire',
+        'status': 'Open VPN controls',
+        'enabled': false,
+      }),
+    );
+  }
 }
 
 class _NativeMenuTray with TrayListener, WindowListener implements DesktopTray {

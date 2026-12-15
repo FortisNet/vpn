@@ -2,7 +2,7 @@
 
 [Product overview](README.md) · [iOS build and enrollment](ios/README.md) · [Local Android test](#local-android-test-and-renewal)
 
-Run commands from the Flutter project root unless a section names another checkout. Keep `vpn`, `node` and `node-os` side by side. Use matching revisions of the [Node certificate fixture](../node/vpn/tests/credentials.sh) and [Node OS issuer](../node-os/tools/fortiswire/issue-device.sh). The iOS fixture requires explicit serverAuth usage. See the [release checklist](RELEASE.md).
+Run commands from the Flutter project root unless a section names another checkout. Keep `vpn`, `fortiswire` and `node-os` side by side. Use matching revisions of the [FortisWire certificate fixture](https://github.com/FortisNet/fortiswire/blob/main/vpn/tests/credentials.sh) and [Node OS issuer](../node-os/tools/fortiswire/issue-device.sh). The iOS fixture requires explicit serverAuth usage. See the [release checklist](RELEASE.md).
 
 The Android and iOS app identifier is `io.fortisnet.vpn`. Android supports a debug lab and an unsigned ARM64 managed release candidate. The [iOS development client](ios/README.md) uses operator enrollment, a Secure Enclave signing key and an embedded FortisWire packet tunnel. Physical iPhone routing is still unverified. The macOS desktop preview has a separate identity.
 
@@ -16,7 +16,9 @@ Run `sh tool/build-android-wire.sh` after native changes. From the android direc
 
 ## Android release candidate
 
-On the Apple Silicon build host with the sibling Node checkout and Android NDK 28.2.13676358, run
+Use JDK 21 for Android release lint. Set JAVA_HOME to the JDK directory and run `flutter config --jdk-dir="$JAVA_HOME"` so Flutter and Gradle use the same runtime.
+
+On the Apple Silicon build host with the sibling FortisWire checkout and Android NDK 28.2.13676358, run
 
 ```sh
 flutter build appbundle --release --target-platform android-arm64
@@ -30,7 +32,7 @@ Gradle rebuilds the native transport before debug and release packaging. The che
 
 On Apple Silicon, use the dedicated test droplet and a fresh Android emulator. This harness uses the ARM64 debug variant. It uses a foreground Android VpnService, a protected outer UDP socket and a native C++ worker. The Flutter UI sends lifecycle commands over a method channel. The launcher provisions full routing on the disposable emulator. The app verifies HTTPS to example.com after mutual DTLS authentication. Android installs an IPv4 default route and DNS 1.1.1.1, and blocks IPv6. The staging firewall forwards only public TCP 443 and UDP DNS to 1.1.1.1. Background emulator apps can consume droplet bandwidth. The launcher caps emulator network speed at 3072 kbit/s per direction. The Debug service defaults to app-only routing without an explicit emulator profile. Set `FW_ANDROID_SCOPE=app` to use the app-only launcher mode.
 
-Prerequisites include the sibling Node and Node OS checkouts, Flutter packages in the local cache, Android Studio, Android SDK command line tools, emulator, API 35 Google Play ARM64 phone system image, NDK 28.2.13676358 and the [staging gateway prerequisites](../node-os/tools/fortiswire/README.md). Reserve emulator port 5584. Use an approved dedicated droplet with a verified SSH host key and the server package built by Node.
+Prerequisites include the sibling FortisWire and Node OS checkouts, Flutter packages in the local cache, Android Studio, Android SDK command line tools, emulator, API 35 Google Play ARM64 phone system image, NDK 28.2.13676358 and the [staging gateway prerequisites](../node-os/tools/fortiswire/README.md). Reserve emulator port 5584. Use an approved dedicated droplet with a verified SSH host key and the server package built by Node.
 
 ```sh
 sh tool/fortiswire-android.sh "$DROPLET_IP" "$PINNED_HOSTS" "$SSH_IDENTITY" "$SERVER_PACKAGE"
@@ -50,11 +52,11 @@ Run `FW_FLUTTER_TEST=1 ./tool/fortiswire-internet.command` for the automated tes
 
 ## Private Linux test link
 
-From this folder run `./tool/fortiswire-lab.command` with Docker, Flutter and the sibling [Node lab prerequisites](../node/vpn/point/README.md). Open the normal macOS preview once first to initialise its sandbox. Select **Connect to peer**. The Debug dashboard waits for mutual certificate checks and an encrypted DNS response. Choose **Disconnect** to release the route, or **Quit** to stop the lab.
+From this folder run `./tool/fortiswire-lab.command` with Docker, Flutter and the sibling [FortisWire lab prerequisites](https://github.com/FortisNet/fortiswire/blob/main/vpn/point/README.md). Open the normal macOS preview once first to initialise its sandbox. Select **Connect to peer**. The Debug dashboard waits for mutual certificate checks and an encrypted DNS response. Choose **Disconnect** to release the route, or **Quit** to stop the lab.
 
 Only the isolated Linux client routes 192.0.2.2. Your computer keeps its usual network and DNS. The lab has no internet exit. Each link expires after four minutes and the disposable containers after 30 minutes. The private mode accepts no pasted key. The permissive sample-key check belongs only to the offline Debug preview. Release ignores the control path.
 
-Run `FW_FLUTTER_TEST=1 sh vpn/point/linux-test.sh` from the sibling Node checkout for automated controller and dashboard tests.
+Run `FW_FLUTTER_TEST=1 sh vpn/point/linux-test.sh` from the sibling FortisWire checkout for automated controller and dashboard tests.
 
 ## Mobile globe and server list
 
@@ -96,7 +98,7 @@ Quick connect selects the sample node with the lowest latency. A country shortcu
 
 ## FortisWire diagnostics
 
-Use `flutter run -d macos` or `flutter run -d linux` in debug mode with the sibling Node repository present. While disconnected, select a city and open **Advanced Connect** using the tune icon. Enter any disposable test key and choose **Connect preview**. The dashboard and tray should show a simulated connection. Use **Disconnect preview** to reset.
+Use `flutter run -d macos` or `flutter run -d linux` in debug mode with the sibling FortisWire repository present. While disconnected, select a city and open **Advanced Connect** using the tune icon. Enter any disposable test key and choose **Connect preview**. The dashboard and tray should show a simulated connection. Use **Disconnect preview** to reset.
 
 The native desktop debug hook returns true for any sample including an empty value. The app clears the field after submission. Never enter real secrets. Keys stay local and the preview opens no network connection. A missing or incompatible library rejects the keyed request. Profile and release builds omit the test hook and field. The ordinary simulation button still works without a key.
 
@@ -165,7 +167,7 @@ For a non-DNS UDP check, replace `--ez publicTcp true` with `--ez publicUdp true
 
 ## Android dual-stack renewal test
 
-From this checkout run the following with the sibling Node and Node OS sources.
+From this checkout run the following with the sibling FortisWire and Node OS sources.
 
 ```sh
 FW_DUAL_STACK=yes FW_PUBLIC_TRANSPORT=yes sh tool/fortiswire-android.sh --local

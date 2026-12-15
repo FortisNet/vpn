@@ -14,29 +14,29 @@ modes="auto chacha"
 if test "${FW_TEST_AEGIS:-no}" = yes; then
   modes="auto aegis chacha"
   cd "$tmp"
-  sh "$root/../node/vpn/tests/prepare-aegis.sh"
+  sh "$root/../fortiswire/vpn/tests/prepare-aegis.sh"
   if test "${FW_AEGIS_FIRST:-no}" = yes; then modes="aegis auto chacha"; fi
   cd "$root"
 fi
 for mode in $modes; do
   mkdir -m 700 "$tmp/$mode"
   if test "$mode" = chacha; then
-    cp ../node/vpn/include/point_worker.hpp ../node/vpn/include/session.hpp "$tmp/"
-    sed 's/return device_suites(detect_gcm_hardware());/return Suite::chacha;/' ../node/vpn/include/cipher_policy.hpp >"$tmp/cipher_policy.hpp"
+    cp ../fortiswire/vpn/include/point_worker.hpp ../fortiswire/vpn/include/session.hpp "$tmp/"
+    sed 's/return device_suites(detect_gcm_hardware());/return Suite::chacha;/' ../fortiswire/vpn/include/cipher_policy.hpp >"$tmp/cipher_policy.hpp"
   fi
   if test -n "$options"; then
     # Change only the local test copy. Keep duplex wakeups capped at one.
     sed "s/min<size_t>(4, drain.limit)/min<size_t>($FW_BENCH_CAP, drain.limit)/g" \
-      ../node/vpn/include/point_worker.hpp >"$tmp/point_worker.hpp"
+      ../fortiswire/vpn/include/point_worker.hpp >"$tmp/point_worker.hpp"
     test "$(grep -c "min<size_t>($FW_BENCH_CAP, drain.limit)" "$tmp/point_worker.hpp")" = 2
   fi
-  (cd "$tmp/$mode"; sh "$root/../node/vpn/tests/credentials.sh")
+  (cd "$tmp/$mode"; sh "$root/../fortiswire/vpn/tests/credentials.sh")
   set --
   if test "$mode" = aegis; then
-    set -- -DFW_AEGIS_LOOPBACK -I"$tmp/src/src/include"
+    set -- -DFW_AEGIS_LOOPBACK -DFW_REQUIRE_AEGIS -I"$tmp/src/src/include"
   fi
   for file in ios/PacketTunnel/Wire.cpp tool/ios/Loopback.cpp; do
-    c++ $options "$@" -DFW_LOOPBACK_TEST -std=c++20 -Wall -Wextra -Werror -I"$tmp" -Inative -I../node/vpn/include -Iios/PacketTunnel \
+    c++ $options "$@" -DFW_LOOPBACK_TEST -std=c++20 -Wall -Wextra -Werror -I"$tmp" -Inative -I../fortiswire/vpn/include -Iios/PacketTunnel \
       $(pkg-config --cflags openssl) -c "$file" -o "$tmp/$(basename "$file").o"
   done
   set --
@@ -45,6 +45,6 @@ for mode in $modes; do
     "$tmp/"*.o "$@" -lc++ $(pkg-config --libs openssl) -o "$tmp/check"
   (cd "$tmp/$mode"; "$tmp/check" "$root/tool/ios-enroll.py")
   mkdir -m 700 "$tmp/$mode-managed"
-  (cd "$tmp/$mode-managed"; sh "$root/../node/vpn/tests/credentials.sh"
+  (cd "$tmp/$mode-managed"; sh "$root/../fortiswire/vpn/tests/credentials.sh"
     "$tmp/check" "$root/tool/ios/managed.py")
 done

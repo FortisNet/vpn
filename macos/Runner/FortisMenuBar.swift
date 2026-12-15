@@ -56,7 +56,12 @@ final class FortisMenuBar: NSObject {
   private func resize() {
     let countriesHeight = model.showsCountries ? 220.0 : 0.0
     let errorHeight = model.state.error == nil ? 0.0 : 30.0
-    popover.contentSize = NSSize(width: 310, height: 140 + countriesHeight + errorHeight)
+    let nodeHeight = model.state.ip == nil ? 0.0 : 26.0
+    let chartHeight = model.state.chart == nil ? 0.0 : 130.0
+    let height = 140 + countriesHeight + errorHeight + nodeHeight + chartHeight
+    if popover.contentSize.height != height {
+      popover.contentSize = NSSize(width: 310, height: height)
+    }
   }
 
   private func updateIcon(connected: Bool) {
@@ -101,7 +106,93 @@ private struct TrayCountry: Identifiable {
   }
 }
 
+private struct TrayTraffic {
+  let download: String
+  let upload: String
+  let cpu: String
+  let points: [[Double]]
+
+  init?(_ payload: [String: Any]?) {
+    guard let payload, let download = payload["download"] as? String,
+          let upload = payload["upload"] as? String, let cpu = payload["cpu"] as? String,
+          let points = payload["points"] as? [[Double]], points.count <= 121,
+          points.allSatisfy({ $0.count == 3 && $0.allSatisfy { (0...1).contains($0) } })
+    else { return nil }
+    self.download = download
+    self.upload = upload
+    self.cpu = cpu
+    self.points = points
+  }
+}
+
+private struct TrayChart: View {
+  let traffic: TrayTraffic
+  let accent: Color
+  let secondary: Color
+  private let blue = Color(red: 0.58, green: 0.73, blue: 1)
+
+  private func metric(_ title: String, _ value: String, _ color: Color) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(title).font(.system(size: 10, weight: .medium)).foregroundColor(color)
+      Text(value).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+    }
+    .lineLimit(1).minimumScaleFactor(0.75)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+  }
+
+  var body: some View {
+    VStack(spacing: 6) {
+      HStack(spacing: 4) {
+        metric("↓ Download", traffic.download, accent)
+        metric("↑ Upload", traffic.upload, blue)
+        metric("Node CPU", traffic.cpu, secondary)
+      }
+      if traffic.points.isEmpty {
+        Text("Waiting for traffic samples…")
+          .font(.caption).foregroundColor(secondary).frame(height: 44)
+      } else {
+        Canvas { context, size in
+          let height = size.height - 6
+          for y in [3.0, size.height / 2, size.height - 3] {
+            var line = Path()
+            line.move(to: CGPoint(x: 0, y: y))
+            line.addLine(to: CGPoint(x: size.width, y: y))
+            context.stroke(line, with: .color(secondary.opacity(0.18)), lineWidth: 1)
+          }
+          for (index, color) in [(1, accent), (2, blue)] {
+            var path = Path()
+            for row in traffic.points {
+              let p = CGPoint(x: 3 + row[0] * (size.width - 6), y: 3 + (1 - row[index]) * height)
+              if path.isEmpty { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            context.stroke(path, with: .color(color), lineWidth: 1.6)
+            if let p = path.currentPoint {
+              let dot = CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)
+              context.fill(Path(ellipseIn: dot), with: .color(color))
+            }
+          }
+        }
+        .frame(height: 44)
+        .accessibilityHidden(true)
+      }
+      HStack {
+        Text("60s ago")
+        Spacer()
+        Text("Now")
+      }.font(.system(size: 10)).foregroundColor(secondary)
+    }
+    .padding(10)
+    .background(Color(red: 0.09, green: 0.15, blue: 0.19))
+    .cornerRadius(9)
+    .frame(height: 120)
+  }
+}
+
 private struct TrayState {
+  let location: String?
+  let ip: String?
+  let chart: TrayTraffic?
   let mode: String
   let status: String
   let action: String
@@ -112,6 +203,9 @@ private struct TrayState {
   let countries: [TrayCountry]
 
   init(payload: [String: Any] = [:]) {
+    location = payload["location"] as? String
+    ip = payload["ip"] as? String
+    chart = TrayTraffic(payload["chart"] as? [String: Any])
     mode = payload["mode"] as? String ?? "Offline preview"
     status = payload["status"] as? String ?? "Disconnected"
     action = payload["action"] as? String ?? "Quick connect"
@@ -155,6 +249,19 @@ private struct TrayPanel: View {
           Text(model.state.mode)
             .font(.system(size: 10, weight: .medium))
             .foregroundColor(secondary)
+        }
+        if let ip = model.state.ip {
+          HStack {
+            Text(model.state.location ?? "Gateway").lineLimit(1)
+            Spacer()
+            Text(ip).monospacedDigit().fixedSize()
+          }
+          .font(.system(size: 12))
+          .foregroundColor(secondary)
+          .frame(height: 16)
+        }
+        if let chart = model.state.chart {
+          TrayChart(traffic: chart, accent: accent, secondary: secondary)
         }
         if let error = model.state.error {
           Text(error)

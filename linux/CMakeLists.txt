@@ -127,7 +127,7 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
     COMPONENT Runtime)
 endif()
 
-set(FORTISWIRE_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../node/vpn/fortiswire" CACHE PATH "FortisWire core")
+set(FORTISWIRE_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../fortiswire/vpn/fortiswire" CACHE PATH "FortisWire core")
 if(EXISTS "${FORTISWIRE_SOURCE}/CMakeLists.txt")
   set(FORTISWIRE_DESKTOP_PREVIEW ON)
   add_subdirectory("${FORTISWIRE_SOURCE}" fortiswire)

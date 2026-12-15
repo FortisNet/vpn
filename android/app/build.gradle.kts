@@ -17,6 +17,9 @@ android {
     // Ignore stale output from the former debug-only transport build.
     sourceSets.getByName("debug").jniLibs.setSrcDirs(emptyList<String>())
 
+    // path_provider Android bundles libdartjni for architectures outside our ARM64 target.
+    packaging.jniLibs.excludes += setOf("**/armeabi-v7a/libdartjni.so", "**/x86_64/libdartjni.so")
+
     buildTypes {
         getByName("release") {
             manifestPlaceholders["supportsAlwaysOn"] = "true"

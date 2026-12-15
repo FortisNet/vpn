@@ -73,6 +73,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var monitor: NWPathMonitor?
   private var pathType: NWInterface.InterfaceType?
   private var pathRevision = 0
+  // Inner IP bytes accepted in each direction. Access only on queue.
+  private var uploaded: UInt64 = 0
+  private var downloaded: UInt64 = 0
   private var adapterDrops = 0
   private var transport = TransportGate()
   private var retry = RetryBudget()
@@ -100,7 +103,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         guard let id = self.forwarding?.association else { completionHandler?(nil); return }
         completionHandler?(Data((currentPeer + " " + id).utf8))
         #else
-        completionHandler?(Data(currentPeer.utf8))
+        let time = DispatchTime.now().uptimeNanoseconds
+        completionHandler?(Data("\(currentPeer) \(time) \(self.downloaded) \(self.uploaded)".utf8))
         #endif
         return
       }
@@ -150,7 +154,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         let matched = self.handoff?.accept(packet) == true
         return matched || phase != .confirming
       }) { packets, families in
-        self.packetFlow.writePackets(packets, withProtocols: families)
+        self.submit(packets, families)
       }
       if handoff?.phase == .complete {
         let old = session
@@ -178,6 +182,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return
       }
       self.profileID = id
+      self.uploaded = 0
+      self.downloaded = 0
       self.peer = config.serverAddress
       self.failed.removeAll()
       self.startReply = completionHandler
@@ -305,13 +311,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       else if self.session === current { self.deliver(current, profile.dual) }
     }
     let packets = current.packets.worker, control = current.control.worker
-    DispatchQueue.global(qos: .userInitiated).async {
-      defer {
+    Task.detached(priority: .userInitiated) {
+      @Sendable func cleanup() {
         close(control)
         close(packets)
         try? FileManager.default.removeItem(at: dir)
       }
-      FWTransfer(packets, control, dir.path, profile.gateway, profile.port, profile.dual, key)
+      do { try await Identity.lease(key, profile.gateway) }
+      catch { cleanup(); return }
+      // The blocking packet pump must not occupy Swift's cooperative executor.
+      DispatchQueue.global(qos: .userInitiated).async {
+        defer { cleanup() }
+        FWTransfer(packets, control, dir.path, profile.gateway, profile.port, profile.dual, key)
+      }
     }
     queue.asyncAfter(deadline: .now() + 20) { [weak self, weak current] in
       guard let self, let current else { return }
@@ -391,7 +403,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       guard let self else { return }
       self.queue.async {
         if let dual = self.reads.accept(token), let current = self.forwarding, current.ready {
-          do { self.adapterDrops &+= try PacketBridge.send(packets, families: families, dual: dual, to: current.packets.fd) }
+          do { self.adapterDrops &+= try PacketBridge.send(packets, families: families, dual: dual, to: current.packets.fd, uploaded: &self.uploaded) }
           catch {
             if self.candidate === current { self.abortSwitch(); self.readFlow() }
             else { self.lost() }
@@ -403,10 +415,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
   }
 
+  private func submit(_ packets: [Data], _ families: [NSNumber]) -> Bool {
+    guard packetFlow.writePackets(packets, withProtocols: families) else { return false }
+    for packet in packets { downloaded &+= UInt64(packet.count) }
+    return true
+  }
+
   private func deliver(_ current: Session, _ dual: Bool) {
     do {
       try PacketBridge.receive(from: current.packets.fd, dual: dual, ready: current.ready && forwarding === current, scratch: scratch) {
-        packetFlow.writePackets($0, withProtocols: $1)
+        submit($0, $1)
       }
     } catch { lost() }
   }

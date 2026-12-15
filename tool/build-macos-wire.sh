@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-sh ../node/scripts/fetch-openssl.sh
-archive="$PWD/../node/.deps/openssl-3.5.10.tar.gz"
+sh ../fortiswire/scripts/fetch-openssl.sh
+archive="$PWD/../fortiswire/.deps/openssl-3.5.10.tar.gz"
 for arch in "${@:-arm64}"; do
   case "$arch" in arm64|x86_64) ;; *) exit 2;; esac
   dst="$PWD/build/macos-wire/$arch"

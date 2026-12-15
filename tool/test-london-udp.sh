@@ -20,7 +20,7 @@ if test "$soak" = yes; then
 fi
 device install "$tmp/test.apk"
 device install "$app/build/probe/outputs/apk/debug/probe-debug.apk"
-(cd "$tmp"; sh "$app/../node/vpn/tests/credentials.sh")
+(cd "$tmp"; sh "$app/../fortiswire/vpn/tests/credentials.sh")
 echo london-aegis >"$tmp/scope"
 echo "$peer" >"$tmp/endpoint"
 . "$tools/android-enroll.sh"

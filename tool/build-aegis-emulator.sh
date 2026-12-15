@@ -8,7 +8,7 @@ ndk=${ANDROID_NDK_ROOT:-$sdk/ndk/28.2.13676358}
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 export PATH="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin:$sdk/build-tools/36.0.0:$sdk/cmake/3.22.1/bin:$PATH"
 cd "$out"
-sh "$root/../node/vpn/tests/prepare-aegis.sh" source-only
+sh "$root/../fortiswire/vpn/tests/prepare-aegis.sh" source-only
 cpu="$ndk/sources/android/cpufeatures"
 aarch64-linux-android28-clang -fPIC -O2 -c "$cpu/cpu-features.c" -o features.o
 cmake -DCMAKE_C_FLAGS="-I$cpu" -G Ninja -S src -B lib -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
@@ -19,9 +19,9 @@ ssl="$root/build/android-wire/openssl-3.5.10"
 mode=-DFW_AEGIS_LOOPBACK
 if test "${2:-}" = london; then mode=-DFW_AEGIS_LONDON; fi
 compile() {
-  aarch64-linux-android28-clang++ -std=c++20 -O2 -static-libstdc++ "$mode" -DFW_REQUIRE_AEGIS \
-    -I"$root/../node/vpn/include" -I"$root/native" -I"$ssl/include" -Isrc/src/include "$@" \
-    lib/libaegis.a features.o -L"$ssl" -lssl -lcrypto -llog -Wl,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined
+  aarch64-linux-android28-clang++ -std=c++20 -O2 -ffunction-sections -fdata-sections -static-libstdc++ "$mode" -DFW_REQUIRE_AEGIS \
+    -I"$root/../fortiswire/vpn/include" -I"$root/native" -I"$ssl/include" -Isrc/src/include "$@" \
+    lib/libaegis.a features.o -L"$ssl" -lssl -lcrypto -llog -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined
 }
 if test "$mode" = -DFW_AEGIS_LOOPBACK; then compile "$root/tool/aegis-emulator-peer.cpp" -o peer; fi
 mkdir -p lib/arm64-v8a

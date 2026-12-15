@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'Service/directory.dart';
-import 'Service/preview_vpn_service.dart';
+
 import 'Service/vpn_service.dart';
 import 'network_globe.dart';
 import 'palette.dart';
@@ -302,26 +302,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   }
 
   // Avoid inventing coordinates for locations the directory does not geocode.
-  VpnNode? marker(RegisteredNode s) {
-    final city = s.location.split(',').first.trim().toLowerCase();
-    final geo = previewLocations
-        .where((p) => p.city.toLowerCase() == city)
-        .firstOrNull;
-    if (geo == null) return null;
-    return VpnNode(
-      id: s.id,
-      country: geo.country,
-      countryCode: geo.countryCode,
-      city: geo.city,
-      latitude: geo.latitude,
-      longitude: geo.longitude,
-      latencyMs: 0,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final points = servers.map(marker).whereType<VpnNode>().toList();
+    final points = servers.map(directoryMarker).whereType<VpnNode>().toList();
     if (widget.tablet case final vpn?) {
       return _TabletDashboard(
         vpn: vpn,
@@ -340,7 +323,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     }
     final visible = servers
         .where(
-          (s) => '${s.location} ${s.ip} ${marker(s)?.country ?? ''}'
+          (s) => '${s.location} ${s.ip} ${directoryMarker(s)?.country ?? ''}'
               .toLowerCase()
               .contains(query),
         )
@@ -449,7 +432,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                     onTap: () => setState(() => selected = s.id),
                     selected: s.id == selected,
                     leading: Text(
-                      marker(s)?.flag ?? '🌐',
+                      directoryMarker(s)?.flag ?? '🌐',
                       style: const TextStyle(fontSize: 23),
                     ),
                     title: Text(

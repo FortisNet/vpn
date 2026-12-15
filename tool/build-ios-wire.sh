@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-sh ../node/scripts/fetch-openssl.sh
-archive="$PWD/../node/.deps/openssl-3.5.10.tar.gz"
+sh ../fortiswire/scripts/fetch-openssl.sh
+archive="$PWD/../fortiswire/.deps/openssl-3.5.10.tar.gz"
 mkdir -p build/ios-wire
 for sdk in iphoneos iphonesimulator; do
   case "$sdk" in

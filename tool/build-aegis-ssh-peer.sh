@@ -2,7 +2,7 @@
 # Run inside an empty scratch directory. Build a test sink or the separate, fixed London gateway.
 set -eu
 app=$(cd "$(dirname "$0")/.." && pwd)
-sh "$app/../node/vpn/tests/prepare-aegis.sh" source-only
+sh "$app/../fortiswire/vpn/tests/prepare-aegis.sh" source-only
 tag=$(docker build --platform linux/amd64 -q - <<'BUILD'
 FROM alpine:3.23
 RUN apk add --no-cache build-base linux-headers cmake openssl-dev openssl openssl-libs-static
@@ -10,9 +10,9 @@ BUILD
 )
 case "${1:-sink}" in sink|london) ;; *) exit 2 ;; esac
 docker run --rm -e "TARGET=${1:-sink}" --platform linux/amd64 --network none --cap-drop ALL \
-  -v "$PWD:/out" -v "$app/../node/vpn/include:/vpn/include:ro" \
-  -v "$app/../node/vpn/fortiswire/include:/vpn/fortiswire/include:ro" \
-  -v "$app/../node/vpn/src:/vpn/src:ro" -v "$app/tool:/tool:ro" "$tag" sh -ec '
+  -v "$PWD:/out" -v "$app/../fortiswire/vpn/include:/vpn/include:ro" \
+  -v "$app/../fortiswire/vpn/fortiswire/include:/vpn/fortiswire/include:ro" \
+  -v "$app/../fortiswire/vpn/src:/vpn/src:ro" -v "$app/tool:/tool:ro" "$tag" sh -ec '
 cd /tmp
 cmake -S /out/src -B lib -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
 cmake --build lib -j4

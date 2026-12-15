@@ -486,7 +486,7 @@
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
 					"$(SRCROOT)/../native",
-					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../../fortiswire/vpn/include",
 				);
 				INFOPLIST_FILE = PacketTunnel/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -657,7 +657,7 @@
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
 					"$(SRCROOT)/../native",
-					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../../fortiswire/vpn/include",
 				);
 				INFOPLIST_FILE = PacketTunnel/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -859,7 +859,7 @@
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
 					"$(SRCROOT)/../native",
-					"$(SRCROOT)/../../node/vpn/include",
+					"$(SRCROOT)/../../fortiswire/vpn/include",
 				);
 				INFOPLIST_FILE = PacketTunnel/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;

@@ -1,6 +1,6 @@
 # Fortis VPN product roadmap
 
-> Historical planning document. The previous tunnel and enrollment design is retired. See [current FortisWire diagnostics](DEVELOPMENT.md#fortiswire-diagnostics) and the [qualification plan](../node/docs/security/fortiswire-qualification.md).
+> Historical planning document. The previous tunnel and enrollment design is retired. See [current FortisWire diagnostics](DEVELOPMENT.md#fortiswire-diagnostics) and the [qualification plan](https://github.com/FortisNet/fortiswire/blob/main/docs/security/fortiswire-qualification.md).
 
 Build a VPN that lets a user buy one pass, choose among independently operated exits, and recover from congestion or outages with the traffic protection still active. The Flutter app is currently a desktop preview with a real lease-enrollment test. Node OS currently provides HTTPS-only WireGuard leases. The [Node OS exit plan](NODE_OS_IMPROVE.md) and [Flutter client plan](FLUTTER_CLIENT_PLAN.md) cover the initial implementation details. This roadmap adds the network-wide product and operating requirements.
 

@@ -10,7 +10,7 @@ else
   echo "warning: Missing FortisWire issuer pin. Native enrollment disabled."
 fi
 rm -f "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/fortis-session"
-core="${FORTISWIRE_SOURCE:-$SRCROOT/../../node/vpn/fortiswire}"
+core="${FORTISWIRE_SOURCE:-$SRCROOT/../../fortiswire/vpn/fortiswire}"
 dest="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
 lib="$dest/libfortiswire.dylib"
 if ! test -f "$core/api.cpp"; then
