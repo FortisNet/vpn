@@ -75,32 +75,38 @@ starts with the VPN gateway disabled.
 [Kernel integration](https://github.com/FortisNet/node-os/blob/fortiswire/remove-wireguard/docs/fortiswire-kernel-check.md) ·
 [Gateway setup and tests](https://github.com/FortisNet/node-os/blob/fortiswire/remove-wireguard/tools/fortiswire/README.md)
 
-## Where FortisWire outperformed WireGuard
+## FortisWire with AEGIS-128L vs native WireGuard
 
-**FortisWire delivered 2.63× the throughput of native Linux WireGuard
-with 43% lower estimated CPU use** in a mixed workload with 64 packets
-in flight. The test alternated direction and varied packet sizes from
-64 to 1,400 bytes.
+FortisWire delivered **2.521 Gb/s** against **0.923 Gb/s** for kernel WireGuard on mixed 64-packet bursts. That was **2.73× the throughput**, with 42% lower estimated CPU use and 68% shorter p99 burst completion time. WireGuard used less measured memory.
 
-| Mixed packet bursts | FortisWire | Kernel WireGuard |
+Across three trials, throughput ranged from 2.217 to 2.796 Gb/s for FortisWire and 0.572 to 0.936 Gb/s for WireGuard on this workload.
+
+| Linux lab measurement | FortisWire AEGIS-128L | Kernel WireGuard |
 | --- | ---: | ---: |
-| Inner IPv4 throughput | **2.519 Gb/s** | 0.957 Gb/s |
-| Estimated busy CPU cores | **1.61** | 2.81 |
-| Time to deliver a whole burst at the 99th percentile | **162 µs** | 468 µs |
-| Additional container memory | 7.18 MiB | **1.11 MiB** |
+| Mixed × 64 throughput | 2.521 Gb/s | 0.923 Gb/s |
+| Estimated busy cores during mixed bursts | 1.59 | 2.76 |
+| p99 time to deliver a mixed burst | 166.4 µs | 513.9 µs |
+| Additional container memory | 9.03 MiB | 0.91 MiB |
+| Estimated busy cores at 100 Mb/s in trains | 0.126 | 0.387 |
+| Median 64-byte round trip | 61.3 µs | 90.7 µs |
+| 1,400-byte × 64 throughput | 3.805 Gb/s | 1.778 Gb/s |
 
-The Linux benchmark worker can combine up to four queued packets into
-one encrypted record. That spreads the cost of encryption and framing
-across several packets. The benefit depends on the workload. WireGuard
-used less measured memory and sent fewer bytes for a single 64-byte packet.
+At the same 100 Mb/s target, the train workload used **0.126 / 0.387 estimated busy cores** for FortisWire and WireGuard respectively, a 67% reduction. Each trial delivered 98,304 packets in groups of 4,096 with a pacing wait after each group.
 
-These are medians of three trials on one ARM64 Linux VM with a 1,420-byte
-inner MTU. CPU estimates include both endpoints and the traffic generator.
-The mobile tunnel sends one packet per record. The results describe the
-Linux test and cannot predict phone speeds or establish a global VPN ranking.
+These are medians from three trials per workload on 15 December 2026
+on one Apple M3 Max running an ARM64 LinuxKit 6.12.5 VM. Both paths used
+a 1,420-byte inner MTU. Mixed packets ranged from 64 to 1,400 bytes.
+CPU includes the generator, both endpoints and kernel work. The container
+memory counter can miss shared kernel allocations.
 
-[All seven workloads and methodology](https://github.com/FortisNet/node/blob/vpn/docs/benchmarks/recheck/README.md) ·
-[42 raw observations](https://github.com/FortisNet/node/blob/vpn/docs/benchmarks/recheck/raw.csv)
+The supervised Linux lab worker required AEGIS-128L data records after DTLS
+authentication. It can batch several packets per record. The comparison
+measures the complete forwarding paths and cannot isolate the cipher's
+contribution. The standard app still uses the DTLS policy described above.
+Phone, Mac and public internet speeds require separate tests.
+
+[All seven workloads and methodology](https://github.com/FortisNet/node/blob/b2d541ec7fa790adac4c518833b2d9e67c5bd99a/docs/benchmarks/aegis-wireguard/README.md) ·
+[42 raw observations](https://github.com/FortisNet/node/blob/b2d541ec7fa790adac4c518833b2d9e67c5bd99a/docs/benchmarks/aegis-wireguard/raw.csv)
 
 ## What you can try today
 
@@ -113,7 +119,7 @@ independent security review remain open.
 | [Android](DEVELOPMENT.md#local-android-test-and-renewal) | The debug app routes traffic from a disposable emulator through a Node OS gateway. Tests cover HTTPS, suspension, recovery and session renewal. |
 | [iOS](ios/README.md) | Native packet tunnel extension and operator enrollment. The unsigned build and simulator checks pass. Signed iPhone routing still needs verification. |
 | [Linux](DEVELOPMENT.md#direct-linux-development-client) | The isolated client exercises real routing, DNS and HTTPS through the gateway. |
-| [macOS](DEVELOPMENT.md#native-macos-vpn) | Signed development app with a native packet tunnel and restricted London IPv4 exit. Mac routing needs on-device verification. |
+| [macOS](DEVELOPMENT.md#native-macos-vpn) | Signed development app with a native packet tunnel, interactive globe and restricted London IPv4 exit. The dashboard and menu bar show 60 seconds of tunnel throughput and the current node CPU when available. Mac routing needs on-device verification. |
 | [Desktop preview](DEVELOPMENT.md#offline-preview) | Explore the Flutter interface on macOS, Windows and Linux. The preview uses simulated connections and leaves system routes unchanged. |
 
 To explore the interface on macOS from this checkout, run
