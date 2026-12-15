@@ -77,21 +77,23 @@ starts with the VPN gateway disabled.
 
 ## FortisWire with AEGIS-128L vs native WireGuard
 
-FortisWire delivered **2.571 Gb/s** against **0.970 Gb/s** for kernel WireGuard on mixed 64-packet bursts. That was **2.65× the throughput**, with 44% lower estimated CPU use and 70% shorter p99 burst completion time. WireGuard used less measured memory.
+On mixed 64-packet bursts, the experimental Linux worker delivered **2.65× the throughput** of kernel WireGuard. At a matched 100 Mb/s target, it used **67.6% less estimated CPU** in the packet train test. WireGuard had **8.29 MiB less container memory growth** during mixed bursts.
 
-Mixed × 64 throughput ranged from 2.521 to 2.572 Gb/s for FortisWire and 0.692 to 0.977 Gb/s for WireGuard.
+| Linux loopback measurement | FortisWire AEGIS-128L | Kernel WireGuard | FortisWire vs WireGuard |
+| --- | ---: | ---: | ---: |
+| Throughput, 64 mixed packets | 2.571 Gb/s | 0.970 Gb/s | 2.65× |
+| Throughput, 16 mixed packets | 1.633 Gb/s | 0.635 Gb/s | 2.57× |
+| Throughput, 64 × 64-byte packets | 0.408 Gb/s | 0.106 Gb/s | 3.87× |
+| Throughput, 64 × 1,400-byte packets | 4.423 Gb/s | 2.182 Gb/s | 2.03× |
+| p99 completion time, 64 mixed packets | 147.7 µs | 489.1 µs | 69.8% lower |
+| Median round trip, 64-byte packets | 67.8 µs | 91.3 µs | 25.8% lower |
+| Estimated busy cores, 64 mixed packets | 1.573 | 2.806 | 43.9% lower |
+| Estimated busy cores, 100 Mb/s trains | 0.131 | 0.403 | 67.6% lower |
+| Container memory growth, 64 mixed packets | 9.20 MiB | 0.91 MiB | 8.29 MiB more |
 
-| Linux lab measurement | FortisWire AEGIS-128L | Kernel WireGuard |
-| --- | ---: | ---: |
-| Mixed × 64 throughput | 2.571 Gb/s | 0.970 Gb/s |
-| Estimated busy cores during mixed bursts | 1.57 | 2.81 |
-| p99 time to deliver a mixed burst | 147.7 µs | 489.1 µs |
-| Additional container memory | 9.20 MiB | 0.91 MiB |
-| Estimated busy cores at 100 Mb/s in trains | 0.131 | 0.403 |
-| Median 64-byte round trip | 67.8 µs | 91.3 µs |
-| 1,400-byte × 64 throughput | 4.423 Gb/s | 2.182 Gb/s |
+Comparisons use unrounded medians. Mixed 64-packet throughput ranged from 2.521 to 2.572 Gb/s for FortisWire and 0.692 to 0.977 Gb/s for WireGuard. Burst completion time covers delivery of the entire group. The separate round-trip test times one packet in each direction.
 
-At the same 100 Mb/s target, the train workload used **0.131 / 0.403 estimated busy cores** for FortisWire and WireGuard respectively, a 68% reduction. Each trial delivered 98,304 packets in groups of 4,096 with a pacing wait after each group.
+In the 100 Mb/s test, each trial delivered 98,304 packets in groups of 4,096 with a pacing wait after each group.
 
 These are medians from three trials per workload on 15 December 2026
 on one Apple M3 Max running an ARM64 LinuxKit 6.12.5 VM. Both paths used
