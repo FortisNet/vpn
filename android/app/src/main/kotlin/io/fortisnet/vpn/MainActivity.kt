@@ -49,6 +49,20 @@ class MainActivity : FlutterActivity() {
                         }
                         return@setMethodCallHandler
                     }
+                    "vpnSettings" -> {
+                        val opened = managed.present() && runCatching {
+                            startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
+                        }.isSuccess
+                        result.success(opened)
+                        return@setMethodCallHandler
+                    }
+                    "gateways" -> {
+                        kotlin.concurrent.thread {
+                            val addresses = try { if (managed.present()) managed.authorizedGateways() else null } catch (_: Exception) { emptyList() }
+                            runOnUiThread { result.success(addresses) }
+                        }
+                        return@setMethodCallHandler
+                    }
                     "scope" -> {
                         result.success(if (managed.present()) "managed" else Provisioning.scope(this))
                         return@setMethodCallHandler

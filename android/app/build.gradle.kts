@@ -19,12 +19,14 @@ android {
 
     buildTypes {
         getByName("release") {
+            manifestPlaceholders["supportsAlwaysOn"] = "true"
             signingConfig = null
             proguardFiles("proguard-rules.pro")
         }
     }
 
     defaultConfig {
+        manifestPlaceholders["supportsAlwaysOn"] = "false"
         applicationId = "io.fortisnet.vpn"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

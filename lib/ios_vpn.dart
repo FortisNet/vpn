@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'enrollment.dart';
+import 'Service/directory.dart';
 import 'mobile_dashboard.dart';
 
 class IosVpnApp extends StatefulWidget {
@@ -18,9 +19,43 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   final input = TextEditingController();
   String? message, proof, revocationID, gatewayIP;
   bool switching = false;
+  int proofEpoch = 0;
+  String? verifiedPeer, association;
+  final proofAge = Stopwatch();
+
+  void invalidateExit() {
+    proofEpoch++;
+    verifiedPeer = null;
+    proofAge.stop();
+  }
+
+  Future<void> checkExit(String peer) async {
+    final token = ++proofEpoch;
+    final evidence = await verifyExit(peer);
+    if (!mounted ||
+        !foreground ||
+        !active ||
+        switching ||
+        token != proofEpoch ||
+        peer != gatewayIP) {
+      return;
+    }
+    setState(() {
+      verifiedPeer = evidence == ExitEvidence.matched ? peer : null;
+      proofAge
+        ..reset()
+        ..start();
+      message = switch (evidence) {
+        ExitEvidence.matched => 'Verified exit · $peer',
+        ExitEvidence.mismatch => 'Unexpected exit IP · Check connection',
+        ExitEvidence.unavailable => 'Exit IP unverified',
+      };
+    });
+  }
 
   Future<void> switchExit(String target) async {
     if (!foreground || pending || !active || switching) return;
+    invalidateExit();
     final request = generation;
     timer?.cancel();
     setState(() {
@@ -72,6 +107,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     foreground = state == AppLifecycleState.resumed;
     timer?.cancel();
     if (!foreground) {
+      invalidateExit();
       generation++;
       setState(() {
         switching = false;
@@ -125,6 +161,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
 
   Future<void> run(String action, {String? gateway}) async {
     if (pending || !foreground || (switching && action != 'disconnect')) return;
+    if (action != 'status') invalidateExit();
     if (action == 'disconnect') {
       generation++;
       switching = false;
@@ -187,9 +224,19 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       }
       if (value == 'installed') input.clear();
       if (value?.startsWith('connected ') == true) {
-        gatewayIP = value!.substring(10);
+        final details = value!.substring(10).split(' ');
+        final nextPeer = details.first;
+        final nextAssociation = details.length == 2 ? details.last : null;
+        if (nextPeer != gatewayIP ||
+            nextAssociation != association ||
+            proofAge.elapsed.inSeconds >= 60) {
+          invalidateExit();
+        }
+        association = nextAssociation;
+        gatewayIP = nextPeer;
         value = 'connected';
       } else if (action == 'status') {
+        invalidateExit();
         gatewayIP = null;
         if (value?.startsWith('recovering ') == true) value = 'recovering';
       }
@@ -226,7 +273,11 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         'connecting' => 'Connecting or restoring the tunnel…',
         'disconnecting' => 'Disconnecting…',
         'connected' =>
-          'iOS reported a connected tunnel. Traffic has not been verified.',
+          gatewayIP == null
+              ? 'iOS reported a connected tunnel. Traffic has not been verified.'
+              : verifiedPeer == gatewayIP
+              ? 'Verified exit · $gatewayIP'
+              : 'Checking exit IP…',
         'installed' =>
           'Device profile saved. Connect to authorize the VPN in iOS.',
         'denied' => 'iOS did not save the VPN configuration.',
@@ -237,9 +288,14 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         _ => 'Unable to read the iOS VPN status.',
       };
     });
+    if (value == 'connected' && gatewayIP != null && verifiedPeer == null) {
+      unawaited(checkExit(gatewayIP!));
+    }
     if (active || value == 'busy') {
       timer = Timer(
-        Duration(seconds: value == 'connected' ? 5 : 1),
+        Duration(
+          seconds: value == 'connected' ? (verifiedPeer == null ? 10 : 5) : 1,
+        ),
         () => run('status'),
       );
     }

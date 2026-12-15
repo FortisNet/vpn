@@ -6,7 +6,12 @@ root=$PWD
 node=$(cd ../node && pwd)
 sh "$node/scripts/fetch-openssl.sh"
 export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/ndk/28.2.13676358}"
-export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin:$PATH"
+case $(uname -s) in
+  Darwin) host=darwin-x86_64 ;;
+  Linux) host=linux-x86_64 ;;
+  *) exit 2 ;;
+esac
+export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$host/bin:$PATH"
 mkdir -p build/android-wire
 cd build/android-wire
 if test ! -e openssl-3.5.10/.built; then

@@ -44,7 +44,7 @@ static void transferWithAdapter(int packets, int control, const char* directory,
     Socket socket;
     require(connect(socket.fd(), reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0, "gateway");
     transfer(false, socket, packets, true, 0, nullptr, true,
-             {control, control, std::string(directory) + "/", true, false, nullptr, key.get(), dual, promoted});
+             {control, control, std::string(directory) + "/", true, true, nullptr, key.get(), dual, promoted});
   } catch (...) {
     // The controller observes EOF. Never cross the C boundary or log profile data.
   }

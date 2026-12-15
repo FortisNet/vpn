@@ -62,6 +62,11 @@ internal class ManagedDevice(private val context: Context) {
         return ManagedProfile(invite, data["envelope"].asString, pair().public)
     }
 
+    fun authorizedGateways(): List<String> = synchronized(lock) {
+        val profile = read()
+        listOf(profile.gateway) + profile.backups.keys
+    }
+
     fun enroll(input: Any?) = synchronized(lock) {
         val manual = (input as? String)?.let { AppInvite.parse(it) }
         val pin = (input as? Map<*, *>)?.get("issuer") as? String
@@ -151,7 +156,7 @@ internal class ManagedDevice(private val context: Context) {
                 }
             }
             require(size < bytes.size)
-            return GatewayDirectory.best(bytes.decodeToString(0, size), location, profile.backups.keys + profile.gateway,
+            return GatewayDirectory.recovery(bytes.decodeToString(0, size), location, profile.backups.keys + profile.gateway,
                 failed, System.currentTimeMillis() / 1000)
         } finally { connection.disconnect() }
     }
