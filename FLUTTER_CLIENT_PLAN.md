@@ -1,6 +1,6 @@
 # FortisNet Flutter VPN client plan
 
-> Historical planning document. The previous tunnel and enrollment design is retired. See [current FortisWire diagnostics](DEVELOPMENT.md#fortiswire-diagnostics) and the [qualification plan](../node/docs/security/fortiswire-qualification.md).
+> Historical planning document. The previous tunnel and enrollment design is retired. See [current FortisWire diagnostics](DEVELOPMENT.md#fortiswire-diagnostics) and the [qualification plan](https://github.com/FortisNet/fortiswire/blob/main/docs/security/fortiswire-qualification.md).
 
 Build one Flutter app for Android, iOS, macOS, Windows, and Linux. Flutter owns the UI and shared enrollment logic. Each platform uses a native WireGuard backend for packet processing, DNS, routing, and traffic blocking. The first milestone is an IPv4 full tunnel to a configured FortisNet exit with tunneled DNS, IPv6 leak protection, and tested disconnect behavior. [Node OS exit plan](NODE_OS_IMPROVE.md) · [Flutter platform channels](https://docs.flutter.dev/platform-integration/platform-channels) · [WireGuard embedding guide](https://www.wireguard.com/embedding/)
 

@@ -2,7 +2,7 @@
 
 15 December 2026 · Apple M3 Max · ARM AES and PMULL available · Apple clang 21 · OpenSSL 3.6.2 · libaegis 0.9.1
 
-Keep the existing [cipher policy](../../node/vpn/include/cipher_policy.hpp). Prioritize AEGIS-128L for a future ARM transport experiment. Benchmark x86 gateways separately before choosing a variant. No AEGIS library is linked into the VPN.
+Keep the existing [cipher policy](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/cipher_policy.hpp). Prioritize AEGIS-128L for a future ARM transport experiment. Benchmark x86 gateways separately before choosing a variant. No AEGIS library is linked into the VPN.
 
 ## Relative speed
 
@@ -42,11 +42,11 @@ python3 ../../tool/report-aead.py results.csv
 
 [libaegis](https://github.com/aegis-aead/libaegis/tree/fb173f3ea32e16c1c93c43035804ba6daf3adc59) dispatches implementations within each algorithm. The X4 implementation can use VAES with AVX-512F or AVX2. X2 can use VAES with AVX2. ARM AES implementations exist for all three variants. CPU capability alone cannot choose the negotiated algorithm. An x86 gateway using X4 would require its ARM client to use X4 too.
 
-[FortisWire sessions](../../node/vpn/include/session.hpp) pin DTLS 1.2. The [AEGIS suites proposal](https://datatracker.ietf.org/doc/draft-denis-tls-aegis/) targets DTLS 1.3. Require reviewed transport support, interoperability and downgrade tests, key usage and nonce limits, then full duplex measurements on mixed client and gateway hardware before enabling any new suite. Keep ChaCha20-Poly1305 for peers without efficient AES-GCM. Avoid a second encryption layer over the current records.
+[FortisWire sessions](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/session.hpp) pin DTLS 1.2. The [AEGIS suites proposal](https://datatracker.ietf.org/doc/draft-denis-tls-aegis/) targets DTLS 1.3. Require reviewed transport support, interoperability and downgrade tests, key usage and nonce limits, then full duplex measurements on mixed client and gateway hardware before enabling any new suite. Keep ChaCha20-Poly1305 for peers without efficient AES-GCM. Avoid a second encryption layer over the current records.
 
 ## Native worker experiment
 
-The isolated test now chooses AEGIS-128L by default when both experimental endpoints can use hardware AES. The shipping app continues to use the two DTLS 1.2 suites. Run the following from this checkout alongside the matching Node checkout on an AES-capable Mac.
+The isolated test now chooses AEGIS-128L by default when both experimental endpoints can use hardware AES. The shipping app continues to use the two DTLS 1.2 suites. Run the following from this checkout alongside the matching FortisWire checkout on an AES-capable Mac.
 
 ```sh
 FW_TEST_AEGIS=yes FW_BENCH_CAP=4 sh tool/test-ios-wire.sh >first.log
@@ -55,7 +55,7 @@ python3 tool/report-handoff.py --aegis first.log
 python3 tool/report-handoff.py --aegis reverse.log
 ```
 
-The experiment uses the existing authenticated handshake and applies AEGIS once to each application record. The [wire description](../../node/docs/protocol/specification.md#isolated-aegis-128l-experiment) explains the private extension, key separation, limits and fallback. The worker tests include disposable Apple signing keys, full-size packets, IPv4 and IPv6, cancellation, two overlapping pinned exits, rollback and exclusive adapter transfer. The Apple test harness expects the local control byte L. No production UI claims an AEGIS connection.
+The experiment uses the existing authenticated handshake and applies AEGIS once to each application record. The [wire description](https://github.com/FortisNet/fortiswire/blob/main/docs/protocol/specification.md#isolated-aegis-128l-experiment) explains the private extension, key separation, limits and fallback. The worker tests include disposable Apple signing keys, full-size packets, IPv4 and IPv6, cancellation, two overlapping pinned exits, rollback and exclusive adapter transfer. The Apple test harness expects the local control byte L. No production UI claims an AEGIS connection.
 
 Use the [same burst methodology](packet-benchmark.md) as the cap experiment. A, L and C identify AES-GCM, AEGIS-128L and ChaCha20-Poly1305 respectively. Throughput includes both directions for duplex. CPU time includes both workers and the harness. These are short local runs with different record implementations. Some initial samples overlapped other build activity. Do not use them as a service speed guarantee.
 

@@ -10,7 +10,7 @@ case $(uname -s) in
   *) echo 'Use macOS or Linux for the native desktop checks' >&2; exit 2 ;;
 esac
 for mode in Release Debug; do
-  cmake -S ../node/vpn/fortiswire -B "$tmp/$mode" -DCMAKE_BUILD_TYPE="$mode" \
+  cmake -S ../fortiswire/vpn/fortiswire -B "$tmp/$mode" -DCMAKE_BUILD_TYPE="$mode" \
     -DFORTISWIRE_DESKTOP_PREVIEW=ON
   cmake --build "$tmp/$mode"
   ctest --test-dir "$tmp/$mode" --output-on-failure

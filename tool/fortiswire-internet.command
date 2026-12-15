@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 test -f .dart_tool/package_config.json || flutter pub get --offline
-cd ../node
+cd ../fortiswire
 key=$(shasum -a 256 vpn/point/build-static.sh vpn/Makefile vpn/include/*.hpp vpn/fortiswire/include/fortiswire/*.hpp vpn/src/*.cpp | shasum -a 256 | cut -c1-16)
 cache=$PWD/build/fortiswire-exit-$key
 if ! test -f "$cache/SHA256SUMS"; then

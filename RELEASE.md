@@ -1,6 +1,6 @@
 # FortisNet VPN release checklist
 
-Development status on 14 December 2026. No platform is approved for public distribution. The stock Node OS image starts no VPN gateway. The [protocol qualification plan](../node/docs/security/fortiswire-qualification.md) tracks the separate protocol and gateway tests.
+Development status on 14 December 2026. No platform is approved for public distribution. The stock Node OS image starts no VPN gateway. The [protocol qualification plan](https://github.com/FortisNet/fortiswire/blob/main/docs/security/fortiswire-qualification.md) tracks the separate protocol and gateway tests.
 
 ## Priorities in order
 
@@ -39,7 +39,7 @@ sh tool/fortiswire-android.sh --release-smoke
 (cd android && ./gradlew :app:testDebugUnitTest)
 (cd ../node-os && python3 -B -m unittest discover -s tools/fortiswire -p 'test_*.py')
 sh ../node-os/tools/fortiswire/test-issue-device.sh
-(cd ../node && FW_FLUTTER_TEST=1 sh vpn/point/linux-test.sh)
+(cd ../fortiswire && FW_FLUTTER_TEST=1 sh vpn/point/linux-test.sh)
 ```
 
 The native and isolated Linux suites exercise the conditional tests skipped in a plain Flutter run. Loopback uses software signing keys. The simulator cannot prove physical device routing, Secure Enclave behavior or store provisioning.

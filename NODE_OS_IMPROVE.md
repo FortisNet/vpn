@@ -1,6 +1,6 @@
 # Node OS IPv4 exit mode for vpn
 
-> Historical planning document. The previous tunnel and enrollment design is retired. See [current FortisWire diagnostics](DEVELOPMENT.md#fortiswire-diagnostics) and the [qualification plan](../node/docs/security/fortiswire-qualification.md).
+> Historical planning document. The previous tunnel and enrollment design is retired. See [current FortisWire diagnostics](DEVELOPMENT.md#fortiswire-diagnostics) and the [qualification plan](https://github.com/FortisNet/fortiswire/blob/main/docs/security/fortiswire-qualification.md).
 
 This document tracks an opt-in, full-tunnel IPv4 exit for `vpn`. New installations and upgrades default to HTTPS-only WireGuard access in the server implementation. Exit mode reuses `fortis-wg0`, the existing UDP endpoint, server keys, device enrollment, and peer leases. The first release uses dedicated exit nodes and grants exit access to every active lease on an enabled node. Nodes that serve HTTPS-only devices should keep exit mode disabled. Supporting both kinds of peer on one exit node would require a separate per-lease authorization policy.
 

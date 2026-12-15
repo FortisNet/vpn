@@ -9,7 +9,7 @@
 **A high-performance VPN built for AI agents and humans.**
 
 FortisNet VPN connects a device or an application to a gateway you choose.
-[FortisWire](https://github.com/FortisNet/node/blob/vpn/docs/FortisWire.md)
+[FortisWire](https://github.com/FortisNet/fortiswire/blob/main/docs/FortisWire.md)
 authenticates both ends and encrypts the traffic between them.
 [FortisNet Node OS](https://github.com/FortisNet/node-os) hosts the gateway.
 
@@ -54,9 +54,9 @@ IP packets over UDP using OpenSSL DTLS 1.2.
    stayed open through renewal with each cipher. The iOS client currently
    closes the old session before opening its replacement.
 
-[Protocol specification](https://github.com/FortisNet/node/blob/vpn/docs/protocol/specification.md) ·
-[Threat model](https://github.com/FortisNet/node/blob/vpn/docs/security/threat-model.md) ·
-[Mobile test results](https://github.com/FortisNet/node/blob/vpn/docs/benchmarks/mobile-dual/README.md)
+[Protocol specification](https://github.com/FortisNet/fortiswire/blob/main/docs/protocol/specification.md) ·
+[Threat model](https://github.com/FortisNet/fortiswire/blob/main/docs/security/threat-model.md) ·
+[Mobile test results](https://github.com/FortisNet/fortiswire/blob/main/docs/benchmarks/mobile-dual/README.md)
 
 ## FortisNet Node OS and the Linux kernel
 
@@ -77,15 +77,26 @@ The managed internet gateway runs in userspace. The Flutter app continues to use
 
 The Node OS research driver moves packet encryption and replay checks into Linux. Authentication stays in userspace. This build supports a restricted UDP test link. The app and release gateway do not use the driver.
 
-| Three-boot median | Kernel FortisWire | Userspace FortisWire | Linux WireGuard |
-|---|---:|---:|---:|
-| Mixed bursts, Gbit/s | 3.018 | 2.497 | 1.624 |
-| 1,400-byte bursts, Gbit/s | 6.092 | 4.368 | 3.881 |
-| Mixed bursts, busy cores | 1.53 | 1.95 | 2.45 |
-| Mixed bursts, guest available memory decrease, MiB | 12.08 | 5.85 | 3.69 |
-| 64-byte round trip, µs | 39.46 | 71.58 | 70.38 |
+On ARM64 Linux loopback, **kernel FortisWire delivered up to 39.5% higher burst throughput and approximately 45% lower median round-trip latency** than standalone FortisWire. The largest throughput gain came from 1,400-byte packets. The latency test sent one 64-byte packet out and one back.
 
-The [36-boot comparison](https://github.com/FortisNet/node/tree/experiment/fortiswire-kernel/papers/matrix#native-arm64-three-way-comparison) used Linux 6.18.66 on an Apple M3 Max with hardware virtualisation. Each path carried the same traffic on guest loopback. Memory includes setup and the generator. Internet speeds and phone battery use remain unmeasured.
+| Median of three boots | Kernel FortisWire | Standalone FortisWire | Linux WireGuard | Kernel vs standalone FortisWire |
+|---|---:|---:|---:|---:|
+| Mixed bursts, Gbit/s | 3.018 | 2.497 | 1.624 | +20.9% |
+| 64-byte bursts, Gbit/s | 0.372 | 0.348 | 0.182 | +6.8% |
+| 1,400-byte bursts, Gbit/s | 6.092 | 4.368 | 3.881 | +39.5% |
+| Mixed bursts, busy cores | 1.53 | 1.95 | 2.45 | -21.8% |
+| Mixed bursts, cores per Gbit/s | 0.505 | 0.778 | 1.507 | -35.1% |
+| 64-byte round trip, median µs | 39.46 | 71.58 | 70.38 | -44.9% |
+| 64-byte round trip, p99 µs | 60.67 | 109.58 | 107.54 | -44.6% |
+| Mixed bursts, p99 µs | 122.75 | 202.33 | 331.92 | -39.3% |
+| 64-byte bursts, p99 µs | 131.29 | 113.42 | 362.00 | +15.8% |
+| Mixed bursts, available RAM decrease, MiB | 12.08 | 5.85 | 3.69 | +106.6% |
+
+The last column uses unrounded medians. On mixed traffic the kernel moved **20.9% more data per second with 21.8% fewer busy cores**. It avoids copying packets through the app’s TUN interface. Packet grouping also differs, so the test measures both changes together.
+
+Two trade-offs matter. Guest available RAM fell by an extra 6.23 MiB during mixed bursts. For 64-byte bursts, the time to finish 99% of bursts (p99) rose by 15.8%.
+
+The [36-boot comparison](https://github.com/FortisNet/fortiswire/tree/main/papers/matrix#native-arm64-three-way-comparison) used Linux 6.18.66 on an Apple M3 Max with hardware virtualisation. Each path carried the same traffic on guest loopback. Memory includes setup and the generator. Internet speeds and phone battery use remain unmeasured.
 
 ## Earlier userspace FortisWire with AEGIS-128L vs native WireGuard
 

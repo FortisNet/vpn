@@ -3,7 +3,7 @@ device() { adb -s "$FW_EMULATOR" "$@"; }
 package=io.fortisnet.vpn
 tools="$app/../node-os/tools/fortiswire"
 device install "$tmp/test.apk"
-(cd "$tmp"; sh "$app/../node/vpn/tests/credentials.sh")
+(cd "$tmp"; sh "$app/../fortiswire/vpn/tests/credentials.sh")
 echo app >"$tmp/scope"
 echo 127.0.0.1 >"$tmp/endpoint"
 . "$tools/android-enroll.sh"
