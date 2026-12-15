@@ -65,17 +65,15 @@ FortisNet Node OS is a Linux operating system designed to run nodes for
 installation, signed updates and recovery. An operator can run a FortisWire
 gateway alongside node services.
 
-The gateway uses networking built into the **Node OS kernel**. Linux
-provides the TUN virtual interface, UDP sockets, routing, firewall rules
-and optional packet offloads. The **FortisWire process runs in userspace**
-and handles authentication, encryption and session renewal. It requires
-neither a WireGuard driver nor a custom kernel module. The stock image
-starts with the VPN gateway disabled.
+## FortisWire in the Node OS kernel and as a standalone app
 
-[Kernel integration](https://github.com/FortisNet/node-os/blob/fortiswire/remove-wireguard/docs/fortiswire-kernel-check.md) ·
-[Gateway setup and tests](https://github.com/FortisNet/node-os/blob/fortiswire/remove-wireguard/tools/fortiswire/README.md)
+FortisNet Node OS builds the [FortisWire driver](https://github.com/FortisNet/node-os/tree/experiment/fortiswire-kernel/image/kernel/fortiswire) into its x86-64 Linux kernel by default. The driver requires AES hardware, passes an AEGIS-128L self-test before registration and processes one IPv4 UDP packet per record on a restricted local link. The standalone worker prefers AEGIS-128L on eligible peers and can group up to four packets under one tag.
 
-## Experimental kernel FortisWire on ARM64
+The managed internet gateway runs in userspace. The Flutter app continues to use its native adapters. Installing the kernel does not establish a VPN or change a device's routes.
+
+[Kernel integration](https://github.com/FortisNet/node-os/blob/experiment/fortiswire-kernel/docs/fortiswire-kernel-check.md) · [Gateway setup](https://github.com/FortisNet/node-os/blob/experiment/fortiswire-kernel/tools/fortiswire/README.md)
+
+## ARM64 performance comparison
 
 The Node OS research driver moves packet encryption and replay checks into Linux. Authentication stays in userspace. This build supports a restricted UDP test link. The app and release gateway do not use the driver.
 
