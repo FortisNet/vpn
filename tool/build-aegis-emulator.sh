@@ -19,9 +19,9 @@ ssl="$root/build/android-wire/openssl-3.5.10"
 mode=-DFW_AEGIS_LOOPBACK
 if test "${2:-}" = london; then mode=-DFW_AEGIS_LONDON; fi
 compile() {
-  aarch64-linux-android28-clang++ -std=c++20 -O2 -static-libstdc++ "$mode" -DFW_REQUIRE_AEGIS \
+  aarch64-linux-android28-clang++ -std=c++20 -O2 -ffunction-sections -fdata-sections -static-libstdc++ "$mode" -DFW_REQUIRE_AEGIS \
     -I"$root/../node/vpn/include" -I"$root/native" -I"$ssl/include" -Isrc/src/include "$@" \
-    lib/libaegis.a features.o -L"$ssl" -lssl -lcrypto -llog -Wl,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined
+    lib/libaegis.a features.o -L"$ssl" -lssl -lcrypto -llog -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined
 }
 if test "$mode" = -DFW_AEGIS_LOOPBACK; then compile "$root/tool/aegis-emulator-peer.cpp" -o peer; fi
 mkdir -p lib/arm64-v8a

@@ -33,7 +33,7 @@ for mode in $modes; do
   (cd "$tmp/$mode"; sh "$root/../node/vpn/tests/credentials.sh")
   set --
   if test "$mode" = aegis; then
-    set -- -DFW_AEGIS_LOOPBACK -I"$tmp/src/src/include"
+    set -- -DFW_AEGIS_LOOPBACK -DFW_REQUIRE_AEGIS -I"$tmp/src/src/include"
   fi
   for file in ios/PacketTunnel/Wire.cpp tool/ios/Loopback.cpp; do
     c++ $options "$@" -DFW_LOOPBACK_TEST -std=c++20 -Wall -Wextra -Werror -I"$tmp" -Inative -I../node/vpn/include -Iios/PacketTunnel \

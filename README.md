@@ -77,27 +77,29 @@ starts with the VPN gateway disabled.
 
 ## FortisWire with AEGIS-128L vs native WireGuard
 
-FortisWire delivered **2.521 Gb/s** against **0.923 Gb/s** for kernel WireGuard on mixed 64-packet bursts. That was **2.73× the throughput**, with 42% lower estimated CPU use and 68% shorter p99 burst completion time. WireGuard used less measured memory.
+FortisWire delivered **2.571 Gb/s** against **0.970 Gb/s** for kernel WireGuard on mixed 64-packet bursts. That was **2.65× the throughput**, with 44% lower estimated CPU use and 70% shorter p99 burst completion time. WireGuard used less measured memory.
 
-Across three trials, throughput ranged from 2.217 to 2.796 Gb/s for FortisWire and 0.572 to 0.936 Gb/s for WireGuard on this workload.
+Mixed × 64 throughput ranged from 2.521 to 2.572 Gb/s for FortisWire and 0.692 to 0.977 Gb/s for WireGuard.
 
 | Linux lab measurement | FortisWire AEGIS-128L | Kernel WireGuard |
 | --- | ---: | ---: |
-| Mixed × 64 throughput | 2.521 Gb/s | 0.923 Gb/s |
-| Estimated busy cores during mixed bursts | 1.59 | 2.76 |
-| p99 time to deliver a mixed burst | 166.4 µs | 513.9 µs |
-| Additional container memory | 9.03 MiB | 0.91 MiB |
-| Estimated busy cores at 100 Mb/s in trains | 0.126 | 0.387 |
-| Median 64-byte round trip | 61.3 µs | 90.7 µs |
-| 1,400-byte × 64 throughput | 3.805 Gb/s | 1.778 Gb/s |
+| Mixed × 64 throughput | 2.571 Gb/s | 0.970 Gb/s |
+| Estimated busy cores during mixed bursts | 1.57 | 2.81 |
+| p99 time to deliver a mixed burst | 147.7 µs | 489.1 µs |
+| Additional container memory | 9.20 MiB | 0.91 MiB |
+| Estimated busy cores at 100 Mb/s in trains | 0.131 | 0.403 |
+| Median 64-byte round trip | 67.8 µs | 91.3 µs |
+| 1,400-byte × 64 throughput | 4.423 Gb/s | 2.182 Gb/s |
 
-At the same 100 Mb/s target, the train workload used **0.126 / 0.387 estimated busy cores** for FortisWire and WireGuard respectively, a 67% reduction. Each trial delivered 98,304 packets in groups of 4,096 with a pacing wait after each group.
+At the same 100 Mb/s target, the train workload used **0.131 / 0.403 estimated busy cores** for FortisWire and WireGuard respectively, a 68% reduction. Each trial delivered 98,304 packets in groups of 4,096 with a pacing wait after each group.
 
 These are medians from three trials per workload on 15 December 2026
 on one Apple M3 Max running an ARM64 LinuxKit 6.12.5 VM. Both paths used
 a 1,420-byte inner MTU. Mixed packets ranged from 64 to 1,400 bytes.
 CPU includes the generator, both endpoints and kernel work. The container
-memory counter can miss shared kernel allocations.
+memory counter can miss shared kernel allocations. The previous run measured
+9.03 MiB for FortisWire versus 9.20 MiB here. The ranges overlap, so the
+smaller worker executable has no demonstrated RAM benefit.
 
 The supervised Linux lab worker required AEGIS-128L data records after DTLS
 authentication. It can batch several packets per record. The comparison
@@ -105,8 +107,8 @@ measures the complete forwarding paths and cannot isolate the cipher's
 contribution. The standard app still uses the DTLS policy described above.
 Phone, Mac and public internet speeds require separate tests.
 
-[All seven workloads and methodology](https://github.com/FortisNet/node/blob/b2d541ec7fa790adac4c518833b2d9e67c5bd99a/docs/benchmarks/aegis-wireguard/README.md) ·
-[42 raw observations](https://github.com/FortisNet/node/blob/b2d541ec7fa790adac4c518833b2d9e67c5bd99a/docs/benchmarks/aegis-wireguard/raw.csv)
+[All seven workloads and methodology](https://github.com/FortisNet/node/blob/3c6df6e3ea6bc28f76af4a1ec0c22fe0cfa335fa/docs/benchmarks/aegis-memory/README.md) ·
+[42 raw observations](https://github.com/FortisNet/node/blob/3c6df6e3ea6bc28f76af4a1ec0c22fe0cfa335fa/docs/benchmarks/aegis-memory/raw.csv)
 
 ## What you can try today
 

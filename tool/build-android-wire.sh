@@ -23,6 +23,6 @@ if test ! -e openssl-3.5.10/.built; then
 fi
 out="$root/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$out"
-aarch64-linux-android26-clang++ -std=c++20 -O2 -fPIC -shared -static-libstdc++ -fvisibility=hidden \
+aarch64-linux-android26-clang++ -std=c++20 -O2 -ffunction-sections -fdata-sections -fPIC -shared -static-libstdc++ -fvisibility=hidden \
   -I"$node/vpn/include" -I"$root/native" -Iopenssl-3.5.10/include "$root/android/app/src/main/cpp/wire.cpp" \
-  -Lopenssl-3.5.10 -lssl -lcrypto -llog -Wl,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined -o "$out/libfortis_client.so"
+  -Lopenssl-3.5.10 -lssl -lcrypto -llog -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined -o "$out/libfortis_client.so"
