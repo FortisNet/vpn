@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'enrollment.dart';
+import 'Service/directory.dart';
 import 'mobile_dashboard.dart';
 
 enum RouteState {
@@ -70,6 +71,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   static const channel = MethodChannel('fortiswire/android');
   RouteState state = RouteState.down;
   bool? verified;
+  final proofAge = Stopwatch();
+  bool wrongExit = false;
   bool? device;
   bool publicTransport = false;
   bool dual = false;
@@ -170,6 +173,17 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   bool switching = false;
   int switchID = 0;
 
+  Future<void> openVpnSettings() async {
+    try {
+      if (await channel.invokeMethod<bool>('vpnSettings') == true) return;
+    } catch (_) {
+      // Device policy or the vendor may restrict the settings screen.
+    }
+    if (mounted) {
+      setState(() => error = 'Open VPN settings in Android Settings.');
+    }
+  }
+
   Future<void> switchExit(String target) async {
     if (!foreground || switching || state != RouteState.active || !managed) {
       return;
@@ -177,6 +191,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     final attempt = ++switchID;
     setState(() {
       switching = true;
+      generation++;
+      verified = null;
+      lastSnapshot = null;
       switchMessage = 'Switching to $target…';
     });
     String? result;
@@ -194,6 +211,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           ? null
           : 'Switch failed. Check the active gateway.';
     });
+    lastSnapshot = null;
     await refresh('status');
   }
 
@@ -315,7 +333,12 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       }
       // New counters are not a new session. Never repeat HTTPS per poll.
       final identity = fields.join('/');
-      if (lastSnapshot == identity && error == null) {
+      final expired =
+          managed &&
+          !switching &&
+          verified != null &&
+          proofAge.elapsed >= Duration(seconds: verified! ? 60 : 10);
+      if (lastSnapshot == identity && error == null && !expired) {
         if (sample?.elapsed != usage?.elapsed) setState(() => usage = sample);
         return;
       }
@@ -371,6 +394,24 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   Future<void> check(int current) async {
+    if (managed) {
+      final peer = gatewayIP;
+      final evidence = await verifyExit(peer);
+      if (mounted &&
+          current == generation &&
+          peer == gatewayIP &&
+          foreground &&
+          !switching) {
+        setState(() {
+          proofAge
+            ..reset()
+            ..start();
+          wrongExit = evidence == ExitEvidence.mismatch;
+          verified = evidence == ExitEvidence.matched;
+        });
+      }
+      return;
+    }
     bool ok;
     try {
       ok = await widget.probe().timeout(const Duration(seconds: 12));
@@ -406,9 +447,14 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.active =>
         switchMessage ??
             switch (verified) {
-              true => 'HTTPS verified',
-              false => 'Tunnel open · HTTPS failed',
-              null => 'Checking example.com…',
+              true => managed ? 'Verified exit · $gatewayIP' : 'HTTPS verified',
+              false =>
+                managed
+                    ? (wrongExit
+                          ? 'Unexpected exit IP · Check connection'
+                          : 'Exit IP unverified')
+                    : 'Tunnel open · HTTPS failed',
+              null => managed ? 'Checking exit IP…' : 'Checking example.com…',
             },
       RouteState.reconnecting => 'Reconnecting · Traffic blocked',
       RouteState.blocked => 'Gateway lost · Traffic blocked',
@@ -494,6 +540,15 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             },
             child: const Text('Retry HTTPS check'),
           ),
+        if (managed && const bool.fromEnvironment('dart.vm.product')) ...[
+          TextButton(
+            onPressed: openVpnSettings,
+            child: const Text('Android VPN settings'),
+          ),
+          const Text(
+            'For continuous protection, enable Always-on VPN and Block connections without VPN. Blocking also applies after Disconnect until you turn it off in Settings.',
+          ),
+        ],
         if (!running && (managed || device == false)) ...[
           if (enrollmentMessage != null) SelectableText(enrollmentMessage!),
           if (managed)

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 const directoryRefreshInterval = Duration(minutes: 2);
 
 class RegisteredNode {
@@ -13,6 +15,9 @@ class RegisteredNode {
   final bool probeEnabled;
   final int? cpuPercent;
   final bool sustainedLoad;
+  final int? availableSlots;
+
+  int get lifetime => availableSlots == null ? 90 : 20;
 
   const RegisteredNode(
     this.id,
@@ -23,6 +28,7 @@ class RegisteredNode {
     this.probeEnabled = false,
     this.cpuPercent,
     this.sustainedLoad = false,
+    this.availableSlots,
   ]);
 }
 
@@ -32,13 +38,27 @@ class DirectorySnapshot {
 
   const DirectorySnapshot(this.clientIp, this.nodes);
 
-  factory DirectorySnapshot.parse(String raw) {
+  DirectorySnapshot authorized(Set<String>? peers) => DirectorySnapshot(
+    clientIp,
+    nodes
+        .where(
+          (node) => peers == null
+              ? node.availableSlots != 0
+              : peers.contains(node.ip),
+        )
+        .toList(),
+  );
+
+  factory DirectorySnapshot.parse(String raw, {int? now}) {
     final payload = jsonDecode(raw) as Map<String, dynamic>;
     final items = payload['nodes'] as List;
     if (payload['version'] != 1 || items.length > 256) {
       throw const FormatException('Unsupported directory');
     }
-    final now = payload['serverTime'] as int;
+    final serverTime = payload['serverTime'] as int;
+    if (now != null && (now - serverTime > 30 || serverTime - now > 5)) {
+      throw const FormatException('Stale directory');
+    }
     final ids = <String>{};
     final addresses = <String>{};
     String address(String ip) {
@@ -56,11 +76,15 @@ class DirectorySnapshot {
       final id = entry['id'] as String;
       final label = entry['location'] as String;
       final ip = address(entry['ipv4']);
+      final slots = entry['availableSlots'];
+      if (slots != null && (slots is! int || slots < 0 || slots > 32)) {
+        throw const FormatException('Invalid available slots');
+      }
       final cpu = entry['cpuPercent'];
       if (cpu != null && (cpu is! int || cpu < 0 || cpu > 100)) {
         throw const FormatException('Invalid CPU reading');
       }
-      final age = now - (entry['lastSeen'] as int);
+      final age = serverTime - (entry['lastSeen'] as int);
       if (!RegExp(r'^[a-z][a-z0-9-]{1,31}$').hasMatch(id) ||
           !ids.add(id) ||
           !addresses.add(ip) ||
@@ -77,10 +101,11 @@ class DirectorySnapshot {
             label,
             ip,
             age < 0 ? 0 : age,
-            entry['vpnReady'] as bool,
+            (entry['vpnReady'] as bool) && (slots == null || age < 20),
             entry['probeEnabled'] == true,
             age < 30 ? cpu as int? : null,
             age < 30 && cpu != null && entry['sustainedLoad'] == true,
+            slots as int?,
           ),
         );
       }
@@ -92,7 +117,36 @@ class DirectorySnapshot {
 
 class DirectoryRestricted implements Exception {}
 
+enum ExitEvidence { matched, mismatch, unavailable }
+
+Future<ExitEvidence> verifyExit(
+  String? peer, {
+  Future<DirectorySnapshot> Function() read = _readDirectory,
+}) async {
+  if (peer == null) return ExitEvidence.unavailable;
+  try {
+    final observed = await read();
+    return observed.clientIp == peer
+        ? ExitEvidence.matched
+        : ExitEvidence.mismatch;
+  } catch (_) {
+    return ExitEvidence.unavailable;
+  }
+}
+
 Future<DirectorySnapshot> fetchDirectory() async {
+  final snapshot = await _readDirectory();
+  final platform = Platform.operatingSystem;
+  if (!const {'android', 'ios', 'macos'}.contains(platform)) return snapshot;
+  final peers = await MethodChannel('fortiswire/$platform')
+      .invokeListMethod<String>('gateways')
+      .timeout(const Duration(seconds: 3));
+  // An unenrolled user may browse, and macOS enrolls on first selection.
+  // Native verification failures return an empty list, never a wildcard.
+  return snapshot.authorized(peers?.toSet());
+}
+
+Future<DirectorySnapshot> _readDirectory() async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     Future<DirectorySnapshot> read() async {
@@ -100,6 +154,7 @@ Future<DirectorySnapshot> fetchDirectory() async {
         Uri.https('vpn.fortisnet.io', '/api/nodes'),
       );
       request.followRedirects = false;
+      request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache, no-store');
       final response = await request.close();
       if (response.statusCode == 403) throw DirectoryRestricted();
       if (response.statusCode != 200 ||
@@ -113,7 +168,10 @@ Future<DirectorySnapshot> fetchDirectory() async {
         }
         bytes.addAll(chunk);
       }
-      return DirectorySnapshot.parse(utf8.decode(bytes));
+      return DirectorySnapshot.parse(
+        utf8.decode(bytes),
+        now: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      );
     }
 
     return await read().timeout(const Duration(seconds: 8));

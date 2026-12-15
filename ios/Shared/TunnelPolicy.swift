@@ -34,9 +34,29 @@ struct TunnelPolicy {
     }
   }
 
-  static func settings(_ profile: Profile) -> NEPacketTunnelNetworkSettings {
+  static func tunnelMTU(_ link: Int?) -> Int {
+    guard let link, link > 0 else { return 1420 }
+    return min(1420, max(1280, link - 80))
+  }
+
+  static func interfaceMTU(_ name: String?) -> Int? {
+    var head: UnsafeMutablePointer<ifaddrs>?
+    guard let name, getifaddrs(&head) == 0 else { return nil }
+    defer { freeifaddrs(head) }
+    var item = head
+    while let entry = item?.pointee {
+      if entry.ifa_addr?.pointee.sa_family == UInt8(AF_LINK),
+         String(cString: entry.ifa_name) == name, let data = entry.ifa_data {
+        return Int(data.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu)
+      }
+      item = entry.ifa_next
+    }
+    return nil
+  }
+
+  static func settings(_ profile: Profile, linkMTU: Int? = nil) -> NEPacketTunnelNetworkSettings {
     let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: profile.gateway)
-    settings.mtu = 1420
+    settings.mtu = NSNumber(value: tunnelMTU(linkMTU))
     let v4 = NEIPv4Settings(addresses: [profile.address], subnetMasks: ["255.255.255.255"])
     v4.includedRoutes = [.default()]
     settings.ipv4Settings = v4
@@ -116,14 +136,20 @@ final class PacketScratch {
 }
 
 enum PacketBridge {
-  static func send(_ packets: [Data], families: [NSNumber], dual: Bool, to fd: Int32) throws {
+  @discardableResult
+  static func send(_ packets: [Data], families: [NSNumber], dual: Bool, to fd: Int32) throws -> Int {
+    var drops = 0
     guard packets.count == families.count else { throw WireError.transport }
     for (data, family) in zip(packets, families) {
       guard TunnelPolicy.family(data, dual: dual) == family.int32Value else { continue }
-      let count = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-      if count < 0 && (errno == EAGAIN || errno == EINTR || errno == ENOBUFS) { continue }
+      var count: Int
+      repeat {
+        count = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+      } while count < 0 && errno == EINTR
+      if count < 0 && (errno == EAGAIN || errno == ENOBUFS) { drops += 1; continue }
       guard count == data.count else { throw WireError.transport }
     }
+    return drops
   }
 
   static func receive(from fd: Int32, dual: Bool, ready: Bool,
@@ -159,16 +185,24 @@ struct GatewayDirectory: Decodable {
     let lastSeen: Int64
     let cpuPercent: Int?
     var sustainedLoad: Bool? = nil
+    var availableSlots: Int? = nil
+  }
+
+  func recovery(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
+    best(location: location, allowed: allowed, failed: failed, now: now)
+      ?? best(location: location, allowed: allowed, failed: [], now: now)
   }
 
   func best(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
     guard version == 1, nodes.count <= 256, (now-30...now+5).contains(serverTime) else { return nil }
     return nodes.filter { n in
-      guard n.location == location, allowed.contains(n.ipv4), !failed.contains(n.ipv4),
-            n.vpnReady, (serverTime-29...serverTime+5).contains(n.lastSeen),
-            (now-29...now+5).contains(n.lastSeen), let cpu = n.cpuPercent else { return false }
-      return (0...100).contains(cpu)
+      let maxAge: Int64 = n.availableSlots == nil ? 29 : 19
+      guard (0...32).contains(n.availableSlots ?? 0), n.location == location, allowed.contains(n.ipv4), !failed.contains(n.ipv4),
+            n.vpnReady, (serverTime-maxAge...serverTime+5).contains(n.lastSeen),
+            (now-maxAge...now+5).contains(n.lastSeen) else { return false }
+      return n.cpuPercent.map { (0...100).contains($0) } ?? true
     }.min { a, b in
+      if (a.cpuPercent == nil) != (b.cpuPercent == nil) { return a.cpuPercent != nil }
       if (a.sustainedLoad == true) != (b.sustainedLoad == true) { return b.sustainedLoad == true }
       if a.cpuPercent != b.cpuPercent { return (a.cpuPercent ?? 101) < (b.cpuPercent ?? 101) }
       if a.lastSeen != b.lastSeen { return a.lastSeen > b.lastSeen }

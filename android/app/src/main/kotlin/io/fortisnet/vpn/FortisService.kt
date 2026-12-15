@@ -38,11 +38,21 @@ class FortisService : VpnService() {
             state == "active" && currentIP != ip && request?.invoke(ip, reply) == true
         private val token = AtomicLong()
         private var since = 0L
+        private var uploaded = 0L
+        private var downloaded = 0L
+        private var retained = -1L
         @JvmStatic private external fun traffic(id: Long): LongArray?
         fun snapshot(): String {
             if (state != "active") return state
             val bytes = traffic(association) ?: return "reconnecting"
             val elapsed = (SystemClock.elapsedRealtime() - since) / 1000
+            if (retained == association) {
+                bytes[0] = uploaded
+                bytes[1] = downloaded
+            } else {
+                bytes[0] += uploaded
+                bytes[1] += downloaded
+            }
             return "active/$association/$suite/$elapsed/${bytes[0]}/${bytes[1]}" + (currentIP?.let { "/$it" } ?: "")
         }
         fun provisioned(ctx: Context): Boolean =
@@ -66,14 +76,35 @@ class FortisService : VpnService() {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
+        // Only a best-matching callback identifies the selected underlay.
+        // On older devices retain the validated-network retry gate.
+        var prior: Network? = null
+        var revision = 0L
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                gate.update(network, caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                val usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                gate.update(network, usable)
+                if (Build.VERSION.SDK_INT < 31 || !usable || network == prior) return
+                val changed = prior != null
+                prior?.let { gate.update(it, false) }
+                prior = network
+                val change = ++revision
+                val owner = association
+                if (changed && state == "active") handler.postDelayed({
+                    if (transport === gate && change == revision && state == "active" &&
+                        association == owner && pending == null) {
+                        wake?.let { runCatching { Os.write(it.fileDescriptor, byteArrayOf(2), 0, 1) } }
+                    }
+                }, 350)
             }
 
-            override fun onLost(network: Network) = gate.update(network, false)
+            override fun onLost(network: Network) {
+                if (prior == network) revision++
+                gate.update(network, false)
+            }
         }
-        manager.registerNetworkCallback(request, callback, handler)
+        if (Build.VERSION.SDK_INT >= 31) manager.registerBestMatchingNetworkCallback(request, callback, handler)
+        else manager.registerNetworkCallback(request, callback, handler)
         stopWatching = { manager.unregisterNetworkCallback(callback) }
     }
 
@@ -101,10 +132,11 @@ class FortisService : VpnService() {
                 require(preferred == profile.gateway || preferred in profile.backups)
                 fun sessionFor(address: String, standby: Boolean = false): GatewaySession {
                     var first = standby
-                    return GatewaySession(address, profile.invite.slot, profile.address,
+                    return GatewaySession(address, profile.invite.slot, profile.address, overlap = true,
                         failover = if (profile.backups.isEmpty()) null else { failed ->
-                            val best = try { managed.best(profile, failed) } catch (_: Exception) { null }
-                            sessionFor(best ?: preferred)
+                            // No eligible peer leaves the TUN installed and consumes
+                            // a bounded retry. Never bypass a negative health report.
+                            sessionFor(checkNotNull(managed.best(profile, failed)))
                         },
                         alternate = if (profile.backups.isEmpty()) null else { other ->
                             require(other == profile.gateway || other in profile.backups)
@@ -136,11 +168,11 @@ class FortisService : VpnService() {
             watchTransport()
             val device = checkNotNull(builder.establish())
             tun = device
-            if (target.alternate != null) {
+            if (target.overlap && target.temporary) {
                 val (reader, writer) = ParcelFileDescriptor.createSocketPair()
                 wake = writer
                 signals = reader
-                request = { ip, reply ->
+                if (target.alternate != null) request = { ip, reply ->
                     if (pending != null || ip.length !in 7..15) false
                     else {
                         pending = SwitchRequest(ip, reply)
@@ -250,14 +282,26 @@ class FortisService : VpnService() {
                 fun send(ui: ParcelFileDescriptor, command: Char) {
                     check(Os.write(ui.fileDescriptor, byteArrayOf(command.code.toByte()), 0, 1) == 1)
                 }
+                fun retainTotals(id: Long) {
+                    val bytes = traffic(id) ?: return
+                    mainExecutor.execute {
+                        if (generation == session && association == id) {
+                            uploaded += bytes[0]
+                            downloaded += bytes[1]
+                            retained = id
+                        }
+                    }
+                }
+                var owningID = 0L
                 fun publish(peer: GatewaySession, negotiated: String, id: Long) {
+                    owningID = id
                     mainExecutor.execute {
                         if (session == generation) {
                             policy.ready()
                             suite = negotiated
-                            currentIP = if (peer.alternate != null) peer.gateway else null
+                            currentIP = if (peer.temporary) peer.gateway else null
+                            if (since == 0L) since = SystemClock.elapsedRealtime()
                             association = id
-                            since = SystemClock.elapsedRealtime()
                             state = "active"
                         }
                     }
@@ -274,41 +318,56 @@ class FortisService : VpnService() {
                         // incumbent. Its original lease and write limits still apply.
                         candidate?.let { closeChannel(it) }
                         candidate = null
-                        old?.let { previous ->
-                            if (session == generation) runCatching { read(previous) }
+                        if (old == null || session != generation) throw failure
+                        null
+                    }
+                    var owner = if (ui == null) {
+                        // Resume polling both channels. A failed path change must
+                        // not block Switch until the incumbent's next renewal.
+                        val previous = checkNotNull(old)
+                        candidate = previous
+                        old = null
+                        previous
+                    } else {
+                        old?.let {
+                            // No two workers may read the same packet descriptor.
+                            send(it, 'H')
+                            // A path change can coincide with the one-shot N.
+                            val ack = read(it)
+                            check(ack == 'H'.code || (ack == 'N'.code && read(it) == 'H'.code))
+                            retainTotals(owningID)
                         }
-                        throw failure
-                    }
-                    old?.let {
-                        // No two workers may read the same packet descriptor.
-                        send(it, 'H')
-                        check(read(it) == 'H'.code)
-                    }
-                    check(session == generation)
-                    send(ui, 'G')
-                    val negotiated = when (read(ui)) {
-                        'A'.code -> "aes128"
-                        'C'.code -> "chacha"
-                        'L'.code -> {
-                            check(Provisioning.hasFixture(this@FortisService) && !target.temporary &&
-                                (target.gateway == "127.0.0.1" || (target.full && target.slot == 11)))
-                            "aegis128l"
+                        check(session == generation)
+                        send(ui, 'G')
+                        val negotiated = when (read(ui)) {
+                            'A'.code -> "aes128"
+                            'C'.code -> "chacha"
+                            'L'.code -> {
+                                check(Provisioning.hasFixture(this@FortisService) && !target.temporary &&
+                                    (target.gateway == "127.0.0.1" || (target.full && target.slot == 11)))
+                                "aegis128l"
+                            }
+                            else -> error("unknown suite")
                         }
-                        else -> error("unknown suite")
+                        check(read(ui) == 'R'.code)
+                        tried = emptySet()
+                        old?.let { closeChannel(it) }
+                        old = null
+                        publish(target, negotiated, id)
+                        ui
                     }
-                    check(read(ui) == 'R'.code)
-                    tried = emptySet()
-                    old?.let { closeChannel(it) }
-                    old = null
-                    publish(target, negotiated, id)
                     renewal = false
-                    var owner = ui
                     // One control thread serializes manual changes, renewal and recovery.
+                    var pathChanged = false
                     while (signal != null && session == generation) {
                         val watch = arrayOf(pollInput(owner.fileDescriptor), pollInput(signal.fileDescriptor))
                         check(Os.poll(watch, -1) > 0)
                         if (watch[0].revents.toInt() != 0) break
-                        check(read(signal) == 1)
+                        when (read(signal)) {
+                            2 -> { pathChanged = true; break }
+                            1 -> Unit
+                            else -> error("unknown control request")
+                        }
                         val item = pending ?: continue
                         var replacement: ParcelFileDescriptor? = null
                         var retiring = false
@@ -349,6 +408,7 @@ class FortisService : VpnService() {
                                     retiring = false
                                     throw failure
                                 }
+                                retainTotals(owningID)
                                 closeChannel(owner)
                                 owner = standby
                                 candidate = standby
@@ -362,7 +422,7 @@ class FortisService : VpnService() {
                             if (retiring) throw e
                         } finally { replacement?.let { closeChannel(it) } }
                     }
-                    if (read(owner) != 'N'.code) break
+                    if (!pathChanged && read(owner) != 'N'.code) break
                     renewal = true
                     if (!overlap) break
                     old = owner
@@ -395,6 +455,9 @@ class FortisService : VpnService() {
         request = null
         pending?.let { finishSwitch(it, false) }
         currentIP = null
+        since = 0L
+        uploaded = 0L
+        downloaded = 0L
         wake?.close()
         signals?.close()
         signals = null

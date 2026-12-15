@@ -4,6 +4,24 @@ import Testing
 @testable import Runner
 
 struct RunnerTests {
+  @Test func exhaustedPoolStillRequiresFreshReadiness() {
+    let d = GatewayDirectory(version: 1, serverTime: 100, nodes: [
+      .init(ipv4: "a", location: "London", vpnReady: false, lastSeen: 100, cpuPercent: 1),
+      .init(ipv4: "b", location: "London", vpnReady: true, lastSeen: 81, cpuPercent: nil, availableSlots: 0)])
+    let pool: Set<String> = ["a", "b"]
+    #expect(d.recovery(location: "London", allowed: pool, failed: pool, now: 100) == "b")
+    #expect(d.recovery(location: "London", allowed: pool, failed: pool, now: 101) == nil)
+  }
+
+  @Test func boundedInterfaceHint() {
+    #expect(TunnelPolicy.tunnelMTU(nil) == 1420)
+    #expect(TunnelPolicy.tunnelMTU(1500) == 1420)
+    #expect(TunnelPolicy.tunnelMTU(1492) == 1412)
+    #expect(TunnelPolicy.tunnelMTU(1400) == 1320)
+    #expect(TunnelPolicy.tunnelMTU(1280) == 1280)
+    #expect(TunnelPolicy.interfaceMTU(nil) == nil)
+  }
+
   @Test func candidateNeedsFreshExitProofBeforeAndAfterSwitch() throws {
     var step = ExitHandoff(target: "203.0.113.42", slot: 5)
     func reply(_ probe: ExitProbe, _ ip: String) -> Data {
@@ -44,7 +62,7 @@ struct RunnerTests {
     let pool: Set<String> = ["lost", "far", "stale", "unknown", "a", "b"]
     #expect(d.best(location: "London", allowed: pool, failed: ["lost"], now: 100) == "b")
     #expect(d.best(location: "London", allowed: pool, failed: ["lost", "b"], now: 100) == "a")
-    #expect(d.best(location: "London", allowed: pool, failed: ["lost", "a", "b"], now: 100) == nil)
+    #expect(d.best(location: "London", allowed: pool, failed: ["lost", "a", "b"], now: 100) == "unknown")
     #expect(d.best(location: "London", allowed: pool, failed: [], now: 150) == nil)
   }
 
@@ -191,6 +209,9 @@ extension RunnerTests {
       return true
     }
     #expect(deliveries == 1)
+    let saturated = try PacketBridge.send(Array(repeating: v4, count: 1024),
+      families: Array(repeating: ipv4, count: 1024), dual: false, to: pair[0])
+    #expect(saturated > 0 && saturated < 1024)
     try PacketBridge.send([v4], families: [ipv4], dual: false, to: pair[1])
     try PacketBridge.receive(from: pair[0], dual: false, ready: false) { _, _ in
       Issue.record("Packet delivered before authenticated startup")

@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GatewayDirectoryTest {
+    @Test fun exhaustedPoolNeverFallsBackToAnUnhealthyPeer() {
+        val json = """{"version":1,"serverTime":100,"nodes":[
+            {"ipv4":"a","location":"London","vpnReady":false,"lastSeen":100},
+            {"ipv4":"b","location":"London","vpnReady":true,"availableSlots":0,"lastSeen":81}
+        ]}"""
+        val peers = setOf("a","b")
+        assertEquals("b", GatewayDirectory.recovery(json, "London", peers, peers, 100))
+        assertNull(GatewayDirectory.recovery(json, "London", peers, peers, 101))
+    }
+
     @Test fun avoidSustainedLoadDuringRecovery() {
         val raw = """{"version":1,"serverTime":100,"nodes":[
             {"ipv4":"a","location":"London","vpnReady":true,"lastSeen":100,"cpuPercent":35,"sustainedLoad":true},
@@ -12,6 +22,18 @@ class GatewayDirectoryTest {
         val peers = setOf("a","b")
         assertEquals("b", GatewayDirectory.best(raw, "London", peers, emptySet(), 100))
         assertEquals("a", GatewayDirectory.best(raw, "London", peers, setOf("b"), 100))
+    }
+
+    @Test fun missingSampleCanRescueButCannotOutrankMeasuredPeer() {
+        val raw = """{"version":1,"serverTime":100,"nodes":[
+            {"ipv4":"a","location":"London","vpnReady":true,"lastSeen":100},
+            {"ipv4":"b","location":"London","vpnReady":true,"lastSeen":99,"cpuPercent":90},
+            {"ipv4":"c","location":"London","vpnReady":true,"lastSeen":100,"cpuPercent":"bad"}
+        ]}"""
+        val peers = setOf("a","b","c")
+        assertEquals("b", GatewayDirectory.best(raw, "London", peers, emptySet(), 100))
+        assertEquals("a", GatewayDirectory.best(raw, "London", peers, setOf("b"), 100))
+        assertNull(GatewayDirectory.best(raw, "London", peers, setOf("a","b"), 100))
     }
 
     @Test fun chooseFreshAuthorizedPeer() {

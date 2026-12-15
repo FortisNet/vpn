@@ -30,6 +30,20 @@ final class TunnelManager {
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    if call.method == "gateways" {
+      work.async {
+        do {
+          guard try Identity.hasCurrent() else {
+            DispatchQueue.main.async { result(nil) }
+            return
+          }
+          let profile = try Identity.current().0
+          let peers = [profile.gateway] + (profile.backups ?? [:]).keys.sorted()
+          DispatchQueue.main.async { result(peers) }
+        } catch { DispatchQueue.main.async { result([String]()) } }
+      }
+      return
+    }
     guard ["switch", "status", "enroll", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return

@@ -261,7 +261,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     final next = servers
         .expand(
           (s) => [
-            90 - s.age,
+            s.lifetime - s.age,
             if (s.cpuPercent != null && s.age + elapsed < 30) 30 - s.age,
           ],
         )
@@ -269,7 +269,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     expiry = Timer(Duration(seconds: next - elapsed), () {
       if (!mounted) return;
       setState(() {
-        final remaining = servers.where((s) => 90 - s.age > next).toList();
+        final remaining = servers
+            .where((s) => s.lifetime - s.age > next)
+            .toList();
         if (remaining.isEmpty) {
           fresh = false;
           clientIp = null;

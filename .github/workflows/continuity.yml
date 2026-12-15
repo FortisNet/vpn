@@ -1,0 +1,72 @@
+name: VPN continuity
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mobile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      FLUTTER_REV: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+    defaults:
+      run:
+        working-directory: vpn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: vpn
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FortisNet/node
+          ref: 0fc8ab98403b5d36af114de61888a557e682f203
+          path: node
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FortisNet/node-os
+          ref: 7ea4ded2ffd3cf5861a95ba93863aab72245317e
+          path: node-os
+          sparse-checkout: tools/fortiswire
+          persist-credentials: false
+      - name: Prepare Flutter and native dependencies
+        run: |
+          git clone -q --depth=1 -b 3.50.1 https://github.com/flutter/flutter.git ../flutter
+          test "$(git -C ../flutter rev-parse HEAD)" = "$FLUTTER_REV"
+          echo "$GITHUB_WORKSPACE/flutter/bin" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = macOS ]; then
+            echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+            echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig" >> "$GITHUB_ENV"
+          fi
+          ../flutter/bin/flutter pub get --enforce-lockfile
+      - name: Analyze and test Flutter
+        run: |
+          flutter analyze --no-pub
+          flutter test --no-pub -r expanded
+      - name: Run native FFI cases skipped by standalone Flutter
+        if: runner.os == 'macOS'
+        run: sh tool/test-native.sh
+      - name: Apple packet tunnel and signing
+        if: runner.os == 'macOS'
+        run: |
+          sh tool/test-ios-wire.sh
+          sh tool/build-ios-wire.sh
+          flutter build ios --simulator --debug --no-pub
+          device=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$device" -only-testing:RunnerTests CODE_SIGNING_ALLOWED=NO
+      - name: Android transport, ARM64 artifact and Kotlin tests
+        if: runner.os == 'Linux'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
+          sh tool/build-android-wire.sh
+          flutter build appbundle --release --no-pub --target-platform android-arm64
+          python3 -B tool/check-android-release.py
+          (cd android && ./gradlew :app:testDebugUnitTest)
