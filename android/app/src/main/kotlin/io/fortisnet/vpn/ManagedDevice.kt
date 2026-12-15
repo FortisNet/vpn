@@ -67,11 +67,7 @@ internal class ManagedDevice(private val context: Context) {
         listOf(profile.gateway) + profile.backups.keys
     }
 
-    fun enroll(input: Any?) = synchronized(lock) {
-        val manual = (input as? String)?.let { AppInvite.parse(it) }
-        val pin = (input as? Map<*, *>)?.get("issuer") as? String
-        require(manual != null || (pin != null && Base64.getDecoder().decode(pin).size == 91))
-        check(!present() && !Provisioning.hasFixture(context))
+    private fun ensureSigningKey() {
         if (!store.containsAlias(SIGN)) {
             val spec = KeyGenParameterSpec.Builder(SIGN, KeyProperties.PURPOSE_SIGN)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
@@ -79,6 +75,50 @@ internal class ManagedDevice(private val context: Context) {
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
                 .apply { initialize(spec) }.generateKeyPair()
         }
+    }
+
+    private val accountMarker get() = File(context.noBackupFilesDir, "account.v1")
+
+    private fun signed(message: String): Map<String, String> {
+        val keys = pair()
+        val signature = java.security.Signature.getInstance("SHA256withECDSA").run {
+            initSign(keys.private)
+            update(message.toByteArray())
+            sign()
+        }
+        val encoder = Base64.getEncoder()
+        return mapOf("device" to encoder.encodeToString(keys.public.encoded),
+            "proof" to encoder.encodeToString(signature))
+    }
+
+    fun accountProof(challenge: String): Map<String, String> = synchronized(lock) {
+        require(challenge.matches(Regex("[A-Za-z0-9_-]{43}")))
+        ensureSigningKey()
+        signed("FortisNet device v1\n$challenge")
+    }
+
+    fun activateAccount() = synchronized(lock) {
+        accountMarker.writeText("1")
+    }
+
+    private fun lease(peer: String) {
+        val nonce = java.util.UUID.randomUUID().toString().replace("-", "")
+        val stamp = System.currentTimeMillis() / 1000
+        val body = JsonObject().apply {
+            signed("FortisWire lease v1\n$peer\n$stamp\n$nonce").forEach { (k, v) -> addProperty(k, v) }
+            addProperty("gateway", peer)
+            addProperty("stamp", stamp)
+            addProperty("nonce", nonce)
+        }
+        post(body.toString().toByteArray(), true, 1024, "lease")
+    }
+
+    fun enroll(input: Any?) = synchronized(lock) {
+        val manual = (input as? String)?.let { AppInvite.parse(it) }
+        val pin = (input as? Map<*, *>)?.get("issuer") as? String
+        require(manual != null || (pin != null && Base64.getDecoder().decode(pin).size == 91))
+        check(!present() && !Provisioning.hasFixture(context))
+        ensureSigningKey()
         if (!store.containsAlias(MAC)) {
             val spec = KeyGenParameterSpec.Builder(MAC, KeyProperties.PURPOSE_SIGN).setKeySize(256).build()
             KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
@@ -96,6 +136,7 @@ internal class ManagedDevice(private val context: Context) {
     }
 
     fun forget() = synchronized(lock) {
+        accountMarker.delete()
         store.deleteEntry(SIGN)
         store.deleteEntry(MAC)
         file.delete()
@@ -115,6 +156,7 @@ internal class ManagedDevice(private val context: Context) {
             }
         }
         val pair = pair()
+        if (accountMarker.exists()) lease(peer)
         val material = SigningMaterial(pair.public.encoded.copyOfRange(26, 91), pair.private)
         val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "fw-").toFile()
         try {
@@ -176,8 +218,12 @@ internal class ManagedDevice(private val context: Context) {
         }) as HttpsURLConnection
     }
 
-    private fun post(body: ByteArray, renewing: Boolean, limit: Int): String {
-        val url = URL("https://${AppInvite.host}/api/enroll")
+    private fun post(body: ByteArray, renewing: Boolean, limit: Int, path: String = "enroll"): String {
+        val url = when (path) {
+            "enroll" -> URL("https://${AppInvite.host}/api/enroll")
+            "lease" -> URL("https://${AppInvite.host}/api/lease")
+            else -> error("Unsupported device endpoint")
+        }
         val connection = open(url, renewing)
         try {
             connection.apply {
@@ -186,7 +232,7 @@ internal class ManagedDevice(private val context: Context) {
                 instanceFollowRedirects = false
                 useCaches = false
                 connectTimeout = 8000
-                readTimeout = 50000
+                readTimeout = if (path == "lease") 10000 else 50000
                 setRequestProperty("Content-Type", "application/json")
                 setFixedLengthStreamingMode(body.size)
             }

@@ -200,7 +200,9 @@ extension RunnerTests {
     }
     let v4 = Data(repeating: 0x45, count: 1420), v6 = Data(repeating: 0x60, count: 80)
     let ipv4 = NSNumber(value: AF_INET), ipv6 = NSNumber(value: AF_INET6)
-    try PacketBridge.send([v4, v6, v4, v6], families: [ipv4, ipv4, ipv6, ipv6], dual: true, to: pair[0])
+    var uploaded: UInt64 = 0
+    try PacketBridge.send([v4, v6, v4, v6], families: [ipv4, ipv4, ipv6, ipv6], dual: true, to: pair[0], uploaded: &uploaded)
+    #expect(uploaded == UInt64(v4.count + v6.count))
     var deliveries = 0
     try PacketBridge.receive(from: pair[1], dual: true, ready: true) { packets, families in
       deliveries += 1

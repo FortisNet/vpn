@@ -18,7 +18,11 @@ class MacTunnel {
     try {
       return await _channel.invokeMethod<String>(
             method,
-            gateway == null ? null : {'gateway': gateway},
+            method == 'status'
+                ? {'traffic': true}
+                : gateway == null
+                ? null
+                : {'gateway': gateway},
           ) ??
           'unknown';
     } on PlatformException {

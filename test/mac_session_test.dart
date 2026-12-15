@@ -1,3 +1,7 @@
+import 'package:fortis_vpn/desktop_tray.dart';
+import 'package:fortis_vpn/network_globe.dart';
+import 'package:fortis_vpn/traffic_chart.dart';
+
 import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
@@ -8,6 +12,19 @@ import 'package:fortis_vpn/Service/directory.dart';
 import 'package:fortis_vpn/Service/mac_session.dart';
 import 'package:fortis_vpn/discovery_dashboard.dart';
 import 'package:material_ui/material_ui.dart';
+
+class RecordingTray implements DesktopTray {
+  late TraySnapshot snapshot;
+  @override
+  Future<void> start(TrayConnectionAction action) async {}
+  @override
+  Future<void> update(TraySnapshot value) async {
+    snapshot = value;
+  }
+
+  @override
+  void dispose() {}
+}
 
 class FakeWorker extends MacTunnel {
   String? peer;
@@ -40,6 +57,70 @@ class FakeWorker extends MacTunnel {
 void main() {
   const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
   const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
+  testWidgets(
+    'live globe and active gateway metrics reset on switch and disconnect',
+    (t) async {
+      const london = RegisteredNode(
+        'lon',
+        'London, UK',
+        '198.51.100.1',
+        3,
+        true,
+        false,
+        27,
+      );
+      final tray = RecordingTray();
+      final fake = FakeWorker()..reply = 'connected ${london.ip} 0 0 0';
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: fake,
+            tray: tray,
+            fetch: () async => DirectorySnapshot(london.ip, [london, two]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(
+        t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected?.id,
+        'lon',
+      );
+      expect(find.text('27%'), findsOneWidget);
+      fake.reply = 'connected ${london.ip} 5000000000 5000000 2500000';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.text('8.00 Mbps'), findsOneWidget);
+      expect(find.text('4.00 Mbps'), findsOneWidget);
+      expect(tray.snapshot.nodeLocation, london.location);
+      expect(tray.snapshot.nodeIp, london.ip);
+      expect(tray.snapshot.chartPayload, {
+        'download': '8.00 Mbps',
+        'upload': '4.00 Mbps',
+        'cpu': '27%',
+        'points': [
+          [1.0, 1.0, 0.5],
+        ],
+      });
+      fake.reply = 'connected ${two.ip} 10000000000 6000000 3500000';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.text('27%'), findsNothing);
+      expect(tray.snapshot.nodeIp, two.ip);
+      expect(tray.snapshot.chartPayload?['points'], isEmpty);
+      expect(tray.snapshot.chartPayload?['cpu'], '—');
+      expect(
+        t.widget<TrafficChart>(find.byType(TrafficChart)).samples,
+        isEmpty,
+      );
+      fake.reply = 'disconnected';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.byType(TrafficChart), findsNothing);
+      expect(tray.snapshot.chartPayload, isNull);
+      expect(find.byType(NetworkGlobe), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   for (final outcome in ['switched', 'switchFailed', 'cancel']) {
     testWidgets('manual switch keeps Disconnect usable: $outcome', (t) async {
       const b = RegisteredNode('b', 'London', '198.51.100.3', 1, true);

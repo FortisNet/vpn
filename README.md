@@ -136,3 +136,7 @@ The [iOS guide](ios/README.md) covers signing, enrollment and native builds.
 
 [FortisNet](https://fortisnet.io) · [Blockchain](https://blockchain.fortisnet.io/) ·
 [XFN](https://token.fortisnet.io) · [Wallet](https://wallet.fortisnet.io)
+
+## Shared account
+
+See [FortisNet Account](docs/account.md) for opt-in sign-in, device activation and subscription tests.

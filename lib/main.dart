@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'account.dart';
 import 'android_lab.dart';
 import 'ios_vpn.dart';
 
@@ -17,8 +18,8 @@ import 'link_dashboard.dart';
 import 'network_globe.dart';
 import 'palette.dart';
 
-void main() => runApp(
-  Platform.isIOS
+void main() {
+  final app = Platform.isIOS
       ? const IosVpnApp()
       : Platform.isAndroid
       ? const AndroidLab()
@@ -31,8 +32,13 @@ void main() => runApp(
           controlPath: kDebugMode
               ? const String.fromEnvironment('FORTISWIRE_CONTROL')
               : '',
-        ),
-);
+        );
+  runApp(
+    accountEnabled && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)
+        ? AccountGate(child: app)
+        : app,
+  );
+}
 
 class FortisVpnApp extends StatelessWidget {
   const FortisVpnApp({

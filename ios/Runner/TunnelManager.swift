@@ -30,6 +30,20 @@ final class TunnelManager {
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    if call.method == "accountProof" || call.method == "activateAccount" {
+      work.async {
+        do {
+          if call.method == "activateAccount" {
+            try Identity.activateAccount()
+            DispatchQueue.main.async { result("ok") }
+          } else {
+            let proof = try Identity.accountProof(call.arguments as? String ?? "")
+            DispatchQueue.main.async { result(proof) }
+          }
+        } catch { DispatchQueue.main.async { result(FlutterError(code: "key", message: nil, details: nil)) } }
+      }
+      return
+    }
     if call.method == "gateways" {
       work.async {
         do {
@@ -103,7 +117,12 @@ final class TunnelManager {
               guard !answered else { return }
               answered = true
               if let data, let ip = String(data: data, encoding: .utf8), !ip.isEmpty {
+                #if os(macOS)
+                let metrics = (call.arguments as? [String: Any])?["traffic"] as? Bool == true
+                finish("connected " + (metrics ? ip : String(ip.prefix { $0 != " " })))
+                #else
                 finish("connected " + ip)
+                #endif
               } else { finish("recovering " + address) }
             }
           }

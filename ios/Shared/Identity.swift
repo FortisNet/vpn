@@ -202,6 +202,39 @@ enum Identity {
     }
   }
 
+  private static func signed(_ message: String, _ key: SecKey) throws -> [String: String] {
+    let device = try P256.Signing.PublicKey(x963Representation: point(key)).derRepresentation
+    guard let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256,
+                                               Data(message.utf8) as CFData, nil) else { throw WireError.key }
+    return ["device": device.base64EncodedString(), "proof": (signature as Data).base64EncodedString()]
+  }
+
+  static func accountProof(_ challenge: String) throws -> [String: String] {
+    guard challenge.utf8.count == 43,
+          challenge.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { throw WireError.key }
+    var result = try signed("FortisNet device v1\n" + challenge, key(create: true))
+    if let installed: Installed = try? load("current") {
+      result["installed"] = String(decoding: try JSONEncoder().encode(installed.signed), as: UTF8.self)
+    }
+    return result
+  }
+
+  static func activateAccount() throws {
+    try save(point(key()), as: "account")
+  }
+
+  static func lease(_ key: SecKey, _ gateway: String) async throws {
+    guard let registered: Data = try? load("account"), registered == (try point(key)) else { return }
+    let nonce = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    let stamp = Int(Date().timeIntervalSince1970)
+    var body: [String: Any] = try signed("FortisWire lease v1\n\(gateway)\n\(stamp)\n\(nonce)", key)
+    body["gateway"] = gateway
+    body["nonce"] = nonce
+    body["stamp"] = stamp
+    _ = try await DeviceExchange.post(JSONSerialization.data(withJSONObject: body), limit: 1024,
+                                       url: URL(string: "https://vpn.fortisnet.io/api/lease")!)
+  }
+
   static func matchesIssuer(_ pin: String) throws -> Bool {
     let stored: Installed = try load("current")
     return stored.invitation.issuer == Data(base64Encoded: pin)
@@ -360,8 +393,8 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     return try validated(data, invite, Identity.point(key))
   }
 
-  static func post(_ body: Data, limit: Int) async throws -> Data {
-    var request = URLRequest(url: endpoint)
+  static func post(_ body: Data, limit: Int, url: URL = endpoint) async throws -> Data {
+    var request = URLRequest(url: url)
     request.httpMethod = "POST"
     request.httpBody = body
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -369,13 +402,13 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.urlCache = nil
-    config.timeoutIntervalForRequest = 50
-    config.timeoutIntervalForResource = 55
+    config.timeoutIntervalForRequest = url == endpoint ? 50 : 10
+    config.timeoutIntervalForResource = url == endpoint ? 55 : 12
     let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     let (bytes, response) = try await session.bytes(for: request)
     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-          http.url == endpoint, http.mimeType == "application/json" else { throw WireError.transport }
+          http.url == url, http.mimeType == "application/json" else { throw WireError.transport }
     var data = Data()
     for try await byte in bytes {
       guard data.count < limit else { throw WireError.profile }

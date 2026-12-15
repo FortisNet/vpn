@@ -1,0 +1,199 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'palette.dart';
+
+typedef Rate = ({double down, double up, int time});
+
+/// One minute of inner IP throughput. Never bridge a gap or a counter reset.
+class TrafficHistory {
+  final samples = <Rate>[];
+  int? _time;
+  int _down = 0, _up = 0;
+
+  void clear() {
+    samples.clear();
+    _time = null;
+  }
+
+  void update(List<String> fields) {
+    if (fields.length != 3) return clear();
+    final time = int.tryParse(fields[0]);
+    final down = int.tryParse(fields[1]);
+    final up = int.tryParse(fields[2]);
+    if (time == null ||
+        down == null ||
+        up == null ||
+        time < 0 ||
+        down < 0 ||
+        up < 0) {
+      return clear();
+    }
+    final elapsed = time - (_time ?? time);
+    if (elapsed <= 0 || elapsed > 15000000000 || down < _down || up < _up) {
+      clear();
+    } else {
+      if (elapsed < 500000000) return;
+      final scale = 8e9 / elapsed;
+      samples.removeWhere((r) => time - r.time > 60000000000);
+      samples.add((
+        down: (down - _down) * scale,
+        up: (up - _up) * scale,
+        time: time,
+      ));
+    }
+    _time = time;
+    _up = up;
+    _down = down;
+  }
+}
+
+String formatRate(double? n) {
+  if (n == null) return '—';
+  if (n >= 1e9) return '${(n / 1e9).toStringAsFixed(2)} Gbps';
+  if (n >= 1e6) return '${(n / 1e6).toStringAsFixed(2)} Mbps';
+  return '${(n / 1e3).toStringAsFixed(1)} kbps';
+}
+
+const _blue = Color(0xff94baff);
+
+class TrafficChart extends StatelessWidget {
+  const TrafficChart(this.samples, this.cpu, {super.key});
+  final List<Rate> samples;
+  final int? cpu;
+  @override
+  Widget build(BuildContext context) {
+    final newest = samples.lastOrNull;
+    Widget metric(String title, String value, Color color) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: TextStyle(color: color, fontSize: 12)),
+          FittedBox(
+            child: Text(
+              value,
+              style: const TextStyle(
+                color: Palette.text,
+                fontWeight: FontWeight.w600,
+                fontSize: 16,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      decoration: BoxDecoration(
+        color: Palette.surface,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              metric('↓ Download', formatRate(newest?.down), Palette.accent),
+              metric('↑ Upload', formatRate(newest?.up), _blue),
+              metric(
+                'Node CPU',
+                cpu == null ? 'Unavailable' : '$cpu%',
+                Palette.secondary,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 56,
+            child: newest == null
+                ? const Center(
+                    child: Text(
+                      'Waiting for traffic samples…',
+                      style: TextStyle(color: Palette.secondary, fontSize: 12),
+                    ),
+                  )
+                : CustomPaint(painter: _Plot(List.of(samples))),
+          ),
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '60s ago',
+                style: TextStyle(fontSize: 11, color: Palette.secondary),
+              ),
+              Text(
+                'Now',
+                style: TextStyle(fontSize: 11, color: Palette.secondary),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// Shared, unit-square coordinates for the Flutter and macOS renderers.
+typedef TrafficPoint = ({double x, double down, double up});
+List<TrafficPoint> trafficPoints(List<Rate> data) {
+  final peak = data.fold<double>(
+    1,
+    (p, r) => math.max(p, math.max(r.down, r.up)),
+  );
+  return [
+    for (final r in data)
+      (
+        x: 1 - (data.last.time - r.time) / 6e10,
+        down: r.down / peak,
+        up: r.up / peak,
+      ),
+  ];
+}
+
+class _Plot extends CustomPainter {
+  _Plot(this.data);
+  final List<Rate> data;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final points = trafficPoints(data);
+    for (var i = 0; i <= 2; i++) {
+      final y = 2 + (size.height - 4) * i / 2;
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y),
+        Paint()..color = Palette.line,
+      );
+    }
+    void draw(Color color, double Function(TrafficPoint) value) {
+      final path = Path();
+      late Offset last;
+      for (final r in points) {
+        last = Offset(
+          (size.width - 6) * r.x + 3,
+          size.height - 2 - (size.height - 4) * value(r),
+        );
+        if (r == points.first) {
+          path.moveTo(last.dx, last.dy);
+        } else {
+          path.lineTo(last.dx, last.dy);
+        }
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..strokeJoin = StrokeJoin.round,
+      );
+      canvas.drawCircle(last, 2.5, Paint()..color = color);
+    }
+
+    draw(Palette.accent, (r) => r.down);
+    draw(_blue, (r) => r.up);
+  }
+
+  @override
+  bool shouldRepaint(_Plot old) => true;
+}

@@ -36,7 +36,7 @@ def check(bundle):
                 'expected unsigned input')
         prefix = 'base/lib/arm64-v8a/'
         libs = {n for n in names if '/lib/' in n and n.endswith('.so')}
-        require(libs == {prefix + n for n in ('libapp.so', 'libflutter.so', 'libfortis_client.so')},
+        require(libs == {prefix + n for n in ('libapp.so', 'libflutter.so', 'libfortis_client.so', 'libdartjni.so')},
                 f'unexpected native libraries: {sorted(libs)}')
         for name in libs:
             check_elf(archive.read(name), name)
@@ -49,7 +49,7 @@ def check(bundle):
         dex = b''.join(archive.read(n) for n in names if n.endswith('.dex'))
         for marker in (b'fortiswire.managed.mac.v1', b'fortiswire.managed.sign.v1',
                        b'Lio/fortisnet/vpn/SigningMaterial;', b'Lio/fortisnet/vpn/FortisService;',
-                       b'https://vpn.fortisnet.io/api/enroll', b'\x04sign\x00'):
+                       b'https://vpn.fortisnet.io/api/enroll', b'https://vpn.fortisnet.io/api/lease', b'\x04sign\x00'):
             require(marker in dex, f'missing {marker!r}')
         require(b'fortiswire.lab' not in dex and b'london-aegis' not in dex, 'emulator fixture in release')
         manifest = archive.read('base/manifest/AndroidManifest.xml')

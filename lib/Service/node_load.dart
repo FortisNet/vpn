@@ -1,3 +1,4 @@
+import 'vpn_service.dart';
 import 'directory.dart';
 import 'preview_vpn_service.dart';
 
@@ -60,4 +61,21 @@ RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
       return age != 0 ? age : a.id.compareTo(b.id);
     });
   return candidates.firstOrNull;
+}
+
+VpnNode? directoryMarker(RegisteredNode s) {
+  final city = s.location.split(',').first.trim().toLowerCase();
+  final geo = previewLocations
+      .where((p) => p.city.toLowerCase() == city && p.country == s.country)
+      .firstOrNull;
+  if (geo == null) return null;
+  return VpnNode(
+    id: s.id,
+    country: geo.country,
+    countryCode: geo.countryCode,
+    city: geo.city,
+    latitude: geo.latitude,
+    longitude: geo.longitude,
+    latencyMs: 0,
+  );
 }
