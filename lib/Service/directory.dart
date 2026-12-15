@@ -8,14 +8,16 @@ class RegisteredNode {
   final String ip;
   final int age;
   final bool vpnReady;
+  final bool probeEnabled;
 
   const RegisteredNode(
     this.id,
     this.location,
     this.ip,
     this.age,
-    this.vpnReady,
-  );
+    this.vpnReady, [
+    this.probeEnabled = false,
+  ]);
 }
 
 class DirectorySnapshot {
@@ -66,6 +68,7 @@ class DirectorySnapshot {
             ip,
             age < 0 ? 0 : age,
             entry['vpnReady'] as bool,
+            entry['probeEnabled'] == true,
           ),
         );
       }
