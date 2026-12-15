@@ -57,7 +57,7 @@ jobs:
       - name: Android transport, ARM64 artifact and Kotlin tests
         if: runner.os == 'Linux'
         run: |
-          sdkmanager --install 'ndk;28.2.13676358'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
           sh tool/build-android-wire.sh
           flutter build appbundle --release --no-pub --target-platform android-arm64
           python3 -B tool/check-android-release.py
