@@ -41,7 +41,10 @@ def check(bundle):
         for name in libs:
             check_elf(archive.read(name), name)
         client = archive.read(prefix + 'libfortis_client.so')
-        require(b'EXPORTER-FortisWire-' not in client and b'AEGIS-128L' not in client,
+        require(b'EXPORTER-FortisWire-Gateway-AEGIS-128L-v1' in client,
+                'missing managed gateway record profile')
+        require(b'EXPORTER-FortisWire-London-' not in client and
+                b'EXPORTER-FortisWire-loopback-' not in client,
                 'experimental AEGIS data transport in release')
         for method in (b'transferWithAdapter', b'traffic'):
             require(b'Java_io_fortisnet_vpn_FortisService_' + method + b'\0' in client,

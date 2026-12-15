@@ -21,8 +21,20 @@ if test ! -e openssl-3.5.10/.built; then
    make -sj4 build_libs
    touch .built)
 fi
+aegis=$(sh "$protocol/scripts/fetch-aegis.sh")
+sdk=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+export PATH="$sdk/cmake/3.22.1/bin:$PATH"
+cpu="$ANDROID_NDK_ROOT/sources/android/cpufeatures"
+mkdir -p aegis-src
+tar xzf "$aegis" -C aegis-src --strip-components=1
+aarch64-linux-android26-clang -O2 -fPIC -c "$cpu/cpu-features.c" -o cpu-features.o
+cmake -S aegis-src -B aegis -G Ninja -DCMAKE_C_FLAGS="-I$cpu" \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF
+cmake --build aegis -j4
 out="$root/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$out"
 aarch64-linux-android26-clang++ -std=c++20 -O2 -ffunction-sections -fdata-sections -fPIC -shared -static-libstdc++ -fvisibility=hidden \
-  -I"$protocol/vpn/include" -I"$root/native" -Iopenssl-3.5.10/include "$root/android/app/src/main/cpp/wire.cpp" \
-  -Lopenssl-3.5.10 -lssl -lcrypto -llog -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined -o "$out/libfortis_client.so"
+  -DFW_AEGIS_MANAGED -Iaegis-src/src/include -I"$protocol/vpn/include" -I"$root/native" -Iopenssl-3.5.10/include "$root/android/app/src/main/cpp/wire.cpp" \
+  aegis/libaegis.a cpu-features.o -Lopenssl-3.5.10 -lssl -lcrypto -llog -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384,--no-undefined -o "$out/libfortis_client.so"

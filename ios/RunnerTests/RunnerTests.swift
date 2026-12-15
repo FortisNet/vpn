@@ -104,7 +104,7 @@ struct RunnerTests {
 
 extension RunnerTests {
   @Test func authenticationOrder() throws {
-    for suite: UInt8 in [65, 67] {
+    for suite: UInt8 in [65, 67, 75] {
       var gate = TunnelPolicy(slot: 1)
       #expect(throws: WireError.self) { _ = try gate.receive(82) }
       let results = try [80, 1, 0, 82, 78].enumerated().map { index, value in

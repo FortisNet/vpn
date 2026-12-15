@@ -55,7 +55,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 if test "$1" = --london-udp; then
-  sh "$app/tool/build-aegis-emulator.sh" "$tmp" london
+  if test -n "${FW_LONDON_GUEST_DIR:-}"; then
+    cp "$app/build/app/outputs/flutter-apk/app-debug.apk" "$tmp/test.apk"
+    unzip -p "$tmp/test.apk" lib/arm64-v8a/libfortis_client.so >"$tmp/client.so"
+    grep -aFq EXPORTER-FortisWire-Gateway-AEGIS-128L-v1 "$tmp/client.so"
+    if grep -aFq EXPORTER-FortisWire-London "$tmp/client.so"; then exit 1; fi
+  else
+    sh "$app/tool/build-aegis-emulator.sh" "$tmp" london
+  fi
 elif test "$1" = --aegis; then
   sh "$app/tool/build-aegis-emulator.sh" "$tmp"
 fi

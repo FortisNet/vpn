@@ -18,5 +18,6 @@ for sdk in iphoneos iphonesimulator; do
      make -sj6 build_libs
      touch .built-3.5.10)
   fi
+  sh tool/build-apple-aegis.sh "$dst" "$sdk" "$triple"
   test -s "$dst/libssl.a" && test -s "$dst/libcrypto.a" || exit 1
 done

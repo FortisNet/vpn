@@ -13,7 +13,7 @@ struct TunnelPolicy {
     case (.slot, _) where Int(byte) == slot && (1...32).contains(slot):
       stage = .suite
       return .grant
-    case (.suite, 65), (.suite, 67): stage = .ready // A or C
+    case (.suite, 65), (.suite, 67), (.suite, 75): stage = .ready // AES, ChaCha or gateway AEGIS
     case (.ready, 82): // R
       stage = .active
       return .activate

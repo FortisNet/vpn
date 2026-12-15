@@ -205,6 +205,17 @@ void main() {
     expect(probes, 2);
   });
 
+  testWidgets('gateway AEGIS requires an independent HTTPS check', (
+    tester,
+  ) async {
+    status = 'active/1/gatewayAegis128l';
+    await tester.pumpWidget(AndroidLab(probe: () async => false));
+    await tester.pumpAndSettle();
+    expect(find.text('AEGIS-128L'), findsOneWidget);
+    expect(find.text('Retry HTTPS check'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsNothing);
+  });
+
   testWidgets('lab AEGIS status still requires an independent HTTPS check', (
     tester,
   ) async {

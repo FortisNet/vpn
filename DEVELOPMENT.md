@@ -249,3 +249,17 @@ The launcher changes only the disposable emulator’s network settings. It sets 
 The second app uses ordinary sockets. It checks a fresh HTTPS exit, sends a DNS query to 1.1.1.1 and attempts IPv6 TCP to Cloudflare. During a 15-second drop restricted to the temporary gateway it requires both DNS and HTTPS timeouts. Afterward it requires recovery to the London address and a working DNS response. During switching and interruption, the emulator capture must contain tunnel packets and zero direct packets to the probe address on ports 53 or 443 or to global IPv6 destinations in 2000::/3. These checks do not inspect every resolver, protocol or application. The capture is deleted with the disposable AVD.
 
 The following hour uses a fresh HTTPS request after each 20-second wait. Each first-attempt timeout or connection error is recorded as an interruption. An unsuccessful immediate retry, missing default VPN, changed VPN ID, wrong exit or invalid route fails the test. Inspect the interruption count even when the command succeeds. The log counts fresh server admissions. They include reconnects and cannot by themselves distinguish a scheduled rekey from recovery. The fixture uses a one-day certificate.
+
+## Managed kernel gateway verification
+
+The Android and Apple native clients advertise the managed AEGIS-128L profile on eligible hardware. The gateway must have the corresponding driver and worker. DTLS authenticates the peer before the gateway hands off each epoch. The server kernel handles UDP record protection. Client cryptography stays in the native adapter. A failed handoff after negotiation terminates that connection. Older peers can still connect over DTLS.
+
+For an approved London test, stage the [disposable guest](../node-os/tools/fortiswire/kernel-lab/README.md#london-internet-exit) first. Use the dedicated FortisLab emulator. Build the ordinary debug APK and probe, then set FW_LONDON_GUEST_DIR to the exact temporary directory on the host and run the launcher from this checkout.
+
+```sh
+flutter build apk --debug
+(cd android && ./gradlew :probe:assembleDebug)
+FW_LONDON_GUEST_DIR="$remote_guest_dir" sh tool/fortiswire-android.sh --london-udp "$work/london"
+```
+
+The executable must match /gateway inside the guest. The launcher checks for the managed exporter and excludes the strict London exporter. It creates a temporary test identity. Require three connected HTTPS checks showing 138.68.172.190, both kernel record directions in the gateway log, restoration of the baseline address after Disconnect and verified endpoint cleanup. The December 2026 run passed these checks on the Android emulator. Physical Apple and Android devices, long-lived sessions and leak testing remain release gates.

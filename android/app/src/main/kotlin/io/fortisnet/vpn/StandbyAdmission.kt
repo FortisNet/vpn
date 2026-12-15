@@ -43,6 +43,7 @@ internal class StandbyAdmission(
         val cipher = when (take()) {
             'A'.code -> "aes128"
             'C'.code -> "chacha"
+            'K'.code -> "gatewayAegis128l"
             else -> error("unknown suite")
         }
         check(take() == 'R'.code)

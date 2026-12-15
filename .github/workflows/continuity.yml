@@ -27,13 +27,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/fortiswire
-          ref: aaddfc177cc8715f8cd8aa3cb4c33a689a8b68ba
+          ref: 8ec2a81bdfbb7c24c9143114be91f85583691696
           path: fortiswire
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/node-os
-          ref: 6f83174b4359ec39e362147ebc1f51506612d7a8
+          ref: 72f0f351971b9903357b32a0b1fcfa04afd51b3c
           path: node-os
           sparse-checkout: tools/fortiswire
           persist-credentials: false
@@ -70,7 +70,7 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           java -version
           flutter config --jdk-dir="$JAVA_HOME"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'cmake;3.22.1'
           sh tool/build-android-wire.sh
           flutter build appbundle --release --no-pub --target-platform android-arm64
           python3 -B tool/check-android-release.py

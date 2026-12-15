@@ -482,6 +482,7 @@
 				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
@@ -498,6 +499,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libssl.a",
+					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libaegis.a",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libcrypto.a",
 					"-lc++",
 				);
@@ -653,6 +655,7 @@
 				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
@@ -669,6 +672,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libssl.a",
+					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libaegis.a",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libcrypto.a",
 					"-lc++",
 				);
@@ -855,6 +859,7 @@
 				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
@@ -871,6 +876,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libssl.a",
+					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libaegis.a",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/libcrypto.a",
 					"-lc++",
 				);

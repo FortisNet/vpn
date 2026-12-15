@@ -822,6 +822,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../native",
@@ -838,6 +839,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libssl.a",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libaegis.a",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libcrypto.a",
 					"-lc++",
 				);
@@ -860,6 +862,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../native",
@@ -876,6 +879,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libssl.a",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libaegis.a",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libcrypto.a",
 					"-lc++",
 				);
@@ -898,6 +902,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../native",
@@ -914,6 +919,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libssl.a",
+					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libaegis.a",
 					"$(SRCROOT)/../build/macos-wire/$(CURRENT_ARCH)/libcrypto.a",
 					"-lc++",
 				);

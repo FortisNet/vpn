@@ -342,6 +342,7 @@ class FortisService : VpnService() {
                         val negotiated = when (read(ui)) {
                             'A'.code -> "aes128"
                             'C'.code -> "chacha"
+                            'K'.code -> "gatewayAegis128l"
                             'L'.code -> {
                                 check(Provisioning.hasFixture(this@FortisService) && !target.temporary &&
                                     (target.gateway == "127.0.0.1" || (target.full && target.slot == 11)))

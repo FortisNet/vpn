@@ -14,5 +14,6 @@ for arch in "${@:-arm64}"; do
      make -sj6 build_libs
      touch .built-3.5.10)
   fi
+  sh tool/build-apple-aegis.sh "$dst" "macosx" "${arch}-apple-macos12.0"
   test -s "$dst/libssl.a" && test -s "$dst/libcrypto.a" || exit 1
 done

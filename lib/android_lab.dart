@@ -345,6 +345,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       final next = RouteState.values.byName(fields.first);
       final suite = switch (fields) {
         ['active', _, 'aes128'] => 'AES-128-GCM',
+        ['active', _, 'gatewayAegis128l'] => 'AEGIS-128L',
         ['active', _, 'aegis128l'] when !managed => 'AEGIS-128L · Lab',
         ['active', _, 'chacha'] => 'ChaCha20-Poly1305',
         ['active', _] || [_] => null,

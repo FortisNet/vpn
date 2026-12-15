@@ -4,6 +4,12 @@ package=io.fortisnet.vpn
 probe_pkg=io.fortisnet.probe
 tools="$app/../node-os/tools/fortiswire"
 peer=138.68.172.190
+vm=${FW_LONDON_GUEST_DIR:-}
+if test -n "$vm"; then
+  case "$vm" in /tmp/fwvm????????) ;; *) exit 2 ;; esac
+  case "${vm#/tmp/fwvm}" in *[!a-zA-Z0-9]*) exit 2 ;; esac
+  test "${FW_LONDON_SOAK:-no}" = no
+fi
 soak=${FW_LONDON_SOAK:-no}
 case "$soak" in yes|no) ;; *) exit 2 ;; esac
 device() { adb -s "$FW_EMULATOR" "$@"; }
@@ -15,7 +21,11 @@ london() {
 direct=$(london 'grep -qx ID=fortis-node-os /etc/os-release && doas -n true && echo "${SSH_CONNECTION%% *}"')
 python3 -c 'import sys,ipaddress; sys.exit(not ipaddress.IPv4Address(sys.argv[1]).is_global)' "$direct"
 test "$direct" != "$peer"
-if test "$soak" = yes; then
+if test -n "$vm"; then
+  device emu avd name | tr -d '\r' | grep -qx FortisLab
+  device shell pm disable-user --user 0 com.android.vending >/dev/null
+  device emu network speed full | grep -q OK
+elif test "$soak" = yes; then
   device emu network speed 20000:20000 | grep -q OK
 fi
 device install "$tmp/test.apk"
@@ -41,18 +51,21 @@ verify_ip() {
   test "$result" = EXIT_MATCH || return 1
   case "$timing" in "stage=exit_$1 "*) ;; *) return 1 ;; esac
 }
-for startup in 1 2 3; do
+for startup in 1 2 3 4 5; do
   if verify_ip "$direct" true Before; then break; fi
-  test "$result" = TIMEOUT && test "$startup" -lt 3 || exit 1
+  case "$result" in TIMEOUT|NETWORK_CHANGED) test "$startup" -lt 5 || exit 1 ;; *) exit 1 ;; esac
   sleep 3
 done
 cp "$2" "$tmp/london"
 cp "$tmp/client.pem" "$tmp/client-1.pem"
 cp "$tools/london-udp.sh" "$tmp/"
-(cd "$tmp"; COPYFILE_DISABLE=1 tar cf bundle.tar ca.pem server.pem server.key client-1.pem london london-udp.sh)
+openssl x509 -in "$tmp/client.pem" -outform DER -out "$tmp/client.der"
+shasum -a 256 "$tmp/client.der" | cut -d" " -f1 >"$tmp/client.id"
+(cd "$tmp"; COPYFILE_DISABLE=1 tar cf bundle.tar client.id ca.pem server.pem server.key client-1.pem london london-udp.sh)
 digest=$(shasum -a 256 "$tmp/bundle.tar" | cut -d' ' -f1)
 dir=$(london 'doas -n mktemp -d /run/fwudpXXXXXXXX')
-echo "$dir" |grep -Eq '^/run/fwudp[a-zA-Z0-9]{8}$'
+case "$dir" in /run/fwudp????????) ;; *) exit 2 ;; esac
+case "${dir#/run/fwudp}" in *[!a-zA-Z0-9]*) exit 2 ;; esac
 echo "Temporary London directory $dir"
 session=
 finish_udp() {
@@ -70,7 +83,7 @@ finish_udp() {
     nft list chain inet fortis input >rules
     if grep -F \"${dir##*/}\" rules; then exit 1; fi
     test \"\$(cat /proc/sys/net/ipv4/conf/eth0/forwarding)\" = 1
-    for file in bundle.tar ca.pem server.pem server.key client-1.pem london london-udp.sh add.nft remove.nft rules ready stop pause.nft pause paused; do
+    for file in bundle.tar client.id ca.pem server.pem server.key client-1.pem london london-udp.sh add.nft remove.nft rules ready stop pause.nft pause paused; do
       if test -f \"\$file\"; then unlink \"\$file\"; fi
     done
     cd /; rmdir $dir; echo Verified London UDP cleanup'" || status=1
@@ -80,7 +93,7 @@ finish_udp() {
 trap finish_udp EXIT
 trap 'exit 1' HUP INT TERM
 london "doas -n sh -ec 'cd $dir; umask 077; cat >bundle.tar; echo \"$digest  bundle.tar\" | sha256sum -c -; tar xf bundle.tar; unlink bundle.tar; chown 0:0 ./*; chmod 600 server.key; chmod 700 london'" <"$tmp/bundle.tar"
-london "doas -n sh -ec 'cd $dir; exec sh london-udp.sh $direct $soak'" </dev/null >"$tmp/server.log" 2>&1 &
+london "doas -n sh -ec 'cd $dir; exec sh london-udp.sh $direct $soak $vm'" </dev/null >"$tmp/server.log" 2>&1 &
 session=$!
 for attempt in $(seq 1 15); do
   if london "doas -n test -e $dir/ready"; then break; fi
@@ -88,6 +101,14 @@ for attempt in $(seq 1 15); do
   sleep .4
 done
 london "doas -n test -e $dir/ready"
+if test -n "$vm"; then
+  for attempt in $(seq 1 30); do
+    if grep -q FW-EXIT-READY "$tmp/server.log"; then break; fi
+    kill -0 "$session"
+    sleep .5
+  done
+  grep -q FW-EXIT-READY "$tmp/server.log"
+fi
 device shell am start -W -n "$package/.MainActivity" >/dev/null
 tap_action() {
   taps=0
@@ -133,6 +154,9 @@ for n in 1 2 3; do
   fi
   sleep 1
 done
+grep -q 'FortisWire kernel received IP record' "$tmp/server.log"
+grep -q 'FortisWire kernel sent IP record' "$tmp/server.log"
+echo 'Verified bidirectional FortisWire kernel records'
 if test "$soak" = yes; then . "$app/tool/london-soak.sh"; fi
 device shell am start -W -n "$package/.MainActivity" >/dev/null
 tap_action disconnect

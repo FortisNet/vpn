@@ -69,7 +69,7 @@ gateway alongside node services.
 
 FortisNet Node OS builds the [FortisWire driver](https://github.com/FortisNet/node-os/tree/experiment/fortiswire-kernel/image/kernel/fortiswire) into its x86-64 Linux kernel by default. The driver requires AES hardware, passes an AEGIS-128L self-test before registration and processes one IPv4 UDP packet per record on a restricted local link. The standalone worker prefers AEGIS-128L on eligible peers and can group up to four packets under one tag.
 
-The managed internet gateway runs in userspace. The Flutter app continues to use its native adapters. Installing the kernel does not establish a VPN or change a device's routes.
+Flutter’s Android and Apple clients negotiate kernel record protection by default with compatible managed gateways. The gateway kernel encrypts and authenticates UDP records and rejects replays. The client uses its native adapter. The gateway daemon still handles authentication, access policy and TUN. Older gateways continue to use DTLS. Installing the kernel does not establish a VPN or change a device's routes.
 
 [Kernel integration](https://github.com/FortisNet/node-os/blob/experiment/fortiswire-kernel/docs/fortiswire-kernel-check.md) · [Gateway setup](https://github.com/FortisNet/node-os/blob/experiment/fortiswire-kernel/tools/fortiswire/README.md)
 
