@@ -208,12 +208,19 @@ internal class ManagedDevice(private val context: Context) {
         // to a validated underlying network, never the process or other apps.
         return (if (!underlying) url.openConnection() else {
             val manager = context.getSystemService(ConnectivityManager::class.java)
+            // Android can list standby cellular before foreground Wi-Fi.
+            // Snapshot each capability set once so handoffs cannot change ordering mid-sort.
             @Suppress("DEPRECATION")
-            val network = manager.allNetworks.firstOrNull {
-                val caps = manager.getNetworkCapabilities(it)
-                caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            } ?: throw java.io.IOException("No underlying network")
+            val network = manager.allNetworks.mapNotNull { candidate ->
+                val caps = manager.getNetworkCapabilities(candidate) ?: return@mapNotNull null
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+                ) return@mapNotNull null
+                candidate to caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_FOREGROUND)
+            }.maxByOrNull { if (it.first == FortisService.preferredNetwork) 2 else if (it.second) 1 else 0 }?.first
+                ?: throw java.io.IOException("No underlying network")
             network.openConnection(url)
         }) as HttpsURLConnection
     }
@@ -237,7 +244,12 @@ internal class ManagedDevice(private val context: Context) {
                 setFixedLengthStreamingMode(body.size)
             }
             connection.outputStream.use { it.write(body) }
-            if (connection.responseCode != 200) throw java.io.IOException("Enrollment unavailable")
+            when (connection.responseCode) {
+                200 -> Unit
+                408, 429, in 500..599 -> throw java.io.IOException("Service unavailable")
+                401, 403 -> throw AccessRejected()
+                else -> error("Invalid admission response")
+            }
             require(connection.contentType?.substringBefore(';') == "application/json")
             val bytes = ByteArray(limit + 1)
             var size = 0

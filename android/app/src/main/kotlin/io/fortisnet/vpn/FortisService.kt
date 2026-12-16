@@ -30,6 +30,8 @@ class FortisService : VpnService() {
                 field = value
                 changed?.invoke()
             }
+        @Volatile internal var preferredNetwork: Network? = null
+            private set
         private var association = 0L
         private var suite = ""
         private var currentIP: String? = null
@@ -82,7 +84,10 @@ class FortisService : VpnService() {
         var revision = 0L
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                val usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (transport !== gate) return
+                val usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+                if (Build.VERSION.SDK_INT >= 31) preferredNetwork = network.takeIf { usable }
                 gate.update(network, usable)
                 if (Build.VERSION.SDK_INT < 31 || !usable || network == prior) return
                 val changed = prior != null
@@ -99,6 +104,8 @@ class FortisService : VpnService() {
             }
 
             override fun onLost(network: Network) {
+                if (transport !== gate) return
+                if (network == preferredNetwork) preferredNetwork = null
                 if (prior == network) revision++
                 gate.update(network, false)
             }
@@ -134,8 +141,8 @@ class FortisService : VpnService() {
                     var first = standby
                     return GatewaySession(address, profile.invite.slot, profile.address, overlap = true,
                         failover = if (profile.backups.isEmpty()) null else { failed ->
-                            // No eligible peer leaves the TUN installed and consumes
-                            // a bounded retry. Never bypass a negative health report.
+                            // No eligible peer leaves the TUN installed during backoff.
+                            // Never bypass a negative health report.
                             sessionFor(checkNotNull(managed.best(profile, failed)))
                         },
                         alternate = if (profile.backups.isEmpty()) null else { other ->
@@ -198,7 +205,7 @@ class FortisService : VpnService() {
 
     // The control thread owns both channels during admission. Disconnect
     // shuts down all registered descriptors before releasing the TUN.
-    private fun openWorker(session: Int, device: ParcelFileDescriptor, target: GatewaySession, id: Long, isolated: FileDescriptor? = null, finished: CountDownLatch? = null): ParcelFileDescriptor {
+    private fun openWorker(session: Int, device: ParcelFileDescriptor, target: GatewaySession, id: Long, isolated: FileDescriptor? = null, finished: CountDownLatch? = null, onFailure: (Failure) -> Unit = {}): ParcelFileDescriptor {
         val (ui, worker) = ParcelFileDescriptor.createSocketPair()
         try {
             synchronized(channels) {
@@ -213,7 +220,11 @@ class FortisService : VpnService() {
                     try {
                         probe.use { worker.use { packet.use {
                             check(session == generation)
-                            val (dir, key) = target.credentials()
+                            val (dir, key) = try { target.credentials() } catch (error: Exception) {
+                                // Record before worker.use closes the control channel.
+                                onFailure(Failure.admission(error))
+                                throw error
+                            }
                             try {
                                 check(session == generation)
                                 transferWithAdapter(packet.fd, worker.fd, probe?.fd ?: -1, dir.absolutePath, target.gateway,
@@ -267,6 +278,7 @@ class FortisService : VpnService() {
         thread(name = "FortisControl") {
             var target = initial
             var tried = failed
+            val reason = java.util.concurrent.atomic.AtomicReference(Failure.GATEWAY)
             var renewal = false
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
@@ -309,7 +321,7 @@ class FortisService : VpnService() {
                 while (session == generation) {
                     val id = token.incrementAndGet()
                     val ui = try {
-                        openWorker(session, device, target, id).also {
+                        openWorker(session, device, target, id, onFailure = reason::set).also {
                             candidate = it
                             check(read(it) == 'P'.code && read(it) == target.slot)
                         }
@@ -319,6 +331,7 @@ class FortisService : VpnService() {
                         candidate?.let { closeChannel(it) }
                         candidate = null
                         if (old == null || session != generation) throw failure
+                        reason.set(Failure.GATEWAY)
                         null
                     }
                     var owner = if (ui == null) {
@@ -438,8 +451,14 @@ class FortisService : VpnService() {
                 mainExecutor.execute {
                     if (session == generation) {
                         pending?.let { finishSwitch(it, false) }
-                        val delay = policy.nextDelay(renewal)
-                        state = if (delay == null) "blocked" else "reconnecting"
+                        val failure = reason.get()
+                        val delay = policy.nextDelay(renewal, failure)
+                        state = when (failure) {
+                            Failure.ACCESS -> "accessRejected"
+                            Failure.CREDENTIAL -> "invalidCredentials"
+                            Failure.TRANSPORT -> "networkRetry"
+                            Failure.GATEWAY -> if (delay == null) "blocked" else "reconnecting"
+                        }
                         if (delay != null) handler.postDelayed({
                             if (session == generation) transport.retry {
                                 if (session == generation) startWorker(device, target, policy, if (renewal) emptySet() else tried + target.gateway)
@@ -463,6 +482,7 @@ class FortisService : VpnService() {
         signals?.close()
         signals = null
         wake = null
+        preferredNetwork = null
         transport.close()
         runCatching { stopWatching?.invoke() }
         stopWatching = null

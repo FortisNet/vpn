@@ -168,6 +168,22 @@ void main() {
     },
   );
 
+  for (final entry in const {
+    'accessRejected': 'Access denied · Traffic blocked',
+    'invalidCredentials': 'Verification failed · Traffic blocked',
+    'networkRetry': 'Service unreachable · Retrying · Traffic blocked',
+  }.entries) {
+    testWidgets('keeps disconnect available for ${entry.key}', (tester) async {
+      status = entry.key;
+      await tester.pumpWidget(AndroidLab(probe: () async => true));
+      await tester.pump();
+      expect(find.text(entry.value), findsOneWidget);
+      await tester.tap(find.text('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnected'), findsOneWidget);
+    });
+  }
+
   testWidgets('full emulator must recheck HTTPS after a reconnect', (
     tester,
   ) async {

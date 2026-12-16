@@ -113,6 +113,12 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Copy pairing code'));
       await tester.pumpAndSettle();
       expect(copied, '123456ABCDEF');
+      final copyLink = find.bySemanticsLabel('Copy sign-in link');
+      await tester.ensureVisible(copyLink);
+      await tester.tap(copyLink);
+      await tester.pumpAndSettle();
+      expect(copied, 'https://account.fortisnet.io/?pair=vpn');
+      expect(find.text('sign-in link copied'), findsOneWidget);
       await click('New code');
       expect(find.byType(EditableText), findsNothing);
       await click('Finish sign-in');

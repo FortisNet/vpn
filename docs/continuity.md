@@ -23,8 +23,9 @@ Changes are local. The public gateway and directory have not been updated.
   load sample ranks behind measured alternatives during native recovery.
   Multi-peer recovery retries a previously attempted peer only if it is
   still eligible. If the directory is unavailable or no peer qualifies,
-  routes stay installed during bounded retries. The device
-  still has to authenticate. A directory entry never authorizes a device.
+  routes stay installed during recovery. Android caps the retry delay at
+  30 seconds and stops on credential rejection or verification failure.
+  The device still has to authenticate. A directory entry never authorizes a device.
 * On managed Android and iOS, a new association invalidates previous exit
   proof. A fresh HTTPS request to /api/nodes must report the expected IPv4.
   A different observed address and an unavailable verifier produce different
