@@ -16,6 +16,13 @@ func rejected(_ body: () throws -> Void) {
   do { try body(); fatalError("invalid profile accepted") } catch {}
 }
 func test() throws {
+  let log = ExchangeLog()
+  for code in 200...240 { log.record(1, code, DispatchTime.now().uptimeNanoseconds, true) }
+  let recorded = log.drain()
+  precondition(recorded.count == 32 && recorded.first?[1] == 209 && recorded.last?[1] == 240)
+  precondition(log.drain().isEmpty)
+  let failure = TunnelStartFailure.leaseFailed as NSError
+  precondition(failure.domain == TunnelStartFailure.errorDomain && failure.code == 1)
   let attrs = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256] as CFDictionary
   guard let key = SecKeyCreateRandomKey(attrs, nil) else { throw WireError.key }
   try run(["invite"])

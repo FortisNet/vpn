@@ -24,8 +24,10 @@ final class TunnelManager {
   private let work = DispatchQueue(label: "io.fortisnet.vpn.identity")
   private var busy = false
   private var observer: NSObjectProtocol?
+  private var exchangeObserver: NSObjectProtocol?
 
   deinit {
+    if let exchangeObserver { NotificationCenter.default.removeObserver(exchangeObserver) }
     if let observer { NotificationCenter.default.removeObserver(observer) }
   }
 
@@ -37,9 +39,40 @@ final class TunnelManager {
     let name = "fortiswire/ios"
     #endif
     let channel = FlutterMethodChannel(name: name, binaryMessenger: messenger)
+    manager.exchangeObserver = NotificationCenter.default.addObserver(
+      forName: ExchangeLog.updated, object: nil, queue: nil
+    ) { _ in
+      DispatchQueue.main.async {
+        for event in ExchangeLog.shared.drain() {
+          channel.invokeMethod("exchange", arguments: event)
+        }
+      }
+    }
     manager.observer = NotificationCenter.default.addObserver(
       forName: .NEVPNStatusDidChange, object: nil, queue: .main
-    ) { _ in channel.invokeMethod("statusChanged", arguments: nil) }
+    ) { notification in
+      channel.invokeMethod("statusChanged", arguments: nil)
+      if let session = notification.object as? NETunnelProviderSession, session.status == .connected {
+        try? session.sendProviderMessage(Data([3])) { data in
+          guard let data, data.count <= 4096,
+                let events = try? JSONDecoder().decode([[Int]].self, from: data) else { return }
+          DispatchQueue.main.async {
+            for event in events.prefix(32) { channel.invokeMethod("exchange", arguments: event) }
+          }
+        }
+      }
+      if #available(macOS 13, iOS 16, *),
+         let connection = notification.object as? NETunnelProviderSession,
+         connection.status == .disconnected {
+        connection.fetchLastDisconnectError { error in
+          guard let error = error as NSError?, error.domain == TunnelStartFailure.errorDomain,
+                let reason = TunnelStartFailure(rawValue: error.code) else { return }
+          DispatchQueue.main.async {
+            channel.invokeMethod("startFailure", arguments: reason.rawValue)
+          }
+        }
+      }
+    }
     channel.setMethodCallHandler { call, result in manager.handle(call, result) }
   }
 

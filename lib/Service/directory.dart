@@ -1,8 +1,8 @@
+import '../diagnostics.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-
-import 'package:flutter/services.dart';
 
 const directoryRefreshInterval = Duration(minutes: 2);
 
@@ -190,7 +190,7 @@ Future<DirectorySnapshot> fetchDirectory() async {
   final platform = Platform.operatingSystem;
   if (!const {'android', 'ios', 'macos'}.contains(platform)) return snapshot;
   try {
-    final peers = await MethodChannel('fortiswire/$platform')
+    final peers = await VpnChannel('fortiswire/$platform')
         .invokeListMethod<String>('gateways')
         .timeout(const Duration(seconds: 3));
     return snapshot.forBrowsing(peers?.toSet());
@@ -202,6 +202,7 @@ Future<DirectorySnapshot> fetchDirectory() async {
 Future<DirectorySnapshot> _readDirectory([
   Duration timeout = const Duration(seconds: 8),
 ]) async {
+  final trace = diagnostics.directory();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     Future<DirectorySnapshot> read() async {
@@ -211,6 +212,7 @@ Future<DirectorySnapshot> _readDirectory([
       request.followRedirects = false;
       request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache, no-store');
       final response = await request.close();
+      trace.status = response.statusCode;
       if (response.statusCode == 403) throw DirectoryRestricted();
       if (const {502, 503, 504}.contains(response.statusCode) &&
           response.headers.value(HttpHeaders.retryAfterHeader) == null) {
@@ -233,7 +235,12 @@ Future<DirectorySnapshot> _readDirectory([
       );
     }
 
-    return await read().timeout(timeout);
+    final listing = await read().timeout(timeout);
+    trace.success();
+    return listing;
+  } catch (error) {
+    trace.failure(error);
+    rethrow;
   } finally {
     client.close(force: true);
   }

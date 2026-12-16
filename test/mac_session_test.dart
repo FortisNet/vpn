@@ -5,6 +5,7 @@ import 'package:fortis_vpn/network_globe.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
 
 import 'dart:async';
+import 'dart:io' show SocketException;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:fortis_vpn/Service/mac_tunnel.dart';
@@ -156,6 +157,53 @@ void main() {
     ]);
     expect(all.forBrowsing({}).nodes.where((n) => n.vpnReady), isEmpty);
   });
+  for (final outcome in ['recovered', 'offline', 'restricted']) {
+    testWidgets('disconnect waits for normal routing: $outcome', (t) async {
+      final worker = FakeWorker()..reply = 'connected ${one.ip}';
+      var reads = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: worker,
+            fetch: () async {
+              if (!worker.stopped) return DirectorySnapshot(one.ip, [one]);
+              reads++;
+              if (outcome == 'restricted') throw DirectoryRestricted();
+              if (reads == 1 || outcome == 'offline') {
+                throw const SocketException('DNS unavailable');
+              }
+              return const DirectorySnapshot('198.51.100.42', [one]);
+            },
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Disconnect'));
+      await t.pump();
+      expect(reads, 0);
+      expect(find.textContaining('Verified exit'), findsNothing);
+      await t.pump(const Duration(seconds: 2));
+      await t.pump();
+      expect(reads, 1);
+      expect(find.textContaining('Could not reach'), findsNothing);
+      expect(
+        find.textContaining('restricted'),
+        outcome == 'restricted' ? findsOneWidget : findsNothing,
+      );
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(reads, outcome == 'restricted' ? 1 : 2);
+      expect(
+        find.textContaining('Could not reach'),
+        outcome == 'offline' ? findsOneWidget : findsNothing,
+      );
+      if (outcome == 'recovered') {
+        expect(find.text('198.51.100.42'), findsOneWidget);
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets(
     'live globe and active gateway metrics reset on switch and disconnect',
     (t) async {

@@ -97,6 +97,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
     queue.async {
       guard self.session?.ready == true, let peer = self.peer else { completionHandler?(nil); return }
+      if messageData == Data([3]) {
+        completionHandler?(try? JSONEncoder().encode(ExchangeLog.shared.drain()))
+        return
+      }
       if messageData == Data([1]) {
         let currentPeer = self.handoff?.phase == .confirming ? self.handoff?.target ?? peer : peer
         #if os(iOS)
@@ -318,7 +322,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         try? FileManager.default.removeItem(at: dir)
       }
       do { try await Identity.lease(key, profile.gateway) }
-      catch { cleanup(); return }
+      catch {
+        // Distinguish an authorization request failure from worker EOF.
+        var leaseFailure: UInt8 = 76
+        _ = write(control, &leaseFailure, 1)
+        cleanup()
+        return
+      }
       // The blocking packet pump must not occupy Swift's cooperative executor.
       DispatchQueue.global(qos: .userInitiated).async {
         defer { cleanup() }
@@ -328,7 +338,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     queue.asyncAfter(deadline: .now() + 20) { [weak self, weak current] in
       guard let self, let current else { return }
       if self.candidate === current { self.abortSwitch() }
-      else if self.session === current && !current.ready { self.lost() }
+      else if self.session === current && !current.ready { self.lost(reason: .setupTimeout) }
     }
   }
 
@@ -341,6 +351,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     let n = read(current.control.fd, &byte, 1)
     if n < 0 && (errno == EAGAIN || errno == EINTR) { return }
     guard n == 1 else { failed(); return }
+    if byte == 76 && !switching && !current.ready {
+      lost(reason: .leaseFailed)
+      return
+    }
     do {
       switch try current.policy.receive(byte) {
       case .wait: break
@@ -372,7 +386,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         setTunnelNetworkSettings(TunnelPolicy.settings(profile, linkMTU: mtu)) { error in
           self.queue.async {
             guard self.session === current else { return }
-            if let error { self.terminate(error); return }
+            if error != nil { self.terminate(TunnelStartFailure.networkSettingsFailed); return }
             self.routesInstalled = true
             self.activate(current, profile)
           }
@@ -429,7 +443,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     } catch { lost() }
   }
 
-  private func lost(renewing: Bool = false) {
+  private func lost(renewing: Bool = false, reason: TunnelStartFailure = .handshakeFailed) {
     if !renewing, let peer { failed.insert(peer) }
     abortSwitch()
     reads.suspend()
@@ -439,7 +453,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       // After a previously authenticated session, keep the default routes
       // while waiting for the user to explicitly disconnect and reconnect.
       if routesInstalled { reasserting = true }
-      else { terminate(WireError.transport) }
+      else { terminate(reason) }
       return
     }
     reasserting = true

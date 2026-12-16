@@ -1,15 +1,23 @@
+import '../diagnostics.dart';
+
 import 'package:flutter/services.dart';
 
 class MacTunnel {
   const MacTunnel();
-  static const _channel = MethodChannel('fortiswire/macos');
+  static const _channel = VpnChannel('fortiswire/macos');
 
   void listen(void Function()? notify) {
     _channel.setMethodCallHandler(
       notify == null
           ? null
           : (call) async {
+              if (call.method == 'exchange') {
+                diagnostics.exchange(call.arguments);
+              }
               if (call.method == 'statusChanged') notify();
+              if (call.method == 'startFailure') {
+                diagnostics.startFailure(call.arguments);
+              }
             },
     );
   }

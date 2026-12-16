@@ -263,3 +263,11 @@ FW_LONDON_GUEST_DIR="$remote_guest_dir" sh tool/fortiswire-android.sh --london-u
 ```
 
 The executable must match /gateway inside the guest. The launcher checks for the managed exporter and excludes the strict London exporter. It creates a temporary test identity. Require three connected HTTPS checks showing 138.68.172.190, both kernel record directions in the gateway log, restoration of the baseline address after Disconnect and verified endpoint cleanup. The December 2026 run passed these checks on the Android emulator. Physical Apple and Android devices, long-lived sessions and leak testing remain release gates.
+
+### Capture connection diagnostics
+
+Restart the native app after building. Open **Logs** in the top bar. Clear the history before reproducing a problem, close the drawer, and press **Connect** once. After the status settles, reopen **Logs** and choose **Save logs**. The view shows the newest events first. The exported UTF-8 file is chronological with UTC timestamps. Review it before sharing.
+
+The app retains up to 500 events in memory. Request numbers pair starts with results. Account and directory requests include the method, sanitized route, HTTP status when available, and duration. The logger excludes request and response bodies, headers, query strings, IP addresses, credentials and user traffic. A successful directory response only confirms discovery. Check the tunnel state and exit verification separately.
+
+On Apple platforms the packet tunnel runs in a separate process. It buffers up to 32 native request results for delivery on connection. When setup fails before that point, those individual results may be unavailable. On macOS 13 and iOS 16 or newer, the app can also retrieve a startup failure category from the OS. A lease failure occurs before the encrypted handshake. A handshake failure alone does not identify whether a firewall, gateway or client caused it. Clearing the view removes the app history. A new result from an in-flight native operation may still arrive.

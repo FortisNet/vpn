@@ -1,3 +1,6 @@
+import 'log_drawer.dart';
+import 'diagnostics.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -6,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'copyable_value.dart';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -37,6 +39,7 @@ class AccountClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final trace = diagnostics.account(path, body != null);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final request = await client.openUrl(
@@ -58,6 +61,7 @@ class AccountClient {
         request.add(utf8.encode(jsonEncode(body)));
       }
       final result = await request.close().timeout(const Duration(seconds: 35));
+      trace.status = result.statusCode;
       final text = await utf8.decoder
           .bind(result)
           .join()
@@ -86,7 +90,12 @@ class AccountClient {
           _ => 'Request declined. Check your account and try again.',
         });
       }
-      return jsonDecode(text) as Map<String, dynamic>;
+      final decoded = jsonDecode(text) as Map<String, dynamic>;
+      trace.success();
+      return decoded;
+    } catch (error) {
+      trace.failure(error);
+      rethrow;
     } finally {
       client.close(force: true);
     }
@@ -147,7 +156,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       usesDataProtectionKeychain: true,
     ),
   );
-  final native = MethodChannel('fortiswire/${Platform.operatingSystem}');
+  final native = VpnChannel('fortiswire/${Platform.operatingSystem}');
   StreamSubscription<List<PurchaseDetails>>? listener;
   final pending = <String, PurchaseDetails>{};
   List<ProductDetails> offers = [];
@@ -256,7 +265,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool prompting = false, hidden = false;
   static const privacyKey = 'fortis.vpn.hide-ip.v1';
 
+  bool showingLogs = false;
+  void openLogs() {
+    setState(() => showingLogs = true);
+    shell.currentState?.openEndDrawer();
+  }
+
   void openAccount() {
+    setState(() => showingLogs = false);
     shell.currentState?.openEndDrawer();
     if (api.session != null) run(refresh);
   }

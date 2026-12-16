@@ -1,6 +1,8 @@
+import 'diagnostics.dart';
 import 'account.dart';
 
 import 'dart:async';
+import 'dart:io' show HttpException, SocketException;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -113,7 +115,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
 
   void transition(String next, String? ip) {
     if (state == next && gateway == ip) return;
+    diagnostics.tunnelState(next);
     final refreshIp = active || ip != null;
+    final afterDisconnect = stopping && next == 'disconnected';
     _update(() {
       if (next == 'disconnected' && active && !stopping) {
         failure = 'The VPN stopped. Check the test network and retry.';
@@ -125,12 +129,16 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
       if (refreshIp) {
         generation++;
         snapshot = null;
+        message = null;
+        updated = null;
         busy = false;
       }
     });
     scheduleStatus();
     scheduleRefresh();
-    if (refreshIp) unawaited(load());
+    if (refreshIp && !stopping) {
+      unawaited(load(afterDisconnect: afterDisconnect));
+    }
   }
 
   Future<void> poll() async {
@@ -300,14 +308,30 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     super.dispose();
   }
 
-  Future<void> load() async {
-    if (busy) return;
+  Future<void> load({bool afterDisconnect = false}) async {
+    if (busy || stopping) return;
     final epoch = generation;
     _update(() => busy = true);
     DirectorySnapshot? next;
     String? error;
+    final elapsed = Stopwatch()..start();
     try {
-      next = await widget.fetch();
+      try {
+        next = await widget.fetch();
+      } catch (error) {
+        // macOS may report disconnected before the normal DNS route is usable.
+        // Only give a fast network failure one extra chance on the new path.
+        if (!afterDisconnect ||
+            elapsed.elapsed >= const Duration(seconds: 2) ||
+            (error is! SocketException &&
+                error is! HttpException &&
+                error is! TimeoutException)) {
+          rethrow;
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!mounted || epoch != generation) return;
+        next = await widget.fetch();
+      }
     } on DirectoryRestricted {
       error = 'Directory access restricted by the server. Refresh to retry.';
     } catch (_) {
@@ -433,7 +457,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                         ),
                       ],
                       TextButton.icon(
-                        onPressed: busy ? null : load,
+                        onPressed: busy || stopping ? null : load,
                         icon: const Icon(Icons.refresh, size: 18),
                         label: const Text('Refresh'),
                       ),

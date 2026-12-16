@@ -18,7 +18,7 @@ extension _View on _AccountGateState {
       builder: (context) => Scaffold(
         key: shell,
         endDrawerEnableOpenDragGesture: false,
-        endDrawer: accountDrawer(context),
+        endDrawer: showingLogs ? const LogDrawer() : accountDrawer(context),
         body: Column(
           children: [
             Material(
@@ -46,6 +46,18 @@ extension _View on _AccountGateState {
                           ),
                         ),
                       ),
+                      if (MediaQuery.sizeOf(context).width > 640)
+                        TextButton.icon(
+                          onPressed: openLogs,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          label: const Text('Logs'),
+                        )
+                      else
+                        IconButton(
+                          onPressed: openLogs,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          tooltip: 'Logs',
+                        ),
                       if (MediaQuery.sizeOf(context).width > 540)
                         TextButton.icon(
                           icon: const Icon(Icons.settings_outlined),
@@ -58,15 +70,24 @@ extension _View on _AccountGateState {
                           tooltip: 'Settings',
                           onPressed: () => settings(context),
                         ),
-                      TextButton.icon(
-                        icon: MediaQuery.sizeOf(context).width < 360
-                            ? null
-                            : const Icon(Icons.person_outline),
-                        label: Text(
-                          api.session == null ? 'Sign in' : 'My Account',
+                      if (MediaQuery.sizeOf(context).width < 340)
+                        IconButton(
+                          tooltip: api.session == null
+                              ? 'Sign in'
+                              : 'My Account',
+                          icon: const Icon(Icons.person_outline),
+                          onPressed: openAccount,
+                        )
+                      else
+                        TextButton.icon(
+                          icon: MediaQuery.sizeOf(context).width < 360
+                              ? null
+                              : const Icon(Icons.person_outline),
+                          label: Text(
+                            api.session == null ? 'Sign in' : 'My Account',
+                          ),
+                          onPressed: openAccount,
                         ),
-                        onPressed: openAccount,
-                      ),
                     ],
                   ),
                 ),

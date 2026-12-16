@@ -1,3 +1,4 @@
+import 'diagnostics.dart';
 import 'account.dart';
 
 import 'dart:async';
@@ -58,19 +59,25 @@ class AndroidLab extends StatefulWidget {
 }
 
 Future<bool> verifyWeb() async {
+  final trace = diagnostics.probe();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     final request = await client.headUrl(Uri.https('example.com', '/'));
     request.followRedirects = false;
     final response = await request.close().timeout(const Duration(seconds: 6));
+    trace.status = response.statusCode;
+    trace.success();
     return response.statusCode == 200;
+  } catch (error) {
+    trace.failure(error);
+    rethrow;
   } finally {
     client.close(force: true);
   }
 }
 
 class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
-  static const channel = MethodChannel('fortiswire/android');
+  static const channel = VpnChannel('fortiswire/android');
   RouteState state = RouteState.down;
   bool? verified;
   final proofAge = Stopwatch();

@@ -3,6 +3,14 @@ import CryptoKit
 import Security
 import Darwin
 
+// Stable codes are passed across the Network Extension boundary without
+// including a URL, key, account identifier or underlying error description.
+enum TunnelStartFailure: Int, CustomNSError {
+  case leaseFailed = 1, handshakeFailed, setupTimeout, networkSettingsFailed
+  static var errorDomain: String { "io.fortisnet.vpn.start" }
+  var errorCode: Int { rawValue }
+}
+
 enum WireError: Error { case profile, key, transport, busy, stopped }
 
 struct Invitation: Codable {
@@ -355,6 +363,32 @@ enum Identity {
 }
 
 // Never follow redirects or accept an enrollment URL supplied by an invitation.
+// Process-local, bounded metadata. The extension and host have separate
+// instances. Neither the request nor its response body enters this buffer.
+final class ExchangeLog: @unchecked Sendable {
+  static let shared = ExchangeLog()
+  static let updated = Notification.Name("FortisExchangeUpdated")
+  private let lock = NSLock()
+  private var pending = [[Int]]()
+
+  func record(_ route: Int, _ status: Int, _ start: UInt64, _ complete: Bool) {
+    let elapsed = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+    lock.lock()
+    if pending.count >= 32 { pending.removeFirst() }
+    pending.append([route, status, elapsed, complete ? 1 : 0])
+    lock.unlock()
+    NotificationCenter.default.post(name: Self.updated, object: nil)
+  }
+
+  func drain() -> [[Int]] {
+    lock.lock()
+    defer { lock.unlock() }
+    let events = pending
+    pending.removeAll(keepingCapacity: true)
+    return events
+  }
+}
+
 final class DeviceExchange: NSObject, URLSessionTaskDelegate {
   static let endpoint = URL(string: "https://vpn.fortisnet.io/api/enroll")!
 
@@ -460,7 +494,12 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     config.timeoutIntervalForResource = url == endpoint ? 55 : 12
     let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
+    let start = DispatchTime.now().uptimeNanoseconds
+    var status = 0
+    var complete = false
+    defer { ExchangeLog.shared.record(url == endpoint ? 1 : 2, status, start, complete) }
     let (bytes, response) = try await session.bytes(for: request)
+    status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
           http.url == url, http.mimeType == "application/json" else { throw WireError.transport }
     var data = Data()
@@ -468,6 +507,7 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
       guard data.count < limit else { throw WireError.profile }
       data.append(byte)
     }
+    complete = true
     return data
   }
 }

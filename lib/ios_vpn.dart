@@ -1,9 +1,9 @@
+import 'diagnostics.dart';
 import 'account.dart';
 
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 
 import 'enrollment.dart';
 import 'Service/directory.dart';
@@ -17,7 +17,7 @@ class IosVpnApp extends StatefulWidget {
 }
 
 class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
-  static const channel = MethodChannel('fortiswire/ios');
+  static const channel = VpnChannel('fortiswire/ios');
   final input = TextEditingController();
   String? message, proof, revocationID, gatewayIP;
   bool switching = false;
@@ -94,6 +94,12 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     channel.setMethodCallHandler((call) async {
+      if (call.method == 'startFailure') {
+        diagnostics.startFailure(call.arguments);
+      }
+      if (call.method == 'exchange') {
+        diagnostics.exchange(call.arguments);
+      }
       if (call.method == 'statusChanged' &&
           mounted &&
           foreground &&

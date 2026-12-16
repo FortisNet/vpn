@@ -225,7 +225,12 @@ struct GatewayDirectory: Decodable {
     config.timeoutIntervalForResource = 3
     let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
+    let start = DispatchTime.now().uptimeNanoseconds
+    var status = 0
+    var complete = false
+    defer { ExchangeLog.shared.record(3, status, start, complete) }
     let (bytes, response) = try await session.bytes(from: url)
+    status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard let http = response as? HTTPURLResponse, http.url == url, http.statusCode == 200,
           http.mimeType == "application/json" else { throw WireError.transport }
     var data = Data()
@@ -233,7 +238,9 @@ struct GatewayDirectory: Decodable {
       guard data.count < 65536 else { throw WireError.transport }
       data.append(byte)
     }
-    return try JSONDecoder().decode(GatewayDirectory.self, from: data)
+    let directory = try JSONDecoder().decode(GatewayDirectory.self, from: data)
+    complete = true
+    return directory
   }
 }
 

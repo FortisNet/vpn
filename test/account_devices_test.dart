@@ -71,6 +71,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       final globe = tester.element(find.text('Globe'));
+      await tester.tap(find.text('Logs'));
+      await tester.pumpAndSettle();
+      expect(find.text('Save logs'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close logs'));
+      await tester.pumpAndSettle();
+      expect(tester.element(find.text('Globe')), same(globe));
       await tester.tap(find.text('My Account'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 70));
