@@ -1,3 +1,5 @@
+import 'account.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -54,6 +56,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   }
 
   Future<void> switchExit(String target) async {
+    if (!AccountGate.allowConnection(context)) return;
     if (!foreground || pending || !active || switching) return;
     invalidateExit();
     final request = generation;
@@ -160,6 +163,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   }
 
   Future<void> run(String action, {String? gateway}) async {
+    if (action == 'connect' && !AccountGate.allowConnection(context)) return;
     if (pending || !foreground || (switching && action != 'disconnect')) return;
     if (action != 'status') invalidateExit();
     if (action == 'disconnect') {

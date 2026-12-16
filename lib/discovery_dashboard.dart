@@ -1,3 +1,5 @@
+import 'account.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -30,6 +32,22 @@ class DiscoveryDashboard extends StatefulWidget {
 
 class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   DirectorySnapshot? snapshot;
+  int? _activation;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final version = AccountGate.activationVersion(context);
+    if (_activation != null && _activation != version) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || active || changing) return;
+        generation++;
+        busy = false;
+        unawaited(load());
+      });
+    }
+    _activation = version;
+  }
+
   final history = TrafficHistory();
   String search = '';
   Timer? refresh;
@@ -146,6 +164,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   }
 
   Future<void> switchTo(RegisteredNode node) async {
+    if (!AccountGate.allowConnection(context)) return;
     if (switching != null ||
         busy ||
         changing ||
@@ -196,6 +215,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   }
 
   Future<void> connectCountry(String country) async {
+    if (!AccountGate.allowConnection(context)) return;
     if (changing || busy || state != 'disconnected') return;
     final before = generation;
     await load();
@@ -217,6 +237,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   }
 
   Future<void> change(bool start) async {
+    if (start && !AccountGate.allowConnection(context)) return;
     if (changing || (start ? !canConnect : !active || stopping)) return;
     if (start &&
         DateTime.now().difference(updated!).inSeconds + selected!.age >= 30) {
@@ -288,8 +309,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     try {
       next = await widget.fetch();
     } on DirectoryRestricted {
-      error =
-          'This test directory is restricted. Retry from the approved network.';
+      error = 'Directory access restricted by the server. Refresh to retry.';
     } catch (_) {
       error =
           'Could not reach the node directory. Check your network and refresh.';
@@ -310,7 +330,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
         }
       }
       snapshot = next;
-      message = error;
+      message = next?.profileUnavailable == true
+          ? 'Your device profile is unavailable or expired. Open My Account and choose Activate this device.'
+          : error;
       updated = DateTime.now();
       busy = false;
     });
@@ -377,26 +399,39 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                 children: [
                   Row(
                     children: [
-                      Image.asset(
-                        'assets/fortis_mark.png',
-                        width: 30,
-                        height: 30,
-                      ),
-                      const SizedBox(width: 10),
-                      const Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
+                      if (context
+                              .findAncestorWidgetOfExactType<AccountGate>() !=
+                          null)
+                        const Expanded(
                           child: Text(
-                            'Fortis VPN',
+                            'Servers',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 21,
                             ),
                           ),
+                        )
+                      else ...[
+                        Image.asset(
+                          'assets/fortis_mark.png',
+                          width: 30,
+                          height: 30,
                         ),
-                      ),
-
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Fortis VPN',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 21,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                       TextButton.icon(
                         onPressed: busy ? null : load,
                         icon: const Icon(Icons.refresh, size: 18),
@@ -659,14 +694,17 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             const Text('Your Mac’s public IP', style: muted),
-                            CopyableValue(
-                              data?.clientIp,
-                              label: 'public IP',
-                              style: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
+                            if (AccountGate.hideIp(context))
+                              const Text('••••••••')
+                            else
+                              CopyableValue(
+                                data?.clientIp,
+                                label: 'public IP',
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ],

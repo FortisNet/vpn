@@ -60,7 +60,7 @@ Run `FW_FLUTTER_TEST=1 sh vpn/point/linux-test.sh` from the sibling FortisWire c
 
 ## Mobile globe and server list
 
-Android and iOS fetch `https://vpn.fortisnet.io/api/nodes` on launch, on resume and every two minutes in the foreground. Only fresh entries marked `vpnReady` appear. Local geography places markers for known cities. All servers remain searchable by location or IP. The iPad sidebar masks the caller IP until revealed. A failed fetch keeps the last list in memory for offline browsing with Connect disabled. A successful empty response clears the list. A cold offline launch shows the bundled globe without servers.
+Android and iOS fetch `https://vpn.fortisnet.io/api/nodes` on launch, on resume and every two minutes in the foreground. The public directory lists all fresh entries. Discovery-only nodes, full nodes without an existing reservation and nodes outside the signed profile remain visible. Only eligible servers can start a connection. Signed-out users see a login prompt before a tunnel can start. Local geography places markers for known cities. All servers remain searchable by location or IP. The iPad sidebar masks the caller IP until revealed. A failed fetch keeps the last list in memory for offline browsing with Connect disabled. A successful empty response clears the list. A cold offline launch shows the bundled globe without servers.
 
 Expand a country on iPad to see each city, its IPv4 address and Connect. iOS checks the chosen address against the enrolled profile before starting the tunnel. Use Device for enrollment and status. Run `flutter test test/mobile_dashboard_test.dart test/tablet_dashboard_test.dart` to check directory expiry, offline behavior and selection.
 

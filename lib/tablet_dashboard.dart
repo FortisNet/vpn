@@ -148,6 +148,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
               onConnect:
                   widget.canCheck &&
                       widget.refresh != null &&
+                      servers.any((s) => s.vpnReady) &&
                       !widget.vpn.active &&
                       !widget.vpn.busy
                   ? () => widget.connectCountry(name)

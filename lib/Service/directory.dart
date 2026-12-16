@@ -36,7 +36,12 @@ class DirectorySnapshot {
   final String clientIp;
   final List<RegisteredNode> nodes;
 
-  const DirectorySnapshot(this.clientIp, this.nodes);
+  final bool profileUnavailable;
+  const DirectorySnapshot(
+    this.clientIp,
+    this.nodes, {
+    this.profileUnavailable = false,
+  });
 
   DirectorySnapshot authorized(Set<String>? peers) => DirectorySnapshot(
     clientIp,
@@ -48,6 +53,29 @@ class DirectorySnapshot {
         )
         .toList(),
   );
+
+  // Keep every public entry visible. A listed node may be ineligible
+  // for this device, including when its native profile cannot be read.
+  DirectorySnapshot forBrowsing(Set<String>? peers) {
+    final permitted = authorized(peers).nodes.toSet();
+    return DirectorySnapshot(clientIp, [
+      for (final n in nodes)
+        if (permitted.contains(n))
+          n
+        else
+          RegisteredNode(
+            n.id,
+            n.location,
+            n.ip,
+            n.age,
+            false,
+            false,
+            n.cpuPercent,
+            n.sustainedLoad,
+            n.availableSlots,
+          ),
+    ], profileUnavailable: peers?.isEmpty == true);
+  }
 
   factory DirectorySnapshot.parse(String raw, {int? now}) {
     final payload = jsonDecode(raw) as Map<String, dynamic>;
@@ -138,12 +166,14 @@ Future<DirectorySnapshot> fetchDirectory() async {
   final snapshot = await _readDirectory();
   final platform = Platform.operatingSystem;
   if (!const {'android', 'ios', 'macos'}.contains(platform)) return snapshot;
-  final peers = await MethodChannel('fortiswire/$platform')
-      .invokeListMethod<String>('gateways')
-      .timeout(const Duration(seconds: 3));
-  // An unenrolled user may browse, and macOS enrolls on first selection.
-  // Native verification failures return an empty list, never a wildcard.
-  return snapshot.authorized(peers?.toSet());
+  try {
+    final peers = await MethodChannel('fortiswire/$platform')
+        .invokeListMethod<String>('gateways')
+        .timeout(const Duration(seconds: 3));
+    return snapshot.forBrowsing(peers?.toSet());
+  } catch (_) {
+    return snapshot.forBrowsing(const {});
+  }
 }
 
 Future<DirectorySnapshot> _readDirectory() async {

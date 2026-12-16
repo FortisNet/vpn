@@ -117,12 +117,17 @@ struct SignedProfile: Codable {
   let signature: Data
   var id: String { Data(SHA256.hash(data: body)).base64EncodedString() }
 
-  func verified(_ invite: Invitation, device: Data) throws -> Profile {
+  // Only recovery metadata may be read before checking certificate validity.
+  fileprivate func authenticatedBody(_ invite: Invitation) throws -> Profile {
     let issuer = try P256.Signing.PublicKey(derRepresentation: invite.issuer)
     let sig = try P256.Signing.ECDSASignature(derRepresentation: signature)
     guard body.count <= 49152, issuer.isValidSignature(sig,
       for: Data("FortisWire iOS profile v1\n".utf8) + body) else { throw WireError.profile }
-    let profile = try JSONDecoder().decode(Profile.self, from: body)
+    return try JSONDecoder().decode(Profile.self, from: body)
+  }
+
+  func verified(_ invite: Invitation, device: Data) throws -> Profile {
+    let profile = try authenticatedBody(invite)
     try profile.validate(device: device, invitation: invite)
     return profile
   }
@@ -214,6 +219,11 @@ enum Identity {
           challenge.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { throw WireError.key }
     var result = try signed("FortisNet device v1\n" + challenge, key(create: true))
     if let installed: Installed = try? load("current") {
+      #if os(macOS)
+      // An expired certificate cannot authorize a binding. Sign the new
+      // account challenge with the same device key and request a replacement.
+      if try DeviceExchange.expiredClient(installed, now: Date()) { return result }
+      #endif
       result["installed"] = String(decoding: try JSONEncoder().encode(installed.signed), as: UTF8.self)
     }
     return result
@@ -266,6 +276,22 @@ enum Identity {
     guard result == errSecSuccess || result == errSecItemNotFound else { throw WireError.key }
     try save(installed, as: "current")
   }
+
+  #if os(macOS)
+  static func recoverAccount(pin: String) async throws {
+    let old: Installed = try load("current")
+    let signer = try key()
+    let device = try point(signer)
+    let registered: Data = try load("account")
+    guard registered == device else { throw WireError.key }
+    let invite = try DeviceExchange.recoveryInvitation(old, pin, device, now: Date())
+    let fresh = try await DeviceExchange.fetch(invite, signer)
+    let current: Installed = try load("current")
+    guard current.signed.id == old.signed.id, try point(key()) == device else { throw WireError.busy }
+    let before = try old.signed.authenticatedBody(old.invitation)
+    try save(DeviceExchange.checkedReplacement(old, before, fresh, device), as: "current")
+  }
+  #endif
 
   static func renewal(_ id: String) throws -> (Installed, Invitation, SecKey)? {
     let stored: Installed = try load("current")
@@ -376,8 +402,36 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
                       host: stored.invitation.host, slot: profile.slot)
   }
 
+  #if os(macOS)
+  static func expiredClient(_ old: Installed, now: Date) throws -> Bool {
+    let profile = try old.signed.authenticatedBody(old.invitation)
+    guard let leaf = SecCertificateCreateWithData(nil, profile.client as CFData),
+          let values = SecCertificateCopyValues(leaf, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) as? [CFString: Any],
+          let field = values[kSecOIDX509V1ValidityNotAfter] as? [CFString: Any],
+          let end = field[kSecPropertyKeyValue] as? Double else { throw WireError.profile }
+    return now.timeIntervalSinceReferenceDate >= end
+  }
+
+  static func recoveryInvitation(_ old: Installed, _ pin: String, _ device: Data, now: Date) throws -> Invitation {
+    let invite = old.invitation
+    try check(invite)
+    guard invite.issuer == Data(base64Encoded: pin), try expiredClient(old, now: now) else { throw WireError.profile }
+    let profile = try old.signed.authenticatedBody(invite)
+    guard profile.challenge == invite.challenge, profile.slot == invite.slot,
+          let leaf = SecCertificateCreateWithData(nil, profile.client as CFData),
+          let key = SecCertificateCopyKey(leaf),
+          SecKeyCopyExternalRepresentation(key,nil) as Data? == device,
+          let next = try next(old,profile,now:now) else { throw WireError.profile }
+    return next
+  }
+  #endif
+
   static func rotation(_ old: Installed, _ new: Installed, _ device: Data) throws -> Installed {
     let before = try old.signed.verified(old.invitation, device: device)
+    return try checkedReplacement(old, before, new, device)
+  }
+
+  fileprivate static func checkedReplacement(_ old: Installed, _ before: Profile, _ new: Installed, _ device: Data) throws -> Installed {
     let after = try new.signed.verified(new.invitation, device: device)
     guard old.invitation.issuer == new.invitation.issuer, old.invitation.host == new.invitation.host,
           before.nextChallenge == after.challenge, before.client != after.client,

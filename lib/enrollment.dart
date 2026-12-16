@@ -9,3 +9,14 @@ Object enrollmentRequest(String input, {String issuer = enrollmentIssuer}) {
   if (invitation.isNotEmpty || issuer.isEmpty) return invitation;
   return {'issuer': issuer};
 }
+
+/// macOS also checks this pin when connecting. A Dart value alone cannot
+/// replace a missing or different key in the signed application bundle.
+String? macEnrollmentIssuer(
+  String? bundled, {
+  String configured = enrollmentIssuer,
+}) {
+  if (bundled == null || bundled.isEmpty) return null;
+  if (configured.isNotEmpty && configured != bundled) return null;
+  return bundled;
+}

@@ -67,6 +67,13 @@ func test() throws {
     let early = try DeviceExchange.next(old, profile, now: due.addingTimeInterval(-1))
     precondition(early == nil)
     let next = try DeviceExchange.next(old, profile, now: due)!
+    let pin = invite.issuer.base64EncodedString()
+    let later = due.addingTimeInterval(86400 * 40)
+    rejected { _ = try DeviceExchange.recoveryInvitation(old, pin, device, now: Date()) }
+    rejected { _ = try DeviceExchange.recoveryInvitation(old, "bad", device, now: later) }
+    rejected { _ = try DeviceExchange.recoveryInvitation(old, pin, Data(), now: later) }
+    let recovery = try DeviceExchange.recoveryInvitation(old, pin, device, now: later)
+    precondition(recovery.challenge == next.challenge && recovery.slot == next.slot)
     try DeviceExchange.payload(next, key).write(to: URL(fileURLWithPath: "proof.json"))
     try run(["renew"])
     let bytes = try Data(contentsOf: URL(fileURLWithPath: "profile.json"))

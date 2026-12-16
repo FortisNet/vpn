@@ -12,8 +12,16 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'enrollment.dart';
+import 'account_plan.dart';
+import 'payment_history.dart';
+import 'palette.dart';
 
-const accountEnabled = bool.fromEnvironment('FORTIS_ACCOUNT');
+part 'account_view.dart';
+
+const accountEnabled = bool.fromEnvironment(
+  'FORTIS_ACCOUNT',
+  defaultValue: true,
+);
 const _host = 'account.fortisnet.io';
 const _key = 'fortis.vpn.session.v1';
 const _products = {'io.fortisnet.vpn.monthly', 'io.fortisnet.vpn.yearly'};
@@ -33,7 +41,13 @@ class AccountClient {
     try {
       final request = await client.openUrl(
         body == null ? 'GET' : 'POST',
-        Uri.https(_host, '/v1/$path'),
+        Uri.https(
+          _host,
+          '/v1/${path.split('?').first}',
+          path.contains('?')
+              ? Uri.splitQueryString(path.split('?').last)
+              : null,
+        ),
       );
       request.followRedirects = false;
       if (session != null) {
@@ -53,8 +67,15 @@ class AccountClient {
         throw const AccountFailure('Session expired. Sign in again.');
       }
       if (result.statusCode != 200) {
+        if (result.statusCode == 429) {
+          throw const AccountFailure(
+            'Too many attempts. Please try again in a minute.',
+          );
+        }
         final code = (jsonDecode(text) as Map)['error'];
         throw AccountFailure(switch (code) {
+          'voucher_unavailable' => 'This voucher is invalid or unavailable.',
+          'approval_required' => 'Approve in the browser first. If five minutes have passed, start again.',
           'wrong_account' || 'bound_elsewhere' =>
             'Use the FortisNet account that made this purchase.',
           'device_retired' =>
@@ -73,14 +94,49 @@ class AccountClient {
 }
 
 class AccountGate extends StatefulWidget {
-  const AccountGate({super.key, required this.child, this.client});
+  static bool allowConnection(BuildContext context) {
+    final account = context.findAncestorStateOfType<_AccountGateState>();
+    if (account == null) {
+      return true;
+    } // Standalone preview and native test harnesses.
+    if (account.api.session != null &&
+        account.active &&
+        !account.stale &&
+        (account.plan?.actions != true ||
+            account.plan!.devices.any((device) => device.local))) {
+      return true;
+    }
+    account.prompt();
+    return false;
+  }
+
+  static bool signedOut(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.signedOut ??
+      false;
+
+  static int activationVersion(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_Privacy>()
+          ?.activationVersion ??
+      0;
+
+  static bool hideIp(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.hidden ?? false;
+
+  const AccountGate({
+    super.key,
+    required this.child,
+    this.client,
+    this.openExternal,
+  });
+  final Future<bool> Function(Uri)? openExternal;
   final AccountClient? client;
   final Widget child;
   @override
   State<AccountGate> createState() => _AccountGateState();
 }
 
-class _AccountGateState extends State<AccountGate> {
+class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   late final api = widget.client ?? AccountClient();
   static const storage = FlutterSecureStorage(
     iOptions: IOSOptions(
@@ -95,15 +151,210 @@ class _AccountGateState extends State<AccountGate> {
   StreamSubscription<List<PurchaseDetails>>? listener;
   final pending = <String, PurchaseDetails>{};
   List<ProductDetails> offers = [];
-  Map<String, dynamic>? plan, pair;
+  Map<String, dynamic>? pair;
+  AccountPlan? plan;
+  List<Payment>? payments;
+  String? cursor;
+
+  Future<void> claimVoucher(BuildContext context) async {
+    final session = api.session;
+    String code = '';
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Claim voucher'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Your voucher adds time after any current VPN access. It does not renew automatically.',
+            ),
+            TextField(
+              autofocus: true,
+              maxLength: 80,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(labelText: 'VPN voucher code'),
+              onChanged: (value) => code = value.trim(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Redeem voucher'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        session == null ||
+        api.session != session ||
+        submitted != true) {
+      return;
+    }
+    Payment? receipt;
+    await run(() async {
+      if (code.isEmpty) throw const AccountFailure('Enter a voucher code.');
+      final result = await api.request('vpn/vouchers/claim', {'code': code});
+      receipt = Payment.fromJson(result['receipt']);
+      cursor = null;
+      payments = null;
+      await loadPlan();
+    });
+    if (!context.mounted || receipt == null || api.session != session) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Voucher redeemed'),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Receipt saved in VPN payment history.'),
+              PaymentCard(receipt!, expanded: true),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> loadPayments() async {
+    final result = PaymentPage.fromJson(
+      await api.request(
+        cursor == null ? 'payments' : 'payments?before=$cursor',
+      ),
+    );
+    payments = [if (cursor != null) ...?payments, ...result.payments];
+    cursor = result.next;
+  }
+
+  void hidePayments() => setState(() {
+    payments = null;
+    cursor = null;
+  });
+
+  Timer? timer;
+  int activationVersion = 0;
+  bool stale = false;
+  final navigator = GlobalKey<NavigatorState>();
+  final shell = GlobalKey<ScaffoldState>();
+  bool prompting = false, hidden = false;
+  static const privacyKey = 'fortis.vpn.hide-ip.v1';
+
+  void openAccount() {
+    shell.currentState?.openEndDrawer();
+    if (api.session != null) run(refresh);
+  }
+
+  Future<void> prompt() async {
+    final context = navigator.currentState?.overlay?.context;
+    if (prompting || context == null) return;
+    prompting = true;
+    final login = api.session == null;
+    try {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(login ? 'Sign in to connect' : 'Check VPN access'),
+          content: Text(
+            login
+                ? 'Browse servers without an account. Sign in with FortisNet to connect to a VPN server.'
+                : stale
+                ? 'Refresh your account before connecting.'
+                : active
+                ? 'Activate this device in My Account before connecting.'
+                : 'An active VPN plan is required to connect.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(login ? 'Sign in' : 'My Account'),
+            ),
+          ],
+        ),
+      );
+      if (mounted && proceed == true) openAccount();
+    } finally {
+      prompting = false;
+    }
+  }
+
+  Future<void> settings(BuildContext context) async {
+    final account = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (dialog, update) => AlertDialog(
+          title: const Text('Settings'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Hide public IP'),
+                subtitle: const Text('Mask your address on the dashboard.'),
+                value: hidden,
+                onChanged: (value) {
+                  setState(() => hidden = value);
+                  update(() {});
+                  run(
+                    () async =>
+                        storage.write(key: privacyKey, value: value.toString()),
+                  );
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.person_outline),
+                title: Text(api.session == null ? 'Sign in' : 'My Account'),
+                onTap: () => Navigator.pop(dialog, true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && account == true) openAccount();
+  }
+
+  ({String id, String ticket})? approval;
+  String? get reminder =>
+      plan?.reminder(DateTime.now()) ??
+      (plan != null && !active ? 'No active VPN access' : null);
   String message = '';
-  bool busy = false, controls = false, consent = false, purchaseArrived = false;
+  bool busy = false, consent = false, purchaseArrived = false;
   bool get store => Platform.isIOS || Platform.isAndroid || Platform.isMacOS;
-  bool get london => plan?["londonTest"] == true;
-  bool get active => plan?['expires'] != null;
+  bool get london => plan?.london == true;
+  bool get active => plan?.active(DateTime.now()) == true;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    schedule();
     if (store) {
       listener = InAppPurchase.instance.purchaseStream.listen(
         (items) {
@@ -139,29 +390,48 @@ class _AccountGateState extends State<AccountGate> {
     }
     run(() async {
       api.session = await storage.read(key: _key);
+      hidden = await storage.read(key: privacyKey) == 'true';
       if (api.session != null) {
         consent = true;
         await refresh();
-        if (Platform.isMacOS &&
-            active &&
-            (plan?['devices'] as List?)?.isNotEmpty == true) {
-          controls = true;
-        }
       }
     });
   }
 
+  void schedule() {
+    timer?.cancel();
+    timer = Timer.periodic(const Duration(minutes: 2), (_) => sync());
+  }
+
+  void sync() {
+    if (mounted && !busy && api.session != null) run(loadPlan, automatic: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    timer?.cancel();
+    if (state == AppLifecycleState.resumed) {
+      schedule();
+      sync();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
     listener?.cancel();
     super.dispose();
   }
 
-  Future<void> run(Future<void> Function() action) async {
-    if (busy) return;
+  Future<void> run(
+    Future<void> Function() action, {
+    bool automatic = false,
+  }) async {
+    if (!mounted || busy) return;
     setState(() {
       busy = true;
-      message = '';
+      if (!automatic) message = '';
     });
     try {
       await action();
@@ -172,19 +442,21 @@ class _AccountGateState extends State<AccountGate> {
     } on AccountFailure catch (e) {
       message = e.message;
       if (api.session == null) {
-        plan = null;
+        clearAccount();
         await storage.delete(key: _key);
       }
     } catch (_) {
-      message = 'Could not complete this step. Check connectivity and retry.';
+      if (!automatic) {
+        message = 'Could not complete this step. Check connectivity and retry.';
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   Future<void> refresh() async {
-    plan = await api.request('vpn');
-    if (plan?['portalOnly'] == true) return;
+    await loadPlan();
+    if (plan?.portalOnly == true) return;
     final purchases = pending.entries.toList();
     for (final entry in purchases) {
       await api.request(Platform.isAndroid ? 'vpn/play' : 'vpn/apple', {
@@ -196,7 +468,7 @@ class _AccountGateState extends State<AccountGate> {
       pending.remove(entry.key);
     }
     if (purchases.isNotEmpty) {
-      plan = await api.request('vpn');
+      await loadPlan();
     }
     if (!active && store) {
       final result = await InAppPurchase.instance.queryProductDetails(
@@ -230,7 +502,12 @@ class _AccountGateState extends State<AccountGate> {
   }
 
   Future<void> activateDevice() async {
-    if (enrollmentIssuer.isEmpty && (!Platform.isMacOS || london)) {
+    final issuer = Platform.isMacOS
+        ? macEnrollmentIssuer(
+            await native.invokeMethod<String>('bundledIssuer'),
+          )
+        : enrollmentIssuer;
+    if (issuer == null || issuer.isEmpty) {
       throw const AccountFailure('This build has no trusted VPN issuer.');
     }
     final nonce = (await api.request('vpn/challenge', {}))['challenge'];
@@ -247,11 +524,15 @@ class _AccountGateState extends State<AccountGate> {
     if (await native.invokeMethod('activateAccount') != 'ok') {
       throw const AccountFailure('Device activation failed.');
     }
-    if ((!Platform.isMacOS || london) &&
-        await native.invokeMethod('gateways') == null) {
-      final status = await native.invokeMethod('enroll', {
-        'issuer': enrollmentIssuer,
-      });
+    final gateways = await native.invokeListMethod<String>('gateways');
+    if (Platform.isMacOS && gateways != null && gateways.isEmpty) {
+      if (await native.invokeMethod('recoverAccount') != 'installed') {
+        throw const AccountFailure(
+          'Could not renew this device certificate. Keep your device key and contact support.',
+        );
+      }
+    } else if ((!Platform.isMacOS || london) && gateways == null) {
+      final status = await native.invokeMethod('enroll', {'issuer': issuer});
       if (!['installed', 'ok'].contains(status)) {
         throw const AccountFailure('Enrollment failed. Retry activation.');
       }
@@ -264,16 +545,27 @@ class _AccountGateState extends State<AccountGate> {
         );
       }
     }
-    controls = true;
+    await loadPlan();
+    activationVersion++;
+    closeAccount();
   }
 
   Future<void> logout() async {
     await api.request('auth/logout', {});
+    clearAccount();
+    await storage.delete(key: _key);
+  }
+
+  void clearAccount() {
     api.session = null;
     plan = null;
+    payments = null;
+    cursor = null;
+    approval = null;
+    stale = false;
+    purchaseArrived = false;
     offers = [];
     consent = false;
-    await storage.delete(key: _key);
   }
 
   Widget button(String label, Future<void> Function() action) => Padding(
@@ -283,184 +575,88 @@ class _AccountGateState extends State<AccountGate> {
       child: Text(label),
     ),
   );
-  @override
-  Widget build(BuildContext context) {
-    if (controls) {
-      return MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: Column(
-          children: [
-            Material(
-              color: const Color(0xff101f2c),
-              child: SafeArea(
-                bottom: false,
-                child: TextButton(
-                  onPressed: () {
-                    setState(() => controls = false);
-                    if (api.session != null) run(refresh);
-                  },
-                  child: const Text(
-                    'FortisNet Account',
-                    style: TextStyle(color: Color(0xff78ebde)),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              child: MediaQuery.removePadding(
-                context: context,
-                removeTop: true,
-                child: widget.child,
-              ),
-            ),
-          ],
-        ),
-      );
+
+  void closeAccount() => shell.currentState?.closeEndDrawer();
+
+  void cancelApproval() => setState(() => approval = null);
+
+  Future<void> loadPlan() async {
+    try {
+      final next = AccountPlan.fromJson(await api.request('vpn'));
+      if (!next.devices.any((d) => d.id == approval?.id)) approval = null;
+      plan = next;
+      stale = false;
+    } catch (_) {
+      stale = true;
+      rethrow;
     }
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xff09121b),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xff78ebde),
-            foregroundColor: Colors.black,
-            minimumSize: const Size(0, 48),
-          ),
-        ),
-      ),
-      home: Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Icon(
-                      Icons.shield_outlined,
-                      color: Color(0xff78ebde),
-                      size: 48,
-                    ),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'FortisNet Account',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (api.session == null) ...[
-                      const Text(
-                        'FortisNet processes your account ID, purchase verification, device public key, IP address and gateway lease to grant VPN access. Your device private key stays on this device.',
-                      ),
-                      if (pair == null)
-                        button('Continue and sign in', signIn)
-                      else ...[
-                        CopyableValue(
-                          pair!['code'],
-                          label: 'pairing code',
-                          style: const TextStyle(
-                            fontSize: 26,
-                            letterSpacing: 3,
-                          ),
-                        ),
-                        const Text(
-                          'Enter this code at account.fortisnet.io within five minutes. Never share it.',
-                        ),
-                        button('Open FortisNet sign-in', () async {
-                          await launchUrl(
-                            Uri.https(_host, '/', {'pair': 'vpn'}),
-                            mode: LaunchMode.externalApplication,
-                          );
-                        }),
-                        button('Finish sign-in', redeem),
-                        button('New code', signIn),
-                      ],
-                    ] else ...[
-                      if (london)
-                        const Text(
-                          'London test · 138.68.172.190',
-                          style: TextStyle(color: Color(0xff78ebde)),
-                        ),
-                      if (active) ...[
-                        Text(
-                          'VPN access until ${DateTime.parse(plan!['expires']).toLocal()}',
-                        ),
-                        const Text('Disconnect before activating this device.'),
-                        for (final d in plan!['devices']) ...[
-                          Text(
-                            '${d["label"]} · ${d["digest"].substring(0, 8)}',
-                          ),
-                          if (DateTime.tryParse(d['lease_until'] ?? '')
-                                  ?.isAfter(DateTime.now()) ==
-                              true)
-                            button('Release this connection', () async {
-                              await api.request(
-                                'vpn/devices/${d["digest"]}/release',
-                                {},
-                              );
-                              await refresh();
-                            }),
-                        ],
-                        button('Activate this device', activateDevice),
-                      ] else if (plan?['portalOnly'] == true) ...[
-                        const Text(
-                          'No access on this account. Sign in with the account approved for testing.',
-                        ),
-                      ] else if (plan != null) ...[
-                        const Text(
-                          'Fortis VPN · 3 simultaneous devices. Subscriptions renew automatically until cancelled in your store settings.',
-                        ),
-                        for (final p in offers)
-                          button(
-                            '${p.title} · ${p.price} / ${p.id.endsWith('yearly') ? 'year' : 'month'}',
-                            () async {
-                              final started = await InAppPurchase.instance
-                                  .buyNonConsumable(
-                                    purchaseParam: PurchaseParam(
-                                      productDetails: p,
-                                      applicationUserName: plan!['account'],
-                                    ),
-                                  );
-                              if (!started) {
-                                throw const AccountFailure(
-                                  'Purchase unavailable.',
-                                );
-                              }
-                            },
-                          ),
-                      ],
-                      if (store && plan != null && plan?['portalOnly'] != true)
-                        button('Restore purchases', () async {
-                          await InAppPurchase.instance.restorePurchases(
-                            applicationUserName: plan!['account'],
-                          );
-                          await refresh();
-                        }),
-                      button('Refresh account', refresh),
-                      button('Sign out', logout),
-                    ],
-                    if (busy) const LinearProgressIndicator(),
-                    if (message.isNotEmpty)
-                      Text(
-                        message,
-                        style: const TextStyle(color: Colors.amber),
-                      ),
-                    TextButton(
-                      onPressed: () => setState(() => controls = true),
-                      child: const Text('Open VPN controls'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
+
+  Future<void> external(Uri uri) async {
+    if (!await (widget.openExternal?.call(uri) ??
+        launchUrl(uri, mode: LaunchMode.externalApplication))) {
+      throw const AccountFailure('Unable to open the browser.');
+    }
+  }
+
+  Future<void> changeDevice(
+    BuildContext context,
+    AccountDevice device,
+    String action,
+  ) async {
+    final session = api.session;
+    final value = await confirmDevice(context, device, action);
+    if (value == null ||
+        !mounted ||
+        session == null ||
+        session != api.session) {
+      return;
+    }
+    await run(() async {
+      final path = 'vpn/devices/${device.id}/$action';
+      final result = await api.request(
+        path,
+        action == 'rename' ? {'label': value} : {},
+      );
+      if (action == 'request-revoke') {
+        final token = result['ticket'] as String;
+        if (!RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(token)) {
+          throw const FormatException();
+        }
+        approval = (id: device.id, ticket: token);
+        await external(Uri.parse('https://$_host/#revoke=${device.id}.$token'));
+      } else {
+        await loadPlan();
+      }
+    });
+  }
+
+  Future<void> finishRevoke() async {
+    final request = approval!;
+    await api.request('vpn/devices/${request.id}/revoke', {
+      'ticket': request.ticket,
+    });
+    approval = null;
+    await loadPlan();
+  }
+
+  @override
+  Widget build(BuildContext context) => accountApp();
+}
+
+class _Privacy extends InheritedWidget {
+  const _Privacy({
+    required this.activationVersion,
+    required this.hidden,
+    required this.signedOut,
+    required super.child,
+  });
+  final int activationVersion;
+  final bool signedOut;
+  final bool hidden;
+  @override
+  bool updateShouldNotify(_Privacy oldWidget) =>
+      activationVersion != oldWidget.activationVersion ||
+      hidden != oldWidget.hidden ||
+      signedOut != oldWidget.signedOut;
 }

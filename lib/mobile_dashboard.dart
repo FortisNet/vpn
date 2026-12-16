@@ -1,3 +1,5 @@
+import 'account.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -104,6 +106,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   bool recheck = false;
 
   Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
+    if (!AccountGate.allowConnection(context)) return;
     final origin = vpn?.gateway;
     final switching = vpn?.active == true;
     bool eligible() =>
@@ -228,8 +231,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (!mounted || request != epoch) return;
       expiry?.cancel();
       if (widget.tablet != null) clientIp = result.clientIp;
-      final available = result.nodes.where((s) => s.vpnReady).toList();
-      servers = available;
+      servers = result.nodes;
       selected =
           servers.where((s) => s.ip == vpn?.gateway).firstOrNull?.id ??
           servers.where((s) => s.id == selected).firstOrNull?.id ??
@@ -315,7 +317,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         device: widget.devicePanel!,
         servers: servers,
         points: points,
-        clientIp: clientIp,
+        clientIp: AccountGate.hideIp(context) ? null : clientIp,
         note: loading && servers.isEmpty ? 'Fetching servers…' : note,
         fresh: fresh,
         refresh: loading ? null : refresh,
@@ -411,6 +413,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             onConnect:
                 !loading &&
                     (fresh || recheck) &&
+                    group.value.any((s) => s.vpnReady) &&
                     vpn?.active == false &&
                     vpn?.busy == false
                 ? () => connectCountry(group.key)
@@ -446,7 +449,18 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                         fontSize: 12,
                       ),
                     ),
-                    trailing: vpn?.canSwitch(s, servers) == true
+                    trailing:
+                        vpn != null &&
+                            !vpn!.active &&
+                            s.vpnReady &&
+                            (fresh || recheck)
+                        ? TextButton(
+                            onPressed: loading || vpn!.busy
+                                ? null
+                                : () => connectCountry(s.country, s),
+                            child: const Text('Connect'),
+                          )
+                        : vpn?.canSwitch(s, servers) == true
                         ? TextButton(
                             onPressed:
                                 loading || (!fresh && !recheck) || vpn!.busy

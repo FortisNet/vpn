@@ -1,3 +1,5 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/desktop_tray.dart';
 import 'package:fortis_vpn/network_globe.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
@@ -55,8 +57,105 @@ class FakeWorker extends MacTunnel {
 }
 
 void main() {
+  testWidgets(
+    'an unavailable profile explains activation without hiding the node',
+    (tester) async {
+      const node = RegisteredNode(
+        'london',
+        'London, UK',
+        '138.68.172.190',
+        1,
+        true,
+      );
+      final data = DirectorySnapshot('192.0.2.100', [node]).forBrowsing({});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: FakeWorker(),
+            fetch: () async => data,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Activate this device'), findsOneWidget);
+      expect(find.text(node.ip), findsOneWidget);
+      expect(data.nodes.single.vpnReady, isFalse);
+    },
+  );
+
   const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
   const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
+  testWidgets(
+    'public browsing and Settings work before login, connect cannot start a tunnel',
+    (t) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final worker = FakeWorker();
+      await t.pumpWidget(
+        AccountGate(
+          child: MaterialApp(
+            home: DiscoveryDashboard(
+              tunnel: worker,
+              fetch: () async =>
+                  const DirectorySnapshot('198.51.100.50', [one]),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text(one.ip), findsOneWidget);
+      await t.tap(find.text('Settings'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Hide public IP'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      expect(find.text('198.51.100.50'), findsNothing);
+      await t.tap(find.text('Connect'));
+      await t.pumpAndSettle();
+      expect(find.text('Sign in to connect'), findsOneWidget);
+      expect(worker.peer, isNull);
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(find.text(one.ip), findsOneWidget);
+      await t.tap(find.text('Connect'));
+      await t.pumpAndSettle();
+      await t.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Sign in'),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Continue and sign in'), findsOneWidget);
+      expect(worker.peer, isNull);
+    },
+  );
+  test('public list retains ineligible nodes without allowing connections', () {
+    const full = RegisteredNode(
+      'full',
+      'Berlin',
+      '198.51.100.3',
+      1,
+      true,
+      false,
+      31,
+      false,
+      0,
+    );
+    const all = DirectorySnapshot('198.51.100.50', [one, two, full]);
+    expect(all.forBrowsing({one.ip}).nodes.map((n) => n.vpnReady), [
+      true,
+      false,
+      false,
+    ]);
+    expect(all.forBrowsing(null).nodes.map((n) => n.vpnReady), [
+      true,
+      true,
+      false,
+    ]);
+    expect(all.forBrowsing({}).nodes.where((n) => n.vpnReady), isEmpty);
+  });
   testWidgets(
     'live globe and active gateway metrics reset on switch and disconnect',
     (t) async {

@@ -1,0 +1,516 @@
+part of 'account.dart';
+
+extension _View on _AccountGateState {
+  Widget accountApp() => MaterialApp(
+    navigatorKey: navigator,
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData.dark().copyWith(
+      scaffoldBackgroundColor: Palette.background,
+      colorScheme: const ColorScheme.dark(
+        primary: Palette.accent,
+        surface: Palette.surface,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+      ),
+    ),
+    home: Builder(
+      builder: (context) => Scaffold(
+        key: shell,
+        endDrawerEnableOpenDragGesture: false,
+        endDrawer: accountDrawer(context),
+        body: Column(
+          children: [
+            Material(
+              color: Palette.sidebar,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      Image.asset(
+                        'assets/fortis_mark.png',
+                        width: 28,
+                        height: 28,
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Fortis VPN',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 17,
+                          ),
+                        ),
+                      ),
+                      if (MediaQuery.sizeOf(context).width > 540)
+                        TextButton.icon(
+                          icon: const Icon(Icons.settings_outlined),
+                          onPressed: () => settings(context),
+                          label: const Text('Settings'),
+                        )
+                      else
+                        IconButton(
+                          icon: const Icon(Icons.settings_outlined),
+                          tooltip: 'Settings',
+                          onPressed: () => settings(context),
+                        ),
+                      TextButton.icon(
+                        icon: MediaQuery.sizeOf(context).width < 360
+                            ? null
+                            : const Icon(Icons.person_outline),
+                        label: Text(
+                          api.session == null ? 'Sign in' : 'My Account',
+                        ),
+                        onPressed: openAccount,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (api.session != null && (stale || reminder != null))
+              Text(
+                stale ? 'Account sync failed' : reminder!,
+                style: const TextStyle(color: Palette.muted),
+              ),
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: _Privacy(
+                  activationVersion: activationVersion,
+                  signedOut: api.session == null,
+                  hidden: hidden,
+                  child: widget.child,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget accountDrawer(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    // Below 640 logical pixels the minimum takes priority, up to the viewport.
+    final drawerWidth = 320.0.clamp(width / 2, width).toDouble();
+    return Drawer(
+      width: drawerWidth,
+      backgroundColor: Palette.background,
+      semanticLabel: 'My Account',
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.shield_outlined,
+                    color: Palette.accent,
+                    size: 32,
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'My Account',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close account',
+                    onPressed: closeAccount,
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Palette.line),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 16),
+                    if (stale)
+                      const Text(
+                        'Sync failed. Account details may be out of date.',
+                        style: TextStyle(color: Palette.muted),
+                      ),
+                    if (message.isNotEmpty)
+                      Text(
+                        message,
+                        style: const TextStyle(color: Palette.muted),
+                      ),
+                    if (busy) const LinearProgressIndicator(),
+                    if (api.session == null)
+                      ...signInPanel()
+                    else ...[
+                      if (plan case final data?) ...[
+                        ...subscription(context, data),
+                        Text(
+                          'Devices · ${data.devices.length} / ${data.registrationLimit}',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 6),
+                        if (data.devices.isEmpty)
+                          const Text('No devices registered.'),
+                        for (final d in data.devices)
+                          deviceRow(context, d, data.actions),
+                        ...management(data),
+                        ...paymentHistory(),
+                      ],
+                      OutlinedButton(
+                        onPressed: busy ? null : () => run(refresh),
+                        child: const Text('Refresh account'),
+                      ),
+                      TextButton(
+                        onPressed: busy ? null : () => run(logout),
+                        child: const Text('Sign out'),
+                      ),
+                    ],
+                    TextButton(
+                      onPressed: closeAccount,
+                      child: const Text('Open VPN controls'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> signInPanel() => [
+    const Text(
+      'FortisNet processes your account ID, purchase verification, device public key, IP address and gateway lease to grant VPN access. Your device private key stays on this device.',
+    ),
+    if (pair == null)
+      button('Continue and sign in', signIn)
+    else ...[
+      CopyableValue(
+        pair!['code'],
+        label: 'pairing code',
+        style: const TextStyle(fontSize: 26, letterSpacing: 3),
+      ),
+      const Text(
+        'Enter this code at account.fortisnet.io within five minutes. Never share it.',
+      ),
+      button('Open FortisNet sign-in', () async {
+        await external(Uri.https(_host, '/', {'pair': 'vpn'}));
+      }),
+      button('Finish sign-in', redeem),
+      button('New code', signIn),
+    ],
+  ];
+
+  List<Widget> subscription(BuildContext context, AccountPlan data) => [
+    summary(context, data),
+    TextButton.icon(
+      onPressed: busy ? null : () => claimVoucher(context),
+      icon: const Icon(Icons.redeem),
+      label: const Text('Claim voucher'),
+    ),
+    if (active) ...[
+      const SizedBox(height: 12),
+      const Text('Disconnect before activating this device.'),
+      if (!stale) button('Activate this device', activateDevice),
+    ] else if (data.portalOnly) ...[
+      const Text('Claim a voucher to activate VPN access.'),
+    ] else ...[
+      const Text(
+        'Fortis VPN · 3 simultaneous devices. Subscriptions renew automatically until cancelled in your store settings.',
+      ),
+      for (final p in offers)
+        button(
+          '${p.title} · ${p.price} / ${p.id.endsWith('yearly') ? 'year' : 'month'}',
+          () async {
+            final started = await InAppPurchase.instance.buyNonConsumable(
+              purchaseParam: PurchaseParam(
+                productDetails: p,
+                applicationUserName: data.id,
+              ),
+            );
+            if (!started) {
+              throw const AccountFailure('Purchase unavailable.');
+            }
+          },
+        ),
+    ],
+    if (store && !data.portalOnly)
+      button('Restore purchases', () async {
+        await InAppPurchase.instance.restorePurchases(
+          applicationUserName: data.id,
+        );
+        await refresh();
+      }),
+
+    const SizedBox(height: 24),
+  ];
+
+  List<Widget> paymentHistory() => [
+    const SizedBox(height: 12),
+    if (payments != null) ...[
+      const Text(
+        'VPN payment history',
+        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      ),
+      if (payments!.isEmpty) const Text('No VPN payments recorded yet.'),
+      for (final p in payments!) PaymentCard(p),
+    ],
+    TextButton.icon(
+      icon: const Icon(Icons.receipt_long_outlined),
+      onPressed: busy ? null : () => run(loadPayments),
+      label: Text(
+        payments == null
+            ? 'View VPN payments'
+            : cursor == null
+            ? 'Refresh payments'
+            : 'Show older payments',
+      ),
+    ),
+    if (payments != null)
+      TextButton(
+        onPressed: busy ? null : hidePayments,
+        child: const Text('Hide payments'),
+      ),
+    const SizedBox(height: 12),
+  ];
+
+  List<Widget> management(AccountPlan data) => [
+    for (final provider in data.sources)
+      if (provider == 'apple' || provider == 'google')
+        TextButton(
+          onPressed: busy
+              ? null
+              : () => run(
+                  () => external(
+                    Uri.parse(
+                      provider == 'apple'
+                          ? 'https://apps.apple.com/account/subscriptions'
+                          : 'https://play.google.com/store/account/subscriptions',
+                    ),
+                  ),
+                ),
+          child: Text(
+            provider == 'apple'
+                ? 'Manage Apple subscription'
+                : 'Manage Google Play subscription',
+          ),
+        ),
+    TextButton(
+      onPressed: busy ? null : () => run(() => external(Uri.https(_host, '/'))),
+      child: const Text('Manage FortisNet account'),
+    ),
+  ];
+
+  String date(BuildContext context, DateTime instant) {
+    final time = instant.toLocal();
+    return '${MaterialLocalizations.of(context).formatMediumDate(time)} ${time.year} · ${TimeOfDay.fromDateTime(time).format(context)}';
+  }
+
+  Widget panel(List<Widget> children) => Container(
+    margin: const EdgeInsets.only(top: 8),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Palette.surface,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: Palette.line),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
+
+  Widget summary(BuildContext context, AccountPlan data) {
+    final count = data.reserved(DateTime.now());
+    const labels = {
+      'card': 'Card',
+      'voucher': 'Voucher',
+      'bitcoin': 'Bitcoin',
+      'apple': 'Apple',
+      'google': 'Google Play',
+    };
+    return panel([
+      Text(
+        active
+            ? (london ? 'London test · 138.68.172.190' : 'Fortis VPN · Active')
+            : 'No active VPN access',
+        style: TextStyle(
+          color: active ? Palette.accent : Palette.muted,
+          fontSize: 18,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      if (data.sources.any(labels.containsKey))
+        Text(
+          data.sources
+              .where(labels.containsKey)
+              .map((s) => labels[s]!)
+              .join(' · '),
+        ),
+      if (active) Text('Access until ${date(context, data.expires!)}'),
+      if (active && reminder != null)
+        Text(reminder!, style: const TextStyle(color: Palette.muted)),
+      const SizedBox(height: 16),
+      Text('$count / ${data.limit} connections reserved'),
+      const SizedBox(height: 8),
+      LinearProgressIndicator(value: data.limit > 0 ? count / data.limit : 0),
+      const SizedBox(height: 8),
+      const Text(
+        'A reservation can last 15 minutes after disconnect.',
+        style: TextStyle(color: Palette.secondary),
+      ),
+      if (data.id != null)
+        CopyableValue(
+          data.id!,
+          label: 'account ID',
+          style: const TextStyle(fontSize: 12, color: Palette.secondary),
+        ),
+    ]);
+  }
+
+  Widget deviceRow(BuildContext context, AccountDevice d, bool actions) {
+    final reserved = d.reserved(DateTime.now());
+    return panel([
+      Row(
+        children: [
+          Icon(
+            d.local ? Icons.verified_user_outlined : Icons.devices,
+            color: d.local ? Palette.accent : Palette.secondary,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  d.name,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+                if (d.local)
+                  const Text(
+                    'This device',
+                    style: TextStyle(color: Palette.accent),
+                  ),
+                Text(
+                  d.id.substring(0, 8),
+                  style: const TextStyle(color: Palette.secondary),
+                ),
+              ],
+            ),
+          ),
+          if (actions ||
+              (reserved && active && (london || plan?.portalOnly == false)))
+            PopupMenuButton<String>(
+              tooltip: 'Manage ${d.name}',
+              enabled: !busy && !stale,
+              onSelected: (value) => changeDevice(context, d, value),
+              itemBuilder: (_) => [
+                if (actions)
+                  const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                if (reserved)
+                  const PopupMenuItem(
+                    value: 'release',
+                    child: Text('Release connection'),
+                  ),
+                if (actions)
+                  const PopupMenuItem(
+                    value: 'request-revoke',
+                    child: Text(
+                      'Revoke key',
+                      style: TextStyle(color: Colors.redAccent),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+      const SizedBox(height: 6),
+      Text(
+        reserved
+            ? 'Reserved until ${date(context, d.until!)}'
+            : 'No reservation',
+        style: const TextStyle(color: Palette.secondary),
+      ),
+      if (approval?.id == d.id) ...[
+        const Text(
+          'Approve in the browser, then finish here within five minutes. This permanently retires the key.',
+        ),
+        button('Finish revocation', finishRevoke),
+        TextButton(
+          onPressed: busy ? null : cancelApproval,
+          child: const Text('Cancel request'),
+        ),
+      ],
+    ]);
+  }
+}
+
+Future<String?> confirmDevice(
+  BuildContext context,
+  AccountDevice device,
+  String action,
+) {
+  var name = device.name;
+  final rename = action == 'rename';
+  final release = action == 'release';
+  return showDialog<String>(
+    context: context,
+    builder: (dialog) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: Text(
+          rename
+              ? 'Rename device'
+              : release
+              ? 'Release connection?'
+              : 'Revoke this key?',
+        ),
+        content: rename
+            ? TextFormField(
+                initialValue: name,
+                maxLength: 48,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Device name'),
+                onChanged: (value) => update(() => name = value.trim()),
+              )
+            : Text(
+                '${device.name} · ${device.id.substring(0, 8)}\n\n${release ? 'Free this reservation and unlink the device. It will need activation again. Existing access may last until the gateway updates.' : 'After browser approval and final confirmation, this key can never be used again.'}',
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: rename && name.isEmpty
+                ? null
+                : () => Navigator.pop(dialog, name),
+            child: Text(
+              rename
+                  ? 'Save'
+                  : release
+                  ? 'Release'
+                  : 'Open browser',
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

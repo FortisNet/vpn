@@ -1,3 +1,5 @@
+import 'account.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -185,6 +187,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   Future<void> switchExit(String target) async {
+    if (!AccountGate.allowConnection(context)) return;
     if (!foreground || switching || state != RouteState.active || !managed) {
       return;
     }
@@ -281,6 +284,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   Future<void> refresh(String action, {String? gateway}) async {
+    if (action == 'connect' && !AccountGate.allowConnection(context)) return;
     if (action == 'disconnect' || action == 'connect') resetSwitch();
     if (action == 'connect') enrollmentMessage = null;
     if (pending) {
@@ -469,7 +473,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         switching: switching,
         disconnect: () => refresh('disconnect'),
         active: running,
-        busy: updating || !managed,
+        busy: updating || (!managed && !AccountGate.signedOut(context)),
         message: error ?? message,
       ),
       controls: [

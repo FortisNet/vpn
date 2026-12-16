@@ -23,6 +23,49 @@ class FakeAccount extends AccountClient {
       case 'vpn':
         expect(session, 'vpnonly');
         return {'expires': '2030-01-01T00:00:00Z', 'devices': []};
+      case 'vpn/vouchers/claim':
+        expect(body, {'code': 'test-code'});
+        return {
+          'receipt': {
+            'type': 'voucher',
+            'product': 'Fortis VPN',
+            'amount': '0.00',
+            'currency': 'USD',
+            'duration': 'P1M',
+            'status': 'redeemed',
+            'receiptId': 'example-reference',
+            'service': 'vpn',
+            'redeemedAt': '2026-12-16T09:00:00Z',
+            'startsAt': '2026-12-16T09:00:00Z',
+            'endsAt': '2027-01-16T09:00:00Z',
+          },
+        };
+      case 'payments':
+        return {
+          'payments': [
+            {
+              'type': 'crypto',
+              'amount': '0.000000000000000001',
+              'currency': 'ETH',
+              'service': 'vpn',
+              'amount2': '2.30',
+              'currency2': 'USD',
+              'transactionId': '0xabc',
+              'chainId': 'eip155:1',
+              'product': 'Personal',
+              'duration': 'P30D',
+              'tax': '0',
+              'vat': '0.10',
+            },
+          ],
+          'next': '12345678-1234-1234-1234-123456789012',
+        };
+      case 'payments?before=12345678-1234-1234-1234-123456789012':
+        return {
+          'payments': [
+            {'type': 'apple_iap', 'amount': '2.990', 'currency': 'GBP'},
+          ],
+        };
       case 'auth/logout':
         return {};
       default:
@@ -60,6 +103,7 @@ void main() {
       addTearDown(
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
+      await click('Sign in');
       await click('Continue and sign in');
       expect(find.text('123456ABCDEF'), findsOneWidget);
       expect(find.text('private'), findsNothing);
@@ -76,11 +120,29 @@ void main() {
       client.approved = true;
       await click('Finish sign-in');
       expect(find.text('Activate this device'), findsOneWidget);
+      await click('Claim voucher');
+      await tester.enterText(find.byType(TextField), 'test-code');
+      await click('Redeem voucher');
+      expect(find.text('Voucher redeemed'), findsOneWidget);
+      expect(find.text('Duration · 1 month'), findsOneWidget);
+      expect(find.text('Receipt · example-reference'), findsOneWidget);
+      expect(find.text('test-code'), findsNothing);
+      await click('Done');
+      await click('View VPN payments');
+      await click('0.000000000000000001 ETH');
+      expect(find.text('Converted amount · 2.30 USD'), findsOneWidget);
+      expect(find.text('Tax · 0 ETH'), findsOneWidget);
+      expect(find.text('VAT · 0.10 ETH'), findsOneWidget);
+      expect(find.text('Duration · 30 days'), findsOneWidget);
+      expect(find.text('0xabc'), findsOneWidget);
+      await click('Show older payments');
+      expect(find.text('Apple In-App Purchase'), findsOneWidget);
       await click('Sign out');
+      expect(find.text('0xabc'), findsNothing);
       expect(client.session, isNull);
       await click('Open VPN controls');
       expect(find.text('Tunnel'), findsOneWidget);
-      await click('FortisNet Account');
+      await click('Sign in');
       expect(find.text('Continue and sign in'), findsOneWidget);
     },
   );

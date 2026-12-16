@@ -41,11 +41,13 @@ void main() {
       () async => DirectorySnapshot('192.0.2.12', [
         if (++calls == 1)
           const RegisteredNode('jp', 'Tokyo, Japan', '192.0.2.3', 0, true),
-        const RegisteredNode('uk', 'London, UK', '192.0.2.1', 0, false),
+        if (calls == 1)
+          const RegisteredNode('uk', 'London, UK', '192.0.2.1', 0, false),
       ]),
     );
     expect(find.text('Tokyo, Japan'), findsOneWidget);
-    expect(find.text('London, UK'), findsNothing);
+    expect(find.text('London, UK'), findsOneWidget);
+    expect(find.text('Discovery'), findsOneWidget);
     await t.pump(const Duration(seconds: 100));
     expect(calls, 1);
     await t.pump(const Duration(seconds: 20));

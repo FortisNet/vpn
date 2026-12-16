@@ -1,11 +1,25 @@
 #if os(macOS)
 import FlutterMacOS
+import CryptoKit
 #else
 import Flutter
 #endif
 import NetworkExtension
 
 final class TunnelManager {
+  #if os(macOS)
+  // Activation and first-connect enrollment must trust the same signed resource.
+  private static let bundledIssuer: String? = {
+    guard let url = Bundle.main.url(forResource: "Issuer", withExtension: "spki"),
+          let text = try? String(contentsOf: url, encoding: .utf8),
+          let bytes = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+          bytes.count == 91,
+          let key = try? P256.Signing.PublicKey(derRepresentation: bytes),
+          key.derRepresentation == bytes else { return nil }
+    return bytes.base64EncodedString()
+  }()
+  #endif
+
   static let providerID = "io.fortisnet.vpn.PacketTunnel"
   private let work = DispatchQueue(label: "io.fortisnet.vpn.identity")
   private var busy = false
@@ -30,6 +44,12 @@ final class TunnelManager {
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    #if os(macOS)
+    if call.method == "bundledIssuer" {
+      result(Self.bundledIssuer)
+      return
+    }
+    #endif
     if call.method == "accountProof" || call.method == "activateAccount" {
       work.async {
         do {
@@ -58,7 +78,7 @@ final class TunnelManager {
       }
       return
     }
-    guard ["switch", "status", "enroll", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
+    guard ["switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -166,12 +186,18 @@ final class TunnelManager {
       }
       guard status == .invalid || status == .disconnected else { finish("busy"); return }
       #if os(macOS)
+      if call.method == "recoverAccount" {
+        guard let pin = Self.bundledIssuer else { finish("invalid"); return }
+        Task {
+          do { try await Identity.recoverAccount(pin: pin); finish("installed") }
+          catch { finish("recoveryFailed") }
+        }
+        return
+      }
       if call.method == "connect" {
         guard let args = call.arguments as? [String: String],
               let selected = args["gateway"],
-              let url = Bundle.main.url(forResource: "Issuer", withExtension: "spki"),
-              let pin = try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-              Data(base64Encoded: pin)?.count == 91 else { finish("invalid"); return }
+              let pin = Self.bundledIssuer else { finish("invalid"); return }
         Task {
           do {
             if try !Identity.hasCurrent() {
@@ -191,7 +217,12 @@ final class TunnelManager {
       #endif
       if call.method == "enroll" {
         let pin = (call.arguments as? [String: String])?["issuer"]
+        #if os(macOS)
+        guard let pin, pin == Self.bundledIssuer else { finish("invalid"); return }
+        let text = ""
+        #else
         guard let text = call.arguments as? String ?? pin.map({ _ in "" }) else { finish("invalid"); return }
+        #endif
         Task {
           do { try await Identity.enroll(text, pin: pin); finish("installed") }
           catch { finish("enrollmentFailed") }

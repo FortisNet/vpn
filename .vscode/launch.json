@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Fortis VPN (macOS)",
+      "request": "launch",
+      "type": "dart",
+      "deviceId": "macos",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/lib/main.dart",
+      "flutterMode": "debug",
+      "toolArgs": [
+        "--dart-define=FORTIS_ACCOUNT=true"
+      ]
+    }
+  ]
+}
