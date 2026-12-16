@@ -18,6 +18,14 @@ class MainFlutterWindow: NSWindow {
     menuBar = FortisMenuBar(window: self, messenger: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
+
+    #if DEBUG
+    // Launch Services can cache an older icon when Flutter rebuilds in place.
+    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+       let shield = NSImage(contentsOf: url) {
+      NSApp.applicationIconImage = shield
+    }
+    #endif
   }
 
   override func close() {

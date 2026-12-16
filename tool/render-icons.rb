@@ -74,12 +74,21 @@ end
 Dir.mktmpdir do |dir|
 
   mark = File.read('assets/fortis_mark.svg')
+  # Keep the shield silhouette and give the curves contrast on light desktops.
+  unless ARGV.include?('--menu-only')
+    mac = File.join(dir, 'mac')
+    render mark.sub('fill="none"', 'fill="#102633"'), mac
+    Dir['macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_*.png'].each do |path|
+      png mac, Integer(path[/_(\d+)\.png$/, 1]), path
+    end
+  end
+  next if ARGV.include?('--mac-only')
+
   menu_icons(mark, dir)
   next if ARGV.include?('--menu-only')
-  glyph, apple, mac, desktop = %w[glyph apple mac desktop].map { |name| File.join(dir, name) }
+  glyph, apple, desktop = %w[glyph apple desktop].map { |name| File.join(dir, name) }
   render mark, glyph
   render tile(mark, 0, 0, 0.74), apple
-  render tile(mark, 5, 21, 0.68), mac
   render tile(mark, 1, 23, 0.74), desktop
   png glyph, 256, 'assets/fortis_mark.png'
   [1, 2, 3].each do |density|
@@ -91,9 +100,6 @@ Dir.mktmpdir do |dir|
   Dir['ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-*.png'].each do |path|
     points, density = path.match(/Icon-App-([\d.]+)x[\d.]+@(\d)x/).captures
     png apple, (points.to_f * density.to_i).round, path, opaque: true
-  end
-  Dir['macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_*.png'].each do |path|
-    png mac, Integer(path[/_(\d+)\.png$/, 1]), path
   end
   {mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192}.each do |density, size|
     directory = "android/app/src/main/res/drawable-#{density}"
