@@ -162,8 +162,31 @@ Future<ExitEvidence> verifyExit(
   }
 }
 
+// Retry a transient directory failure once with a fresh connection. Keep the
+// original deadline and leave independent exit-IP verification single-shot.
+Future<DirectorySnapshot> readDirectoryWithRetry(
+  Future<DirectorySnapshot> Function(Duration) read,
+) async {
+  const budget = Duration(seconds: 8);
+  final clock = Stopwatch()..start();
+  try {
+    return await read(budget);
+  } catch (error) {
+    if (error is! SocketException &&
+        error is! HttpException &&
+        error is! TimeoutException) {
+      rethrow;
+    }
+    if (budget - clock.elapsed < const Duration(seconds: 1)) rethrow;
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    final remaining = budget - clock.elapsed;
+    if (remaining <= Duration.zero) rethrow;
+    return read(remaining);
+  }
+}
+
 Future<DirectorySnapshot> fetchDirectory() async {
-  final snapshot = await _readDirectory();
+  final snapshot = await readDirectoryWithRetry(_readDirectory);
   final platform = Platform.operatingSystem;
   if (!const {'android', 'ios', 'macos'}.contains(platform)) return snapshot;
   try {
@@ -176,7 +199,9 @@ Future<DirectorySnapshot> fetchDirectory() async {
   }
 }
 
-Future<DirectorySnapshot> _readDirectory() async {
+Future<DirectorySnapshot> _readDirectory([
+  Duration timeout = const Duration(seconds: 8),
+]) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     Future<DirectorySnapshot> read() async {
@@ -187,6 +212,10 @@ Future<DirectorySnapshot> _readDirectory() async {
       request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache, no-store');
       final response = await request.close();
       if (response.statusCode == 403) throw DirectoryRestricted();
+      if (const {502, 503, 504}.contains(response.statusCode) &&
+          response.headers.value(HttpHeaders.retryAfterHeader) == null) {
+        throw HttpException('Directory HTTP ${response.statusCode}');
+      }
       if (response.statusCode != 200 ||
           response.headers.contentType?.mimeType != 'application/json') {
         throw const FormatException('Unavailable directory');
@@ -204,7 +233,7 @@ Future<DirectorySnapshot> _readDirectory() async {
       );
     }
 
-    return await read().timeout(const Duration(seconds: 8));
+    return await read().timeout(timeout);
   } finally {
     client.close(force: true);
   }
