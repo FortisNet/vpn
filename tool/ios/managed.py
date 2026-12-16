@@ -5,7 +5,7 @@ import sqlite3
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "node-os/tools/fortiswire"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "node-os/tools/fortiswire/test_support"))
 from enrollment import Authority, require, openssl
 
 

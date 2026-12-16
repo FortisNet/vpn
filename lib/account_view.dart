@@ -213,6 +213,20 @@ extension _View on _AccountGateState {
     );
   }
 
+  Widget signInLink() {
+    final url = Uri.https(_host, '/', {'pair': 'vpn'});
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: button('Open FortisNet sign-in', () => external(url))),
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: CopyButton(text: url.toString(), label: 'sign-in link'),
+        ),
+      ],
+    );
+  }
+
   List<Widget> signInPanel() => [
     const Text(
       'FortisNet processes your account ID, purchase verification, device public key, IP address and gateway lease to grant VPN access. Your device private key stays on this device.',
@@ -228,9 +242,7 @@ extension _View on _AccountGateState {
       const Text(
         'Enter this code at account.fortisnet.io within five minutes. Never share it.',
       ),
-      button('Open FortisNet sign-in', () async {
-        await external(Uri.https(_host, '/', {'pair': 'vpn'}));
-      }),
+      signInLink(),
       button('Finish sign-in', redeem),
       button('New code', signIn),
     ],

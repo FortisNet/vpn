@@ -4,14 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RetryPolicyTest {
+    @Test fun admissionErrors() {
+        val policy = RetryPolicy()
+        assertEquals(1000L, policy.nextDelay(false, Failure.admission(java.net.UnknownHostException())))
+        policy.ready()
+        for (e in listOf(AccessRejected(), javax.net.ssl.SSLHandshakeException("test"), IllegalArgumentException())) {
+            assertNull(policy.nextDelay(true, Failure.admission(e)))
+        }
+    }
+
     @Test fun noRetryBeforeFirstVerifiedSession() {
         assertNull(RetryPolicy().nextDelay())
     }
 
-    @Test fun boundedRetriesAndFreshBudgetAfterRecovery() {
+    @Test fun cappedBackoffAndResetAfterRecovery() {
         val policy = RetryPolicy()
         policy.ready()
-        assertEquals(listOf(1000L, 2000L, 4000L, 8000L, null, null), List(6) { policy.nextDelay() })
+        assertEquals(listOf(1000L, 2000L, 4000L, 8000L, 16000L, 30000L, 30000L), List(7) { policy.nextDelay() })
         policy.ready()
         assertEquals(1000L, policy.nextDelay())
     }
@@ -20,6 +29,6 @@ class RetryPolicyTest {
         val policy = RetryPolicy()
         assertNull(policy.nextDelay(true))
         policy.ready()
-        assertEquals(listOf(250L, 2000L, 4000L, 8000L, null), List(5) { policy.nextDelay(true) })
+        assertEquals(listOf(250L, 2000L, 4000L, 8000L, 16000L), List(5) { policy.nextDelay(true) })
     }
 }

@@ -19,6 +19,9 @@ enum RouteState {
   active,
   reconnecting,
   blocked,
+  accessRejected,
+  invalidCredentials,
+  networkRetry,
   failed,
 }
 
@@ -450,6 +453,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.active,
       RouteState.reconnecting,
       RouteState.blocked,
+      RouteState.accessRejected,
+      RouteState.invalidCredentials,
+      RouteState.networkRetry,
     ].contains(state);
     final message = switch (state) {
       RouteState.down => 'Disconnected',
@@ -469,6 +475,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
               null => managed ? 'Checking exit IP…' : 'Checking example.com…',
             },
       RouteState.reconnecting => 'Reconnecting · Traffic blocked',
+      RouteState.accessRejected => 'Access denied · Traffic blocked',
+      RouteState.invalidCredentials => 'Verification failed · Traffic blocked',
+      RouteState.networkRetry =>
+        'Service unreachable · Retrying · Traffic blocked',
       RouteState.blocked => 'Gateway lost · Traffic blocked',
       RouteState.failed => 'Tunnel unavailable',
     };

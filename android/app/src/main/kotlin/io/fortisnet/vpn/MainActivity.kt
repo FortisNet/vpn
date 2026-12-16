@@ -95,7 +95,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "disconnect" -> {
                         waiting = false
-                        if (FortisService.state in listOf("opening", "active", "blocked", "reconnecting")) {
+                        if (FortisService.state in listOf("opening", "active", "blocked", "reconnecting", "accessRejected", "invalidCredentials", "networkRetry")) {
                             startService(Intent(this, FortisService::class.java).setAction("disconnect"))
                         } else FortisService.state = "down"
                     }

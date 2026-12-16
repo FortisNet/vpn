@@ -16,7 +16,25 @@ class CopyableValue extends StatelessWidget {
   final String label;
   final TextStyle style;
 
-  Future<void> _copy(BuildContext context, String text) async {
+  @override
+  Widget build(BuildContext context) {
+    final text = value;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: Text(text ?? '—', style: style)),
+        if (text != null) CopyButton(text: text, label: label),
+      ],
+    );
+  }
+}
+
+class CopyButton extends StatelessWidget {
+  const CopyButton({required this.text, required this.label, super.key});
+  final String text;
+  final String label;
+
+  Future<void> _copy(BuildContext context) async {
     var message = '$label copied';
     try {
       await Clipboard.setData(ClipboardData(text: text));
@@ -32,26 +50,12 @@ class CopyableValue extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final text = value;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(child: Text(text ?? '—', style: style)),
-        if (text != null)
-          Tooltip(
-            message: 'Copy $label',
-            excludeFromSemantics: true,
-            child: IconButton(
-              onPressed: () => _copy(context, text),
-              icon: Icon(
-                Icons.copy_outlined,
-                size: 19,
-                semanticLabel: 'Copy $label',
-              ),
-            ),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Copy $label',
+    excludeFromSemantics: true,
+    child: IconButton(
+      onPressed: () => _copy(context),
+      icon: Icon(Icons.copy_outlined, size: 19, semanticLabel: 'Copy $label'),
+    ),
+  );
 }

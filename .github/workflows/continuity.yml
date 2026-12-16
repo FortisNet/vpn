@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/node-os
-          ref: 72f0f351971b9903357b32a0b1fcfa04afd51b3c
+          ref: 4975dbf19aa4b910bded8ebb57e64c9a0bc4be15
           path: node-os
           sparse-checkout: tools/fortiswire
           persist-credentials: false
