@@ -141,8 +141,8 @@ class FortisService : VpnService() {
                     var first = standby
                     return GatewaySession(address, profile.invite.slot, profile.address, overlap = true,
                         failover = if (profile.backups.isEmpty()) null else { failed ->
-                            // No eligible peer leaves the TUN installed and consumes
-                            // a bounded retry. Never bypass a negative health report.
+                            // No eligible peer leaves the TUN installed during backoff.
+                            // Never bypass a negative health report.
                             sessionFor(checkNotNull(managed.best(profile, failed)))
                         },
                         alternate = if (profile.backups.isEmpty()) null else { other ->

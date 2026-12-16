@@ -1,8 +1,8 @@
 package io.fortisnet.vpn
 
 /**
- * Main-thread gate for one TUN lifetime. Only defer an already budgeted
- * reconnect. An initial admission or an exhausted budget never enters here.
+ * Main-thread gate for one TUN lifetime. Only defer a reconnect that
+ * the retry policy has already authorized.
  */
 internal class TransportGate<T> {
     private val validated = mutableSetOf<T>()
@@ -26,7 +26,7 @@ internal class TransportGate<T> {
     fun retry(action: () -> Unit) {
         if (closed) return
         check(pending == null)
-        // With no evidence of a usable network yet, preserve bounded retries.
+        // With no evidence of a usable network yet, preserve the existing backoff.
         if (observed && validated.isEmpty()) pending = action else action()
     }
 
