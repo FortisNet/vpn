@@ -11,7 +11,13 @@ When quiet, the owner sends one control per second. A new inner packet
 schedules an immediate control. Active Android owners normally use 125 ms
 spacing. They use 50 ms while the receive window has fewer than four
 positions or measured jitter reaches 80 ms, unless loss is detected.
-Apple platforms retain 250 ms spacing.
+After five stable intervals with no observed loss, jitter at most 10 ms
+and a fresh advancing acknowledgement of a request sent within 220 ms,
+Android schedules its next controls 720, 800, 880 and 960 ms after
+that reply. This concentrates sends before the next expected one-second
+gateway sample. Without a new qualifying reply it continues at the
+normal interval. A new burst of inner traffic still wakes an idle owner
+immediately. Apple platforms retain 250 ms spacing.
 The spare stays at its normal cadence. No new handshake is required to wake.
 
 While idle, the controller checks every 750 ms and waits for 2,800 ms of
@@ -107,8 +113,12 @@ switch on a high-jitter network.
 
 Budget up to two live associations per eligible device, with one device
 reservation. Relative to a steady one-per-second control cadence on one path,
-an armed pair sends roughly nine or 21 client controls per second on active
-Android or five on active Apple devices. Both send two while idle and
+an armed pair sends roughly five client controls per second on a steady
+active Android link, nine at ordinary spacing or 21 during initial or
+noisy sampling. Active Apple devices send roughly five. Both send two
+while idle. Android aligns ordinary one-second sends to the next whole
+second on the device monotonic clock. Admission and retry timers keep
+their original deadlines. Both platforms
 receive about two gateway controls per second, plus admission, retries and renewal. User traffic is
 not duplicated. The Android control loop can wake ten times a second.
 Measure battery, false switches, loss, gateway capacity and synchronized
@@ -719,3 +729,162 @@ alternating build order and longer windows before making a battery claim.
 An offline Android cold launch with no default network showed both
 London addresses and marked CPU unavailable. Both gateways acknowledged
 the temporary credential revocation. No test firewall rules remained.
+
+## Android radio scheduling experiment, 17 December 2026
+
+The Android worker uses a common monotonic deadline for idle controls
+and a short series of probes ahead of a stable gateway's next sample.
+Only a fresh, authenticated, advancing ACK can start the pause. It
+must refer to a timestamped fast control. A missing ACK cannot start
+a new pause. No user packet, lease check or failover decision waits
+for the next control. The Android controller still polls separately.
+
+### Timing checks
+
+The test sweeps 151 round-trip times from 0 through 150 ms and 81
+gateway offsets from −40 through +40 ms. An earlier schedule starting
+at 600 ms and spacing controls 125 ms apart failed the deadline check.
+At 720 ms plus three 80 ms gaps the final eligible request is at most
+229 ms old in the sweep. Adding a subsequent 1,040 ms reply interval
+stays below 1,280 ms. This calculation assumes integer milliseconds,
+regular scheduling and no packet loss. It does not bound OS scheduling
+delays or the independent HTTPS request.
+
+During qualification, 50 ms uplink + 44 ms reply + 124 ms phase can
+reach 218 ms even on a quiet link. A 200 ms qualification threshold
+could keep the worker at its old rate for a full minute. The revised
+220 ms threshold concerns scheduling alone. In 2,000 simulated healthy
+minutes with 40–44 ms replies and either 0 or 50 ms uplink delay, the
+maximum was 313 owner controls including warm-up, with zero false
+promotions. The 40–789 ms reply and 50 ms uplink replay still recorded
+12 affected trials in 3,000. These are simulations, separate from the
+London experiments.
+
+### Measuring traffic and wakeup opportunities
+
+Capture only a disposable test emulator during an enrolled session.
+Filter offline to the two approved gateway addresses and the temporary
+slot's UDP port. Keep timestamps, direction and UDP lengths only.
+Run the [summary helper](../tool/radio_bursts.py) on the filtered
+metadata. An example for the dedicated test slot is shown below.
+
+```sh
+tcpdump -tt -nn -r capture.pcap 'udp port 41202 and (host 138.68.172.190 or host 157.245.44.97)' |
+  python3 tool/radio_bursts.py 138.68.172.190 157.245.44.97
+```
+
+A burst begins after a gap of at least the chosen threshold. The
+first packet starts a burst. For the separate activity estimate, take
+the union of intervals starting at each packet and ending one threshold
+later. Overlapping intervals count once. Neither quantity measures
+physical radio state, CPU wake locks or battery discharge. A long lull
+can both reduce covered time and create another burst.
+
+### London verification
+
+The comparison used the previous Android build at VPN commit
+`739dc89` with FortisWire `7d9fc25` and the new build with
+FortisWire `a9a5108`. Both used the same isolated ARM64 Android
+emulator, device slot and two real London gateways. Neither gateway
+was updated. The temporary fault rule blocked only that device slot
+on the active gateway. The time below runs from just before applying
+the rule to reading an independent app's HTTPS result with the
+expected public exit address. It includes launch, retries and ADB.
+
+| Direction | Trial 1 | Trial 2 | Trial 3 |
+| --- | ---: | ---: | ---: |
+| London 01 to 02 | 1.493 s | 1.246 s | 1.234 s |
+| London 02 to 01 | 1.546 s | 1.548 s | 1.189 s |
+
+Median verified recovery was 1.370 s, compared with 1.582 s in the
+previous directory experiment. Promotion logs appeared 0.800–1.273 s
+after the pre-rule device timestamps. Network handle 104 persisted,
+all DNS checks passed, six cuts produced six promotions and the
+standby rearmed. The observed maximum was 1.548 s. Gateway phase and
+network timing vary between runs. Six observations cannot establish
+a universal two-second bound or a causal improvement in latency.
+
+### Repeated HTTPS workload
+
+Each build ran two sets of twelve independent HTTPS exit checks with
+a three-second pause after each check. Both builds verified 24/24
+expected public IPs. Each build accumulated 87 seconds at one-second
+measurement resolution. An attempted ICMP workload was denied by
+Android and excluded. The first baseline set overlapped standby renewal.
+Response sizes and unrelated traffic varied. The Wi-Fi counters below
+cover the VPN UID, while the packet timing analysis includes all
+datagrams observed on that device's two gateway ports.
+
+| Metric, both sets combined | Previous | Revised |
+| --- | ---: | ---: |
+| Outbound gateway datagrams | 1,107 | 693 |
+| Outbound 29-byte UDP payloads, consistent with controls | 776 | 433 |
+| Wi-Fi bytes attributed to VPN UID | 90,701 | 62,607 |
+| VPN process CPU seconds | 1.93 | 2.26 |
+| Bidirectional bursts at 20 ms | 970 | 644 |
+| Bidirectional bursts at 50 ms | 679 | 413 |
+| Bidirectional bursts at 100 ms | 472 | 132 |
+| Bidirectional bursts at 200 ms | 2 | 124 |
+| Bidirectional bursts at 500 ms | 2 | 38 |
+| Covered time at 100 ms | 73.916 s | 43.713 s |
+| Covered time at 200 ms | 85.912 s | 56.376 s |
+
+The new schedule left longer quiet gaps. At 100 ms it produced 72.0%
+fewer bursts. At 200 ms, the previous stream was nearly continuous
+and the new one repeatedly crossed the threshold. A modem sleeping
+after that gap might wake more often while spending less time active.
+The 0.33 additional process CPU seconds correspond to about 0.38
+percentage points of one core. No physical battery conclusion follows
+from these observations.
+
+### Foreground dashboard comparison
+
+Two 125-second windows per build began about 13 seconds after standby
+verification with the VPN dashboard visible. Automatic exit checks
+and normal Android background traffic remained enabled. Both builds
+used London 01 with London 02 as standby. Process CPU time sums user
+and system ticks at 100 Hz. Wi-Fi totals use the VPN UID's foreground
+receive and transmit bytes after forcing a network stats poll. The
+last window straddled two Android accounting buckets, contributing
+54,093 and 17,957 bytes respectively. Virtual interface counters overlap
+the physical interface and are excluded from these Wi-Fi totals.
+
+| Run | Wi-Fi bytes | CPU seconds | Outbound gateway packets | 50 ms bursts, both directions |
+| --- | ---: | ---: | ---: | ---: |
+| Previous 1 | 95,887 | 2.92 | 873 | 752 |
+| Revised 1 | 71,301 | 3.28 | 504 | 325 |
+| Revised with background transfer | 618,851 | 3.59 | 3,874 | 439 |
+| Previous 2 | 85,643 | 3.23 | 759 | 721 |
+| Revised replacement | 72,050 | 3.14 | 413 | 356 |
+
+The additional revised run included 10,237,325 bytes of gateway UDP
+payload, including 6,802 inbound 1,447-byte datagrams. It was excluded
+from the light-traffic comparison after observing the transfer. The
+replacement followed the second baseline. This was an exploratory test
+with variable background traffic, not a randomised experiment.
+
+| Matched light-traffic windows, 250 s each | Previous | Revised |
+| --- | ---: | ---: |
+| Wi-Fi bytes | 181,530 | 143,351 |
+| Process CPU seconds | 6.15 | 6.42 |
+| Outbound gateway packets | 1,632 | 917 |
+| Outbound 29-byte UDP payloads | 1,451 | 813 |
+| Bidirectional bursts at 20 ms | 1,765 | 872 |
+| Bidirectional bursts at 50 ms | 1,473 | 681 |
+| Bidirectional bursts at 100 ms | 1,119 | 380 |
+| Bidirectional bursts at 200 ms | 226 | 325 |
+| Bidirectional bursts at 500 ms | 106 | 240 |
+| Covered time at 100 ms | 150.881 s | 71.006 s |
+| Covered time at 200 ms | 195.662 s | 105.513 s |
+
+Wi-Fi bytes fell 21.0%. CPU time rose 4.4% overall, from 2.46% to
+2.57% of one core, with the direction changing between pairs. There
+is no evidence of CPU savings. Physical radio wakeups and battery
+consumption remain unmeasured. The emulator reports zero current for
+Wi-Fi transmit, receive and idle. Use a physical phone with modem
+state counters and independent energy measurements to qualify these
+trade-offs on Wi-Fi and cellular.
+
+Both gateways acknowledged temporary device revocation. The issuer
+retired its certificate, both locations reported their original 28
+free slots, and the temporary fault rules and packet captures were removed.

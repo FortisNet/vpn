@@ -107,6 +107,11 @@ class StandbyPolicyTest {
         return minOf((if (age - ack > 840L) 1750L else 1840L) - age, 1660 - ack)
     }
 
+    @Test fun steadyControlBudgetWithAndWithoutUplinkDelay() {
+        replay(251101, 5, independentPoll = true)
+        replay(261101, 5, independentPoll = true, uplink = 50)
+    }
+
     @Test fun replayDelayedAcknowledgements() {
         replay(8101, 300)
         replay(21101, 300)
@@ -138,6 +143,7 @@ class StandbyPolicyTest {
         // A healthy primary echoes the latest delivered control once a second.
         // Compare the first false decision over the same sixty seconds.
         var revised = 0
+        var maxControls = 0
 
         var baseline = 0
         for (seed in firstSeed until firstSeed + 1000) {
@@ -146,13 +152,23 @@ class StandbyPolicyTest {
             val pollOffset = if (independentPoll) random.nextInt(100) else 0
             // Drive the sender causally. A reply can affect only intervals
             // scheduled after it arrives, not the send it acknowledges.
+            var controls = 0
+            var sampleGaps = 0
             var nextSend = 0L
             var lastSent = -50L
             var acknowledged = -50L
             fun sendThrough(limit: Long, count: Long, jitter: Long) {
                 while (nextSend <= limit) {
+                    controls++
                     lastSent = nextSend
-                    nextSend += if (count < 4 || jitter >= 80) 50L else 125L
+                    nextSend += when {
+                        sampleGaps > 0 -> {
+                            sampleGaps--
+                            80L
+                        }
+                        count < 4 || jitter >= 80 -> 50L
+                        else -> 125L
+                    }
                 }
             }
             var steady = 0
@@ -186,6 +202,14 @@ class StandbyPolicyTest {
                     val deviation = kotlin.math.abs(arrival - previous - 1000)
                     steady = if (deviation <= 40) steady + 1 else 0
                     jitter = if (jitter < 0) deviation else (7 * jitter + deviation + 4) / 8
+                    // Match the Android worker. The current ACK, never an
+                    // anticipated future reply, permits one short pause.
+                    if (steady >= 5 && jitter <= 10 && arrival - acknowledged in 0L..220L) {
+                        nextSend = arrival + 720
+                        sampleGaps = 3
+                    } else if (steady < 5) {
+                        sampleGaps = 0
+                    }
                 }
                 if (previous < 0) {
                     while (poll < arrival) poll += 100
@@ -193,10 +217,18 @@ class StandbyPolicyTest {
                 }
                 previous = arrival
             }
+            maxControls = maxOf(maxControls, controls)
             if (revisedMoved) revised++
             if (baselineMoved) baseline++
         }
         println("jitter traces=1000 seed=$firstSeed spread=$spread uplink=$uplink previous=$baseline revised=$revised")
+        if (spread == 5) {
+            // Include the initial high-rate learning window. Even a fixed
+            // 125 ms cadence would send about 480 controls per minute.
+            println("steady uplink=$uplink maxControls=$maxControls")
+            assertEquals(0, revised)
+            assertTrue(maxControls <= 330)
+        }
         if (spread <= 650 && uplink <= 25) assertTrue(revised < 10)
         if (spread == 750 && uplink <= 50) assertTrue(revised < baseline && revised < 10)
     }
