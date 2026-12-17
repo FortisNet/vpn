@@ -81,7 +81,10 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
     require(protect && env->CallBooleanMethod(service, protect, socket.fd()) && !env->ExceptionCheck(), "protect");
     require(connect(socket.fd(), reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0, "endpoint");
     Meter meter(id);
-    vpn::point::transfer(false, socket, isolated >= 0 ? isolated : tun, true, 0, nullptr, true, {control, control, std::string(path.text) + "/", true, overlap == JNI_TRUE, &meter.counters, key.get(), dual == JNI_TRUE, isolated >= 0 ? tun : -1});
+    Supervisor supervisor{control, control, std::string(path.text) + "/", true, overlap == JNI_TRUE,
+                          &meter.counters, key.get(), dual == JNI_TRUE, isolated >= 0 ? tun : -1};
+    supervisor.rapid_controls = true;
+    vpn::point::transfer(false, socket, isolated >= 0 ? isolated : tun, true, 0, nullptr, true, supervisor);
     return JNI_TRUE;
   } catch (const std::runtime_error& e) {
     // Only record the failing stage, never endpoints or certificate paths.

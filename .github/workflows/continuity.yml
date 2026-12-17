@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/fortiswire
-          ref: 13d862cec292fc68587c3162b6eec0142e02911f
+          ref: 734403d5614ffd919f0c52753268e08b5933e586
           path: fortiswire
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

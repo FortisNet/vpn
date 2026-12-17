@@ -8,7 +8,16 @@ internal object StandbyPolicy {
 
     // Positive values are time left to wait. A new ACK replaces the deadline.
     fun remaining(activeAge: Long, fast: Boolean, lossPermille: Long,
-                  jitterMs: Long, ackAge: Long, steady: Boolean, window: Long = 0): Long {
+                  jitterMs: Long, ackAge: Long, steady: Boolean, window: Long = 0,
+                  armedFor: Long = Long.MAX_VALUE): Long {
+        // A new spare may be admitted midway through a slow heartbeat.
+        // Allow a full gateway period and two fast controls before promotion.
+        val deadline = ownerDeadline(activeAge, fast, lossPermille, jitterMs, ackAge, steady, window)
+        return maxOf(deadline, 1250L - armedFor.coerceAtLeast(0))
+    }
+
+    private fun ownerDeadline(activeAge: Long, fast: Boolean, lossPermille: Long,
+                              jitterMs: Long, ackAge: Long, steady: Boolean, window: Long): Long {
         if (activeAge < 0) return Long.MAX_VALUE
         val grace = (jitterMs.coerceIn(0, 160) + lossPermille.coerceIn(0, 160) - 30).coerceIn(0, 160)
         if (!fast) return 2800 + grace - activeAge
@@ -18,7 +27,7 @@ internal object StandbyPolicy {
         // Wait one gateway period plus twice the 40 ms stability tolerance.
         // Bound delayed replies by request age even after a one-way cut.
         if (steady && lossPermille == 0L && jitterMs in 0L..10L) {
-            return minOf(1340 - activeAge, 1080 - ackAge)
+            return minOf(1280 - activeAge, 1080 - ackAge)
         }
         // One disturbed interval resets the consecutive count. Keep a
         // separate allowance when the longer history is still quiet.
@@ -29,11 +38,11 @@ internal object StandbyPolicy {
             else -> -1L
         }
         if (lossPermille == 0L && jitterMs in 0L..tolerance) {
-            return minOf(1370 - activeAge, 1130 - ackAge)
+            return minOf(1320 - activeAge, 1130 - ackAge)
         }
-        // On uncertain paths tolerate 450 ms of arrival variation. Bound
-        // that hold at one period plus three 250 ms send intervals.
-        return minOf(1750 - activeAge, 1450 - ackAge)
+        // A one-second reply period plus 550 ms variation and 10 ms
+        // scheduling slack. Keep the independent send-age cap unchanged.
+        return minOf(1750 - activeAge, 1560 - ackAge)
     }
 
     fun pollMs(fast: Boolean, remaining: Long = Long.MAX_VALUE): Int {

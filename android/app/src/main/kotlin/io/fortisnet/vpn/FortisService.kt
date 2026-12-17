@@ -423,6 +423,7 @@ class FortisService : VpnService() {
                         } finally { Os.close(remote) }
                     }
                     try {
+                      var armedAt = 0L
                       var nextPoll = StandbyPolicy.pollMs(true)
                       while (signal != null && session == generation) {
                         val watch = mutableListOf(pollInput(owner.fileDescriptor), pollInput(signal.fileDescriptor))
@@ -452,6 +453,7 @@ class FortisService : VpnService() {
                                         target.reserve?.invoke()?.let {
                                             spare = admit(it, null)
                                             arm(owningID, true)
+                                            armedAt = SystemClock.elapsedRealtime()
                                             nextPoll = StandbyPolicy.pollMs(true)
                                         }
                                     } catch (e: Exception) {
@@ -465,7 +467,8 @@ class FortisService : VpnService() {
                             val sample = traffic(owningID) ?: continue
                             val fast = sample[3] != 0L
                             val remaining = StandbyPolicy.remaining(
-                                sample[2], fast, sample[4], sample[5], sample[6], sample[7] != 0L, sample[8])
+                                sample[2], fast, sample[4], sample[5], sample[6], sample[7] != 0L, sample[8],
+                                SystemClock.elapsedRealtime() - armedAt)
                             nextPoll = StandbyPolicy.pollMs(fast, remaining)
                             if (!StandbyPolicy.promote(remaining, age(checkNotNull(spare).id))) continue
                         }

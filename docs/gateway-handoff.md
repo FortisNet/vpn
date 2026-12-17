@@ -7,8 +7,9 @@
 The C++ worker keeps one spare authenticated. Arming the spare starts an
 eight-second fast window. Each upload or download inside the tunnel resets
 the window, including a diagnostic probe. Outer control traffic does not.
-When quiet, the owner sends one control per second instead of four. A new
-inner packet schedules an immediate control and restores 250 ms spacing.
+When quiet, the owner sends one control per second. A new inner packet
+schedules an immediate control and restores 125 ms spacing on Android
+or 250 ms on Apple platforms.
 The spare stays at its normal cadence. No new handshake is required to wake.
 
 While idle, the controller checks every 750 ms and waits for 2,800 ms of
@@ -45,15 +46,17 @@ still requires fresh progress on a verified spare within 1,200 ms.
 
 | Active path | Time from acknowledged send | Time from reply |
 | --- | ---: | ---: |
-| Five consecutive intervals within 40 ms of one second, jitter ≤10 ms and no loss | 1,340 ms | 1,080 ms |
-| Other quiet history with no loss | 1,370 ms | 1,130 ms |
-| Uncertain or noisy history | 1,750 ms | 1,450 ms |
+| Five consecutive intervals within 40 ms of one second, jitter ≤10 ms and no loss | 1,280 ms | 1,080 ms |
+| Other quiet history with no loss | 1,320 ms | 1,130 ms |
+| Uncertain or noisy history | 1,750 ms | 1,560 ms |
 
 Quiet history requires at least four control positions with jitter ≤4 ms,
 five with jitter ≤10 ms or eight with jitter ≤15 ms. This permits a brief
 disturbance without treating a single good reply as evidence of stability.
-On noisy paths a reply can arrive 450 ms later than the previous one relative
-to its one-second schedule. The send deadline bounds the effect of a delayed
+After admitting a spare, Android allows 1,250 ms before automatic promotion
+to cover one full heartbeat and two fast sends. This runs concurrently with
+the age checks. On noisy paths the receipt clock tolerates 550 ms of
+arrival variation plus 10 ms scheduling slack. The send deadline bounds the effect of a delayed
 reply arriving after an uplink cut. A fresh ACK replaces the pending deadline.
 The controller shortens the last 100 ms poll to check on time. An overdue
 owner with a stale spare returns to regular polling.
@@ -83,7 +86,7 @@ promotion fails the controller must join the failed reader before resuming
 the original one. A lost gateway cannot guarantee continuity of existing
 TCP flows across the change of public IP.
 
-During the fast window, the owner sends controls every 250 ms. The gateway still sends
+During the fast window, the Android owner sends controls every 125 ms. The gateway still sends
 about one heartbeat per second. The client tracks the monotonic send time
 of the most recently acknowledged control. Hearing a heartbeat with an
 unchanged acknowledgement does not prove the outbound path works. The
@@ -99,9 +102,9 @@ switch on a high-jitter network.
 
 Budget up to two live associations per eligible device, with one device
 reservation. Relative to a steady one-per-second control cadence on one path,
-an armed pair sends roughly five client controls while active or two while
-idle and receives two gateway
-controls per second, plus admission, retries and renewal. User traffic is
+an armed pair sends roughly nine client controls per second on active
+Android or five on active Apple devices. Both send two while idle and
+receive about two gateway controls per second, plus admission, retries and renewal. User traffic is
 not duplicated. The Android control loop can wake ten times a second.
 Measure battery, false switches, loss, gateway capacity and synchronized
 reconnects before broad rollout. Profiles with more than two entries use
@@ -413,3 +416,67 @@ revocation. These London trials used natural network conditions. Extreme
 jitter was simulated separately. The slowest trial left 103 ms of margin.
 The results do not guarantee a particular recovery time on a physical
 phone, during a shared outage or with a stale standby.
+
+## Android 40–589 ms follow-up, 17 December 2026
+
+The previous Android policy (VPN commit `17c00a0`) sent one control every
+250 ms during active standby. In a healthy one-second gateway cycle, replies
+delayed by 40–589 ms can arrive up to 1,549 ms apart. The older 1,450 ms
+receipt deadline could therefore expire before the next reply. The gateway
+could also acknowledge a request that was already 249 ms old at the time
+of its previous reply. The next reply could arrive 1,838 ms after that
+request, exceeding the independent 1,750 ms send deadline.
+
+The Android owner now sends every 125 ms while armed and active. With
+integer millisecond timing, no loss and no uplink delay, the corresponding
+worst send age is 1,000 + 124 + 589 = 1,713 ms. Adding 25 ms of uplink
+delay raises this to 1,738 ms. The 1,750 ms send limit stays in place.
+The uncertain-path receipt deadline is now 1,560 ms. These bounds explain
+the modeled result only. Scheduling stalls, late uplink delivery, other
+policy branches and loss can invalidate them. The worker retains 64 send
+timestamps to cover the six-second timeout. The cost is four additional
+small controls per second on the active Android owner. Idle and spare
+cadences are unchanged. Physical battery impact has not been measured.
+
+### Paired simulations
+
+Run `(cd android && ./gradlew :app:testDebugUnitTest)` from the Flutter
+checkout. The [Android test](../android/app/src/testDebug/kotlin/io/fortisnet/vpn/StandbyPolicyTest.kt)
+freezes the preceding active policy and replays identical arrivals with
+separate send and poll schedules. Each cell counts one-minute traces
+with at least one false decision. The spare's age is 500 ms. The model
+has no drops or common outages. Only the specified row adds uplink delay.
+
+| Reply delay | First seeds | Previous | Revised |
+| --- | --- | ---: | ---: |
+| 40–339 ms | 8101, 21101, 41101, 81101, 101101 | 4 / 5,000 | 3 / 5,000 |
+| 40–489 ms | 31101, 51101, 71101, 91101 | 1 / 4,000 | 2 / 4,000 |
+| 40–589 ms, original | 61101 | 751 / 1,000 | 0 / 1,000 |
+| 40–589 ms, additional | 111101, 121101 | 1,474 / 2,000 | 0 / 2,000 |
+| 40–589 ms, 25 ms uplink | 131101 | 798 / 1,000 | 0 / 1,000 |
+| 40–689 ms | 141101 | 987 / 1,000 | 645 / 1,000 |
+
+The wider range still exceeds the model's timing budget. Zero observations
+in the target range cannot establish a zero failure rate. In separate
+hard-cut tests the maximum modeled decision times with an already armed
+fresh spare were 1,280 ms on stable and 1,750 ms on uncertain paths.
+
+### London primary-only outages
+
+An early build switched without an injected outage 861 ms after standby
+admission. The final policy gives each newly admitted spare a 1,250 ms
+settling period and allows additional timing margin on quiet paths. The
+final Android emulator log showed exactly six promotions for six induced
+outages and a verified spare again after the last switch.
+
+| Direction | Trial 1 | Trial 2 | Trial 3 |
+| --- | ---: | ---: | ---: |
+| London 01 to London 02 | 1.490 s | 1.846 s | 1.645 s |
+| London 02 to London 01 | 1.528 s | 1.572 s | 1.500 s |
+
+The median host-side upper bound to the expected HTTPS exit was 1.550 s.
+Promotion timestamps were 1.135–1.278 s after the pre-rule timestamps.
+Network handle 103 persisted, DNS succeeded and both gateways confirmed
+revocation. London used natural network conditions. The synthetic jitter
+was tested independently. These six observations do not establish a
+two-second end-to-end bound under injected jitter or on a physical phone.
