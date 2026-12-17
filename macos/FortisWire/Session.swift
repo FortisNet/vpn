@@ -70,7 +70,7 @@ func runSession(_ key: SecKey, _ profile: Profile, once: Bool) throws {
       close(ctl.worker); close(packets.worker)
       try? FileManager.default.removeItem(at:dir)
     }
-    FWTransfer(packets.worker, ctl.worker, dir.path, profile.gateway, profile.port, false, key)
+    FWTransfer(packets.worker, ctl.worker, dir.path, profile.gateway, profile.port, false, key, nil)
   }
   defer {
     var stop: UInt8 = 88

@@ -241,12 +241,23 @@ enum Identity {
     try save(point(key()), as: "account")
   }
 
-  static func lease(_ key: SecKey, _ gateway: String) async throws {
-    guard let registered: Data = try? load("account"), registered == (try point(key)) else { return }
+  static func hasAccount(_ key: SecKey) throws -> Bool {
+    guard let registered: Data = try? load("account") else { return false }
+    return registered == (try point(key))
+  }
+
+  static func lease(_ key: SecKey, _ gateway: String, primary: String? = nil) async throws {
+    guard try hasAccount(key) else {
+      if primary != nil { throw WireError.profile }
+      return
+    }
     let nonce = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
     let stamp = Int(Date().timeIntervalSince1970)
-    var body: [String: Any] = try signed("FortisWire lease v1\n\(gateway)\n\(stamp)\n\(nonce)", key)
-    body["gateway"] = gateway
+    let message = primary.map { "FortisWire lease v2\n\($0)\n\(gateway)\n\(stamp)\n\(nonce)" }
+      ?? "FortisWire lease v1\n\(gateway)\n\(stamp)\n\(nonce)"
+    var body: [String: Any] = try signed(message, key)
+    body["gateway"] = primary ?? gateway
+    if primary != nil { body["standby"] = gateway }
     body["nonce"] = nonce
     body["stamp"] = stamp
     _ = try await DeviceExchange.post(JSONSerialization.data(withJSONObject: body), limit: 1024,
@@ -509,5 +520,25 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     }
     complete = true
     return data
+  }
+}
+
+// Process totals only. The host sums its sample with the packet provider's
+// sample before returning to Flutter. No process enumeration or extra polling.
+enum ProcessReading {
+  static func fields() -> String {
+    var usage = rusage()
+    var vm = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: vm) / MemoryLayout<integer_t>.stride)
+    let capacity = Int(count)
+    let result = withUnsafeMutablePointer(to: &vm) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+        task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+      }
+    }
+    guard result == KERN_SUCCESS, vm.phys_footprint > 0, getrusage(RUSAGE_SELF, &usage) == 0 else { return "" }
+    let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
+    let micros = seconds * 1_000_000 + Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
+    return " \(micros) \(vm.phys_footprint)"
   }
 }

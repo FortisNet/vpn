@@ -21,6 +21,8 @@ class TraySnapshot {
     this.nodeIp,
     this.traffic,
     this.cpu,
+    this.appCpu = '—',
+    this.appMemory = '—',
     this.linkActive = false,
     this.systemVpn = false,
     this.exitVerified,
@@ -37,6 +39,7 @@ class TraySnapshot {
   final String? nodeIp;
   final List<Rate>? traffic;
   final int? cpu;
+  final String appCpu, appMemory;
 
   Map<String, Object>? get chartPayload {
     final data = traffic;
@@ -44,6 +47,8 @@ class TraySnapshot {
     return {
       'download': formatRate(data.lastOrNull?.down),
       'upload': formatRate(data.lastOrNull?.up),
+      'appCpu': appCpu,
+      'appMemory': appMemory,
       'cpu': cpu == null ? '—' : '$cpu%',
       'points': [
         for (final p in trafficPoints(data)) [p.x, p.down, p.up],

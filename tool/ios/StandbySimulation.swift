@@ -1,0 +1,110 @@
+// Compile with ios/Shared/*.swift. Virtual time only, no routes or credentials.
+import Foundation
+
+@main enum StandbySimulation {
+  struct Random {
+    var state: UInt64
+    mutating func draw(_ bound: Int64) -> Int64 {
+      state = state &* 6364136223846793005 &+ 1442695040888963407
+      return Int64((state >> 32) % UInt64(bound))
+    }
+  }
+
+  static func main() throws {
+    let base = CommandLine.arguments.dropFirst().first.flatMap(Int.init) ?? 1101
+    precondition(base > 0)
+    let counters = ProcessReading.fields().split(separator: " ").compactMap { UInt64($0) }
+    precondition(counters.count == 2 && counters[1] > 0)
+    var handoff = ExitHandoff(target: "203.0.113.42", slot: 5)
+    _ = try handoff.admitted()
+    func reply(_ probe: ExitProbe) -> Data {
+      var p = probe.packet
+      let ip = "203.0.113.42"
+      p.replaceSubrange(12..<20, with: probe.destination + probe.source)
+      p.replaceSubrange(20..<24, with: [0,53]+probe.port)
+      p[30] = 129
+      p[35] = 1
+      p += [192,12,0,16,0,3,0,0,0,0,0,UInt8(ip.utf8.count+1),UInt8(ip.utf8.count)]
+      p += ip.utf8
+      p[3] = UInt8(p.count)
+      p[25] = UInt8(p.count-20)
+      return Data(p)
+    }
+    let initial = reply(handoff.probe!)
+    precondition(handoff.accept(initial, park: true) && handoff.phase == .parked)
+    _ = try handoff.promote()
+    precondition(!handoff.accept(initial) && handoff.phase == .confirming)
+    let proof = reply(handoff.probe!)
+    precondition(handoff.accept(proof) && handoff.phase == .complete)
+
+    // 1,000 one-minute traces per scenario. Both gateways remain healthy.
+    // Count the first false promotion decision per trace, before post-switch
+    // confirmation. Every request and reply can be independently lost.
+    for (name, loss, jitter, gap) in [
+      ("stable",0,20,0), ("jitter",0,300,0), ("loss1",1,150,0),
+      ("loss5",5,250,0), ("radio-gap",0,80,2300), ("uplink-burst",1,150,800), ("heavy",10,450,0)
+    ] {
+      var falseMoves = 0, challenges = 0, naive = 0
+      for seed in base..<(base + 1000) {
+        var rng = Random(state: UInt64(seed))
+        var probeRng = Random(state: UInt64(seed) + 9238765)
+        let phase = rng.draw(100)*10
+        var policy = StandbyPolicy()
+        var next: Int64 = 250, responses = [Int64]()
+        var active: Int64 = 0, spare: Int64 = 0, primaryDelivery: Int64 = 0
+        var spareDelivery: Int64 = 0, lastSent: Int64 = 0, pendingAck: Int64 = 0
+        var naiveTriggered = false, moved = false
+        let start = 10000 + rng.draw(35000)
+        func primaryUp(_ t: Int64) -> Bool { !(start..<(start + Int64(gap))).contains(t) }
+        func online(_ t: Int64) -> Bool { name != "radio-gap" || primaryUp(t) }
+        for t: Int64 in stride(from: 0, to: 60000, by: 10) {
+          if t % 250 == 0 && rng.draw(100) >= loss && primaryUp(t) { lastSent = t }
+          if t % 1000 == phase && online(t) {
+            if rng.draw(100) >= loss {
+              pendingAck = lastSent
+              primaryDelivery = t + 40 + rng.draw(Int64(jitter))
+            }
+            if rng.draw(100) >= loss { spareDelivery = t + 40 + rng.draw(Int64(jitter)) }
+          }
+          if primaryDelivery > 0 && t >= primaryDelivery {
+            if online(t) { active = pendingAck }
+            primaryDelivery = 0
+          }
+          if spareDelivery > 0 && t >= spareDelivery {
+            if online(t) { spare = t }
+            spareDelivery = 0
+          }
+          if responses.contains(where: { $0 <= t }) {
+            if online(t) { policy.proved(at: t) }
+            responses.removeAll { $0 <= t }
+          }
+          if t - active >= 1450 && t - spare <= 1200 && online(t) { naiveTriggered = true }
+          if t < next || moved { continue }
+          next = t + Int64(StandbyPolicy.nextCheck(t-active))
+          switch policy.sample(now: t, active: t-active, spare: t-spare, online: online(t)) {
+          case .challenge:
+            challenges += 1
+            next = t + 100
+            if primaryUp(t) && probeRng.draw(100) >= loss && probeRng.draw(100) >= loss { responses.append(t + 45 + probeRng.draw(Int64(jitter))) }
+          case .promote: moved = true
+          case .wait: break
+          }
+        }
+        if naiveTriggered { naive += 1 }
+        if moved { falseMoves += 1 }
+      }
+      print(name, "traces=1000 thresholdOnly=\(naive) challenged=\(challenges) false=\(falseMoves)")
+      if loss == 0 { precondition(falseMoves == 0) }
+    }
+    for latency: Int64 in 0..<1000 {
+      var policy = StandbyPolicy()
+      for t: Int64 in stride(from: 1400, through: 1800, by: 100) {
+        let expected: StandbyPolicy.Action = .challenge
+        precondition(policy.sample(now: t, active: t, spare: latency, online: true) == expected)
+      }
+      var offline = policy
+      precondition(offline.sample(now: 1900, active: 1900, spare: 1900, online: false) == .wait)
+      precondition(policy.sample(now: 1900, active: 1900, spare: latency, online: true) == .promote)
+    }
+  }
+}

@@ -2,12 +2,18 @@
 #define FORTIS_IOS_WIRE_H
 #include <Security/SecKey.h>
 #include <stdbool.h>
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
+typedef struct FWHealth FWHealth;
+FWHealth *FWHealthCreate(void);
+void FWHealthDestroy(FWHealth *state);
+void FWHealthArm(FWHealth *state, bool armed);
+int64_t FWHealthAge(FWHealth *state);
 // Synchronous. The caller retains the key and owns both descriptors.
 void FWTransfer(int packets, int control, const char *directory, const char *gateway,
-                int port, bool dual, SecKeyRef signer);
+                int port, bool dual, SecKeyRef signer, FWHealth *health);
 #ifdef __cplusplus
 }
 #endif

@@ -2,6 +2,19 @@
 #include "platform_key.hpp"
 #include "point_worker.hpp"
 
+struct FWHealth { vpn::point::Traffic traffic; };
+FWHealth *FWHealthCreate() { return new (std::nothrow) FWHealth; }
+void FWHealthDestroy(FWHealth *state) { delete state; }
+void FWHealthArm(FWHealth *state, bool armed) {
+  if (state) state->traffic.armed.store(armed, std::memory_order_relaxed);
+}
+int64_t FWHealthAge(FWHealth *state) {
+  if (!state) return -1;
+  auto last = state->traffic.last_control_ms.load(std::memory_order_relaxed);
+  auto now = std::chrono::steady_clock::now().time_since_epoch();
+  return last ? std::chrono::duration_cast<std::chrono::milliseconds>(now).count() - last : -1;
+}
+
 namespace {
 struct DeviceSigner final : platform_key::Signer {
   SecKeyRef key;
@@ -34,7 +47,7 @@ struct DeviceSigner final : platform_key::Signer {
 }
 
 static void transferWithAdapter(int packets, int control, const char* directory, const char* gateway,
-                int port, bool dual, SecKeyRef signer, int promoted) {
+                int port, bool dual, SecKeyRef signer, int promoted, FWHealth* health = nullptr) {
   using namespace vpn::point;
   try {
     DeviceSigner device(signer);
@@ -44,15 +57,15 @@ static void transferWithAdapter(int packets, int control, const char* directory,
     Socket socket;
     require(connect(socket.fd(), reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0, "gateway");
     transfer(false, socket, packets, true, 0, nullptr, true,
-             {control, control, std::string(directory) + "/", true, true, nullptr, key.get(), dual, promoted});
+             {control, control, std::string(directory) + "/", true, true, health ? &health->traffic : nullptr, key.get(), dual, promoted});
   } catch (...) {
     // The controller observes EOF. Never cross the C boundary or log profile data.
   }
 }
 
 void FWTransfer(int packets, int control, const char* directory, const char* gateway,
-                int port, bool dual, SecKeyRef signer) {
-  transferWithAdapter(packets, control, directory, gateway, port, dual, signer, -1);
+                int port, bool dual, SecKeyRef signer, FWHealth* health) {
+  transferWithAdapter(packets, control, directory, gateway, port, dual, signer, -1, health);
 }
 
 #ifdef FW_LOOPBACK_TEST

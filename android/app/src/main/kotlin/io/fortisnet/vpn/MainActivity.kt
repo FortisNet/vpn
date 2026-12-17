@@ -106,7 +106,16 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> { result.notImplemented(); return@setMethodCallHandler }
                 }
-                result.success(if (waiting) "permission" else FortisService.snapshot())
+                val snapshot = if (waiting) "permission" else FortisService.snapshot()
+                val metrics = if (snapshot.startsWith("active/")) runCatching {
+                    // The VPN service and UI share a process. Read current RSS
+                    // on the existing status cadence without walking the heap.
+                    val pages = java.io.File("/proc/self/statm").readText().split(' ')[1].toLong()
+                    val rss = pages * android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+                    val cpu = android.os.Process.getElapsedCpuTime() * 1000L
+                    "/metrics/${android.os.SystemClock.elapsedRealtimeNanos()}/$cpu/$rss"
+                }.getOrDefault("") else ""
+                result.success(snapshot + metrics)
             }
     }
 

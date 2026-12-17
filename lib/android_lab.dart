@@ -1,3 +1,4 @@
+import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
 
@@ -235,6 +236,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   String? cipher;
+  final history = TrafficHistory();
   TunnelUsage? usage;
   int lifecycle = 0;
 
@@ -339,6 +341,20 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       missingProfile = false;
       final parts = name?.split('/') ?? [];
       if (parts.isEmpty) throw const FormatException();
+      if (parts.first == 'active' &&
+          parts.length >= 10 &&
+          parts[parts.length - 4] == 'metrics') {
+        history.update([
+          parts[parts.length - 3],
+          parts[5],
+          parts[4],
+          parts[parts.length - 2],
+          parts.last,
+        ], singleProcess: true);
+        parts.removeRange(parts.length - 4, parts.length);
+      } else {
+        history.clear();
+      }
       String? peer;
       if (managed && parts.length == 7 && parts.first == 'active') {
         peer = parts.removeLast();
@@ -523,6 +539,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           Text(cipher!, style: const TextStyle(color: Colors.tealAccent)),
         ],
         if (usage case final sample?) ...[
+          TrafficChart(history, null, showNode: false),
           const SizedBox(height: 18),
           Wrap(
             alignment: WrapAlignment.center,

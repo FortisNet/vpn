@@ -1,3 +1,4 @@
+import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
 
@@ -18,6 +19,7 @@ class IosVpnApp extends StatefulWidget {
 
 class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   static const channel = VpnChannel('fortiswire/ios');
+  final history = TrafficHistory();
   final input = TextEditingController();
   String? message, proof, revocationID, gatewayIP;
   bool switching = false;
@@ -236,7 +238,9 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       if (value?.startsWith('connected ') == true) {
         final details = value!.substring(10).split(' ');
         final nextPeer = details.first;
-        final nextAssociation = details.length == 2 ? details.last : null;
+        final nextAssociation = details.length >= 2 ? details[1] : null;
+        if (nextAssociation != association) history.clear();
+        if (details.length >= 5) history.update(details.sublist(2));
         if (nextPeer != gatewayIP ||
             nextAssociation != association ||
             proofAge.elapsed.inSeconds >= 60) {
@@ -246,6 +250,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         gatewayIP = nextPeer;
         value = 'connected';
       } else if (action == 'status') {
+        history.clear();
         invalidateExit();
         gatewayIP = null;
         if (value?.startsWith('recovering ') == true) value = 'recovering';
@@ -324,6 +329,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       message: message,
     ),
     controls: [
+      if (active && gatewayIP != null)
+        TrafficChart(history, null, showNode: false),
       if (message != null) Text(message!, textAlign: TextAlign.center),
       const SizedBox(height: 12),
       if (revocationID != null) SelectableText(revocationID!),

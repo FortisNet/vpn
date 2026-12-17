@@ -2,6 +2,48 @@ import 'package:fortis_vpn/traffic_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Apple CPU is summed across app and provider, resets on a gap', () {
+    final h = TrafficHistory();
+    h.update(['0', '0', '0', '120', '1048576', '400', '2097152']);
+    expect(h.appCpu, '—');
+    expect(h.appMemory, '3.0 MiB');
+    h.update([
+      '1000000000',
+      '500',
+      '100',
+      '250120',
+      '1048576',
+      '1000400',
+      '2097152',
+    ]);
+    expect(h.appCpu, '125.0%');
+    h.update([
+      '21000000000',
+      '510',
+      '200',
+      '300120',
+      '1048576',
+      '1100400',
+      '2097152',
+    ]);
+    expect(h.appCpu, '—');
+    h.update(['22000000000', '520', '220', '10', '1048576']);
+    expect(h.appMemory, '—');
+    expect(h.samples.single.down, 80);
+  });
+  test('single process RSS and CPU do not go negative after restart', () {
+    final h = TrafficHistory();
+    void sample(String time, String cpu) =>
+        h.update([time, '0', '0', cpu, '5242880'], singleProcess: true);
+    sample('0', '1000');
+    sample('2000000000', '101000');
+    expect(h.appCpu, '5.0%');
+    expect(h.appMemory, '5.0 MiB');
+    sample('4000000000', '1');
+    expect(h.appCpu, '—');
+    h.clear();
+    expect(h.appMemory, '—');
+  });
   test('uses elapsed time and skips invalid or discontinuous samples', () {
     final h = TrafficHistory();
     h.update(['0', '100', '100']);

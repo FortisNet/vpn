@@ -217,7 +217,8 @@ void main() {
         27,
       );
       final tray = RecordingTray();
-      final fake = FakeWorker()..reply = 'connected ${london.ip} 0 0 0';
+      final fake = FakeWorker()
+        ..reply = 'connected ${london.ip} 0 0 0 0 1048576 0 2097152';
       await t.pumpWidget(
         MaterialApp(
           home: DiscoveryDashboard(
@@ -233,17 +234,22 @@ void main() {
         'lon',
       );
       expect(find.text('27%'), findsOneWidget);
-      fake.reply = 'connected ${london.ip} 5000000000 5000000 2500000';
+      fake.reply =
+          'connected ${london.ip} 5000000000 5000000 2500000 100000 1048576 200000 2097152';
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
       expect(find.text('8.00 Mbps'), findsOneWidget);
       expect(find.text('4.00 Mbps'), findsOneWidget);
+      expect(find.text('6.0%'), findsOneWidget);
+      expect(find.text('3.0 MiB'), findsOneWidget);
       expect(tray.snapshot.nodeLocation, london.location);
       expect(tray.snapshot.nodeIp, london.ip);
       expect(tray.snapshot.chartPayload, {
         'download': '8.00 Mbps',
         'upload': '4.00 Mbps',
         'cpu': '27%',
+        'appCpu': '6.0%',
+        'appMemory': '3.0 MiB',
         'points': [
           [1.0, 1.0, 0.5],
         ],

@@ -9,16 +9,23 @@ typedef Rate = ({double down, double up, int time});
 /// One minute of inner IP throughput. Never bridge a gap or a counter reset.
 class TrafficHistory {
   final samples = <Rate>[];
-  int? _time;
+  int? _time, _cpuMicros, memoryBytes;
+  double? cpuPercent;
+  String get appCpu =>
+      cpuPercent == null ? '—' : '${cpuPercent!.toStringAsFixed(1)}%';
+  String get appMemory => memoryBytes == null
+      ? '—'
+      : '${(memoryBytes! / 1048576).toStringAsFixed(1)} MiB';
   int _down = 0, _up = 0;
 
   void clear() {
     samples.clear();
-    _time = null;
+    _time = _cpuMicros = memoryBytes = null;
+    cpuPercent = null;
   }
 
-  void update(List<String> fields) {
-    if (fields.length != 3) return clear();
+  void update(List<String> fields, {bool singleProcess = false}) {
+    if (![3, 5, 7].contains(fields.length)) return clear();
     final time = int.tryParse(fields[0]);
     final down = int.tryParse(fields[1]);
     final up = int.tryParse(fields[2]);
@@ -43,6 +50,19 @@ class TrafficHistory {
         time: time,
       ));
     }
+    // CPU microseconds across all threads, measured against monotonic ns.
+    // 100% is one full core. Never claim partial Apple data as the total.
+    final extra = fields.skip(3).map(int.tryParse).toList();
+    final valid =
+        extra.length == (singleProcess ? 2 : 4) &&
+        extra.every((v) => v != null && v >= 0);
+    final cpu = valid ? extra[0]! + (singleProcess ? 0 : extra[2]!) : null;
+    memoryBytes = valid ? extra[1]! + (singleProcess ? 0 : extra[3]!) : null;
+    cpuPercent =
+        cpu != null && _cpuMicros != null && cpu >= _cpuMicros! && elapsed > 0
+        ? (cpu - _cpuMicros!) * 100000 / elapsed
+        : null;
+    _cpuMicros = cpu;
     _time = time;
     _up = up;
     _down = down;
@@ -59,8 +79,10 @@ String formatRate(double? n) {
 const _blue = Color(0xff94baff);
 
 class TrafficChart extends StatelessWidget {
-  const TrafficChart(this.samples, this.cpu, {super.key});
-  final List<Rate> samples;
+  const TrafficChart(this.history, this.cpu, {super.key, this.showNode = true});
+  final TrafficHistory history;
+  final bool showNode;
+  List<Rate> get samples => history.samples;
   final int? cpu;
   @override
   Widget build(BuildContext context) {
@@ -95,11 +117,19 @@ class TrafficChart extends StatelessWidget {
             children: [
               metric('↓ Download', formatRate(newest?.down), Palette.accent),
               metric('↑ Upload', formatRate(newest?.up), _blue),
-              metric(
-                'Node CPU',
-                cpu == null ? 'Unavailable' : '$cpu%',
-                Palette.secondary,
-              ),
+              if (showNode)
+                metric(
+                  'Node CPU',
+                  cpu == null ? 'Unavailable' : '$cpu%',
+                  Palette.secondary,
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              metric('App CPU', history.appCpu, Palette.secondary),
+              metric('App memory', history.appMemory, Palette.secondary),
             ],
           ),
           const SizedBox(height: 10),

@@ -25,6 +25,21 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  testWidgets('Android traffic and process samples share a status poll', (
+    tester,
+  ) async {
+    status = 'active/1/aes128/1/10/20/metrics/1000000000/100000/10485760';
+    await tester.pumpWidget(AndroidLab(probe: () async => true));
+    await tester.pumpAndSettle();
+    expect(find.text('10.0 MiB'), findsOneWidget);
+    status = 'active/1/aes128/2/40/60/metrics/2000000000/120000/11534336';
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pumpAndSettle();
+    expect(find.text('2.0%'), findsOneWidget);
+    expect(find.text('11.0 MiB'), findsOneWidget);
+    expect(find.text('HTTPS verified'), findsOneWidget);
+  });
+
   testWidgets('account enrollment invalidates the cached native scope', (
     tester,
   ) async {

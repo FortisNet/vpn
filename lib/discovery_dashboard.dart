@@ -396,6 +396,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
               ? List.unmodifiable(history.samples)
               : null,
           cpu: cpu,
+          appCpu: history.appCpu,
+          appMemory: history.appMemory,
         ),
       ),
     );
@@ -755,7 +757,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                       ),
                     ),
                     if (state == 'connected')
-                      TrafficChart(history.samples, cpu)
+                      TrafficChart(history, cpu)
                     else
                       Container(
                         width: double.infinity,

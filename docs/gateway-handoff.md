@@ -1,6 +1,6 @@
 # FortisWire gateway switching and recovery
 
-**Decision for the first release.** Use one OS tunnel with one active packet owner. Managed Android devices with exactly two gateways can keep one verified standby. Other clients open a candidate on demand. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
+**Decision for the first release.** Use one OS tunnel with one active packet owner. Managed Android, iOS and macOS devices with exactly two gateways can keep one verified standby. Other clients open a candidate on demand. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
 
 ## Android warm standby
 
@@ -65,11 +65,51 @@ loop. The two series cannot establish a precise speedup. This test does not
 establish packet-level leak protection, mobile radio performance or TCP
 session survival.
 
+## Apple warm standby
+
+Both Xcode targets compile [the same provider](../ios/PacketTunnel/PacketTunnelProvider.swift).
+A standby requires an account-bound key, the same signed location, two
+approved peers and fresh directory eligibility. The device signs the same
+v2 lease as Android. The candidate has its own packet socket. It proves its
+exit, then parks without reading user traffic. A user switch to a verified
+spare can start immediately. A failed or expired candidate is discarded.
+Rearming starts after 3.5 seconds. Failed admission retries after 15 seconds.
+A change of transport or key renewal invalidates the pending handoff.
+
+Only the active tunnel uses accelerated control messages. The controller
+schedules its next evaluation from the age of the last acknowledged send.
+At 1,400 ms it challenges the active exit inside the tunnel up to five
+times at 100 ms intervals. Fresh progress or a valid reply cancels the
+suspicion. With no reply after 500 ms it may promote a spare whose progress
+is at most 1,200 ms old. A valid challenge reply in the last 20 seconds
+extends the reply window to 900 ms to dampen oscillation. Both paths going
+offline suppresses promotion. These are decision thresholds. Scheduling,
+exit verification and application retries add time. Two seconds is a goal,
+not a guaranteed bound. The six-second native expiry and ordinary
+reconnection path still apply if no verified spare is available.
+
+### Resource display
+
+App CPU is the sum of user and system CPU time divided by elapsed monotonic
+time between status samples. 100% means one logical core. Values may exceed
+100%. Apple combines the app and packet extension and sums their physical
+memory footprints. Android reports resident pages for the shared app and
+service process. These operating system accounting methods differ. The app
+reports MiB, resets on discontinuities and leaves CPU blank until the
+second valid sample. Node CPU is the gateway's own reading. No additional
+network telemetry is sent. The Mac menu bar uses the same chart data.
+
+### Apple qualification, 17 December 2026
+
+[Measurement protocol and results](apple-standby-measurements.md) cover
+production policy replay, real encrypted loopback associations and energy
+counters. Device battery and end-to-end Apple gateway tests remain open.
+
 ## What works today
 
 The development app now exposes **Switch** while connected to a gateway with a second ready node in the same city. The native service checks the selected IP against the signed profile. Discovery alone cannot authorize a switch. A device with a single authorized server requires re-enrollment in a pool. The production gateway must serve the same client slot and certificate on each member. Each gateway has a different server key. Manual handoff does not renew credentials. An overdue renewal must run first.
 
-On [Apple](../ios/PacketTunnel/PacketTunnelProvider.swift), the incumbent continues forwarding during the candidate handshake and first exit probe. The provider changes the packet owner on its serial queue while keeping the existing packetFlow read, routes and DNS. A second probe through the new owner must succeed before the old session is cancelled. Failure restores the incumbent if still available. The entire attempt has a 20-second deadline including at most four seconds for exit checks.
+On [Apple](../ios/PacketTunnel/PacketTunnelProvider.swift), the incumbent continues forwarding during the candidate handshake and first exit probe. The provider changes the packet owner on its serial queue while keeping the existing packetFlow read, routes and DNS. A second probe through the new owner must succeed before the old session is cancelled. Failure restores the incumbent if still available. Admission is bounded by 20 seconds. The initial probe has four seconds. A verified standby may stay parked until renewal or a path change. Promotion requires a fresh proof within four seconds.
 
 On [Android](../android/app/src/main/kotlin/io/fortisnet/vpn/FortisService.kt), a standby uses a separate datagram socket. [Standby admission](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyAdmission.kt) observes the active control channel for loss or renewal while verifying the candidate. The controller waits for the old worker to acknowledge M (park), then sends T (take the TUN) to the new worker. If promotion fails, U can resume the old worker only after the candidate exits and the old lease remains valid. Uncertain ownership enters bounded recovery. A successful switch closes the original lease. H parks the old owner during same-gateway renewal after the replacement has authenticated and offered the expected slot. These are local control commands, with no wire format change. Rebuild the native Android library together with the Kotlin app and the matching Node headers.
 

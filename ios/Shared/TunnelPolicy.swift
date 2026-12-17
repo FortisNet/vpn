@@ -255,7 +255,7 @@ struct GatewayDirectory: Decodable {
 // One switch at a time. Only the forwarding owner can touch packetFlow.
 // A second fresh proof is required before releasing the old association.
 struct ExitHandoff {
-  enum Phase { case preparing, checking, confirming, complete }
+  enum Phase { case preparing, checking, parked, confirming, complete }
   private(set) var phase = Phase.preparing
   private(set) var probe: ExitProbe?
   let target: String
@@ -273,15 +273,64 @@ struct ExitHandoff {
     return next.packet
   }
 
-  mutating func accept(_ packet: Data) -> Bool {
+  mutating func promote() throws -> [UInt8] {
+    guard phase == .parked else { throw WireError.transport }
+    phase = .confirming
+    return nextProbe()
+  }
+
+  mutating func accept(_ packet: Data, park: Bool = false) -> Bool {
     guard let probe, probe.matches(Array(packet), expected: target) else { return false }
     self.probe = nil
-    if phase == .checking {
+    if phase == .checking && park {
+      phase = .parked
+    } else if phase == .checking {
       phase = .confirming
       _ = nextProbe()
     } else {
       phase = .complete
     }
     return true
+  }
+}
+
+// Milliseconds on a monotonic clock. A late heartbeat alone is not enough
+// to move a healthy device. Give the active exit a chance to prove liveness.
+struct StandbyPolicy {
+  enum Action { case wait, challenge, promote }
+  private var challenged: Int64?
+  private var healthyUntil: Int64 = 0
+  private var attempts = 0
+  private var guardedUntil: Int64 = 0
+  static let threshold: Int64 = 1400
+  static func nextCheck(_ age: Int64) -> Int {
+    max(100, min(1000, Int(threshold - age)))
+  }
+
+  mutating func proved(at now: Int64) {
+    challenged = nil
+    healthyUntil = now + 1000
+    // A probe recently contradicted the control timeout. Give this noisy
+    // path one more reply window to avoid oscillating between healthy exits.
+    guardedUntil = now + 20000
+  }
+
+  mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool) -> Action {
+    guard online, active >= Self.threshold, now >= healthyUntil else {
+      challenged = nil
+      return .wait
+    }
+    guard let start = challenged else {
+      challenged = now
+      attempts = 1
+      return .challenge
+    }
+    if attempts < 5 && now - start >= Int64(attempts * 100) {
+      attempts += 1
+      return .challenge
+    }
+    guard now - start >= (now < guardedUntil ? 900 : 500), (0...1200).contains(spare) else { return .wait }
+    challenged = nil
+    return .promote
   }
 }
