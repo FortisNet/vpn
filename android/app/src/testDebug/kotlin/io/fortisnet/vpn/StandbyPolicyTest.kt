@@ -110,13 +110,64 @@ class StandbyPolicyTest {
         assertEquals(750, StandbyPolicy.pollMs(false, 5))
     }
 
+    @Test fun extremeJitterHonoursBothClocksWithoutExtendingLossOrIdle() {
+        fun left(send: Long, receive: Long, loss: Long = 0, jitter: Long = 150) =
+            StandbyPolicy.remaining(send, true, loss, jitter, receive, false, 32)
+        assertEquals(2L, left(1988, 1849))
+        assertEquals(0L, left(1990, 1849))
+        assertEquals(0L, left(1900, 1860))
+        assertEquals(0L, left(1750, 749))
+        assertEquals(0L, left(1900, 1600, loss = 1))
+        assertEquals(0L, left(1900, 1600, jitter = 39))
+        assertEquals(90L, left(1900, 1600, jitter = 40))
+        assertEquals(0L, StandbyPolicy.remaining(2920, false, 0, 150, 2900, false, 32))
+    }
+
+    @Test fun promotionExpeditesOnlyOneRetry() {
+        val timer = StandbySchedule(100)
+        assertEquals(1, timer.waitMs(849))
+        assertEquals(0, timer.waitMs(850))
+        timer.attempted(900)
+        assertEquals(15000, timer.waitMs(900))
+        timer.promoted(1000)
+        assertEquals(750, timer.waitMs(1000))
+        timer.attempted(2000)
+        assertEquals(3500, timer.waitMs(2000))
+        timer.attempted(6000)
+        assertEquals(15000, timer.waitMs(6000))
+        timer.promoted(7000)
+        timer.lost(8000)
+        assertEquals(15000, timer.waitMs(8000))
+    }
+
+    @Test fun extremeDelayDetectorStillExpiresBeforeTwoSeconds() {
+        for (delay in 0L..1000L step 10) for (phase in 0L until 100L) {
+            var t = phase
+            while (t <= 2000) {
+                val send = if (t < delay) t + 50 else t
+                val receive = if (t < delay) t else t - delay
+                val left = StandbyPolicy.remaining(send, true, 0, 150, receive, false, 32)
+                if (StandbyPolicy.promote(left, send) { t % 1000 }) break
+                t += StandbyPolicy.pollMs(true, left)
+            }
+            // This bound excludes the fresh challenge and the independent app.
+            assertTrue(t <= 1990)
+        }
+    }
+
+    @Test fun extremeDelayHoldouts() {
+        replay(710001, 850, independentPoll = true, uplink = 50)
+        replay(720001, 850, independentPoll = true, uplink = 50)
+        replay(730001, 750, independentPoll = true, uplink = 75)
+    }
+
     @Test fun noisyPathAllowsEveryControlPhaseAtTheDelayBoundary() {
         // Evaluate one millisecond before the latest possible next reply.
         // Earlier polls cannot expire either deadline sooner.
         for (uplink in 0L..50L) for (phase in 0L until 50L) {
-            for (delay in 40L..789L) {
-                val sendAge = 1000 + 789 - 1 + phase + uplink
-                val receiveAge = 1000 + 789 - 1 - delay
+            for (delay in 40L..889L) {
+                val sendAge = 1000 + 889 - 1 + phase + uplink
+                val receiveAge = 1000 + 889 - 1 - delay
                 val left = StandbyPolicy.remaining(sendAge, true, 0, 150, receiveAge, false, 32)
                 assertTrue(left > 0)
             }
@@ -281,6 +332,8 @@ class StandbyPolicyTest {
             assertEquals(0, revised)
             assertTrue(maxControls <= 330)
         }
+        if (spread == 850 && uplink == 50L) assertTrue(revised < 10)
+        if (spread == 750 && uplink == 75L) assertTrue(revised < 10)
         if (spread <= 650 && uplink <= 25) assertTrue(revised < 10)
         if (spread == 750 && uplink <= 50) assertTrue(revised < baseline && revised < 10)
     }

@@ -3,7 +3,6 @@ package io.fortisnet.vpn
 /** Both ages are monotonic milliseconds for the same advancing ACK.
  * A stale standby can never authorize a promotion. */
 internal object StandbyPolicy {
-    const val retryMs = 15000L
     fun healthy(age: Long) = age in 0..1200
 
     // Positive values are time left to wait. A new ACK replaces the deadline.
@@ -50,6 +49,13 @@ internal object StandbyPolicy {
         if (lossPermille == 0L && window >= 8 && jitterMs in 0L..35L &&
             (regular || activeAge - ackAge in 0L..200L)) {
             return minOf(1450 - activeAge, 1250 - ackAge)
+        }
+        // During 50 ms sampling the last healthy send can be
+        // 1000 + 49 + 50 + 889 = 1988 ms old before the next ACK.
+        // Limit the extension to gap-free noisy or learning windows.
+        if (lossPermille in -1L..0L && (window in 1L..3L || jitterMs >= 40)) {
+            val late = activeAge - ackAge > 1000
+            return minOf((if (late) 1750 else 1990) - activeAge, 1860 - ackAge)
         }
         // At 40–789 ms delivery, adjacent replies can be 1,749 ms apart.
         // Limit the hold independently by request age. A reply outside
@@ -101,5 +107,29 @@ internal class RecoveryWindow {
             last = arrival
         }
         return intervals == 8
+    }
+}
+
+/** One early retry after a switch. A repeatedly unavailable spare must
+ * return to the normal backoff instead of keeping the radio busy. */
+internal class StandbySchedule(now: Long) {
+    private var due = now + 750
+    private var earlyRetry = false
+
+    fun waitMs(now: Long) = (due - now).coerceIn(0, 30000).toInt()
+
+    fun promoted(now: Long) {
+        due = now + 750
+        earlyRetry = true
+    }
+
+    fun attempted(now: Long) {
+        due = now + if (earlyRetry) 3500 else 15000
+        earlyRetry = false
+    }
+
+    fun lost(now: Long) {
+        due = now + 15000
+        earlyRetry = false
     }
 }

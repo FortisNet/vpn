@@ -391,7 +391,7 @@ class FortisService : VpnService() {
                     // One control thread serializes manual changes, renewal and recovery.
                     var pathChanged = false
                     var spare: WarmPath? = null
-                    var armAt = SystemClock.elapsedRealtime() + 750
+                    val rearm = StandbySchedule(SystemClock.elapsedRealtime())
                     fun age(key: Long) = traffic(key)?.getOrNull(2) ?: -1L
                     fun discard() {
                         spare?.let {
@@ -435,13 +435,13 @@ class FortisService : VpnService() {
                         val wait = when {
                             spare != null -> nextPoll
                             target.reserve == null -> -1
-                            else -> (armAt - SystemClock.elapsedRealtime()).coerceIn(0, 30000).toInt()
+                            else -> rearm.waitMs(SystemClock.elapsedRealtime())
                         }
                         Os.poll(watch.toTypedArray(), wait)
                         if (watch[0].revents.toInt() != 0) break
                         if (watch.size == 3 && watch[2].revents.toInt() != 0) {
                             discard()
-                            armAt = SystemClock.elapsedRealtime() + StandbyPolicy.retryMs
+                            rearm.lost(SystemClock.elapsedRealtime())
                         }
                         val item = if (watch[1].revents.toInt() != 0) {
                             when (read(signal)) {
@@ -452,11 +452,17 @@ class FortisService : VpnService() {
                         } else null
                         if (item == null) {
                             if (spare == null) {
-                                if (SystemClock.elapsedRealtime() >= armAt && pending == null) {
+                                if (rearm.waitMs(SystemClock.elapsedRealtime()) == 0 && pending == null) {
                                     try {
                                         target.reserve?.invoke()?.let {
-                                            spare = admit(it, null)
+                                            // Start collecting owner ACKs during admission.
+                                            // No promotion is possible until the proof succeeds.
                                             arm(owningID, true)
+                                            try {
+                                                spare = admit(it, null)
+                                            } finally {
+                                                if (spare == null) arm(owningID, false)
+                                            }
                                             armedAt = SystemClock.elapsedRealtime()
                                             nextPoll = StandbyPolicy.pollMs(true)
                                         }
@@ -464,7 +470,7 @@ class FortisService : VpnService() {
                                         android.util.Log.w("FortisWire", "Standby unavailable: ${e.javaClass.simpleName}")
                                         // Optional admission must never take down a healthy owner.
                                     }
-                                    armAt = SystemClock.elapsedRealtime() + StandbyPolicy.retryMs
+                                    rearm.attempted(SystemClock.elapsedRealtime())
                                 }
                                 continue
                             }
@@ -553,7 +559,7 @@ class FortisService : VpnService() {
                             target = next
                             publish(next, cipher, nextID)
                             android.util.Log.i("FortisWire", "Standby promoted")
-                            armAt = SystemClock.elapsedRealtime() + 3500
+                            rearm.promoted(SystemClock.elapsedRealtime())
                             if (item != null) mainExecutor.execute { finishSwitch(item, true) }
                         } catch (e: Exception) {
                             if (item != null) mainExecutor.execute { finishSwitch(item, false) }

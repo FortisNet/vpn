@@ -105,7 +105,7 @@ controller checks every 100 ms and applies the quality thresholds above
 if the spare has evidence at most 1,200 ms old. These timings do
 not extend the cryptographic session or lease. The original recovery path
 remains necessary before admission, during renewal and when both exits fail.
-Rearming starts 3.5 seconds after a switch. While warming there is no
+Android now starts rearming 750 ms after a switch. While warming there is no
 two-second guarantee. A single delayed heartbeat can cause an unnecessary
 switch on a high-jitter network.
 
@@ -1147,3 +1147,80 @@ remain necessary before release.
 Both gateways acknowledged revocation and returned to 28 free slots.
 The issuer retired the certificate and the temporary firewall tables
 were removed.
+
+## Faster Android standby admission and extreme jitter (17 December 2026)
+
+Android now waits 750 ms instead of 3.5 seconds after promotion before
+trying to admit an eligible spare. A failed first attempt gets one retry
+after 3.5 seconds. Later failures and loss of an established spare use
+15 seconds. Sampling owner heartbeats begins during candidate admission.
+A failed admission disables acceleration again. The spare must still
+pass authentication, exit verification, the 1,250 ms warm-up and a fresh
+challenge before automatic promotion. Rebuilding standby is separate
+from restoring the user's internet access.
+
+### London measurements
+
+Use the same two gateways and isolated Android ARM64 emulator as above.
+An intermediate build with a one-second rearm delay had one 2.236 s
+recovery in twelve cuts. A broader shortcut for old acknowledgements
+added three false decisions in replay and was discarded. The final build
+started owner sampling earlier and retained the existing quiet-path limits.
+
+| Direction | Before shared outage (s) | After shared outage (s) |
+| --- | --- | --- |
+| London 01 → 02 | 1.639, 1.800, 1.129 | 0.755, 1.575, 1.574 |
+| London 02 → 01 | 1.167, 1.553, 1.551 | 1.485, 1.470, 1.534 |
+All 12 independent HTTPS checks verified the expected public IP.
+DNS checks passed. Median recovery was 1.543 s and maximum 1.800 s,
+compared with 1.494 s and 1.941 s in the preceding experiment. Small
+samples cannot establish a latency guarantee. From promotion to the
+next standby verification, the median was 1.919 s (1.410–2.231 s).
+Verification precedes the warm-up guard. Each cut started with a
+verified spare. When both gateways blocked the device slot for 12
+seconds, network 103 persisted and there was no promotion during
+the block. Standby verification returned about six seconds after expiry.
+
+Both gateways acknowledged revocation and returned to 28 free slots.
+The issuer retired the certificate and temporary firewall rules were removed.
+
+### Noisy-link trade-off
+
+The Android detector allows up to 1,990 ms since the acknowledged send
+and 1,860 ms since its reply when loss is zero or unknown and the window
+is learning (one to three controls) or smoothed jitter reaches 40 ms.
+An echo lag over 1,000 ms still limits the send budget to 1,750 ms.
+At a 50 ms control interval the integer-millisecond envelope is
+1,000 + 49 + 50 + 889 = 1,988 ms. This bound assumes regular sampling.
+The sender also uses other intervals. The test sweeps the 50 ms case
+and separately replays the adaptive cadence. A real cut on such a noisy
+path may exceed two seconds including proof and HTTPS.
+
+The table counts healthy one-minute traces with at least one false
+decision under identical seeds, comparing VPN commit `4770395` with
+this change. It measures detector decisions before the fresh challenge.
+
+| Reply delay | Uplink | Previous | Revised |
+| --- | ---: | ---: | ---: |
+| 40–789 ms | 50 ms | 18/4,000 | 2/4,000 |
+| 40–789 ms | 75 ms | 122/1,000 | 1/1,000 |
+| 40–889 ms | 50 ms | 983/1,000 | 8/1,000 |
+
+Additional independent seeds 710001 and 720001 produced 9/1,000 each
+at 40–889 ms and 50 ms uplink. Seed 730001 produced 0/1,000 at 40–789 ms
+and 75 ms uplink. Run `./gradlew :app:testDebugUnitTest` from `android/`
+and inspect the StandbyPolicyTest XML. The printed “previous” field in
+that test is an older frozen policy, so use separate runs of both commits
+and compare their “revised” fields to reproduce this table.
+
+### Physical energy qualification still open
+
+The emulator cannot measure radio power. Earlier owner sampling and
+an extra admission attempt can cost energy. Compare the same physical
+Android phone unplugged on both builds, with matched brightness, signal
+and thermal conditions. Alternate builds for at least three repetitions
+per workload. Run screen-off idle, fixed-rate traffic and repeated handoffs
+on Wi-Fi and cellular separately. Record external energy or charge-counter
+deltas, elapsed time, bytes delivered, failed admissions and exit timings.
+Report energy per hour and per delivered GiB alongside latency. Exclude
+charging intervals and document unsupported counters.
