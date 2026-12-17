@@ -64,7 +64,7 @@ import Foundation
         var active: Int64 = 0, spare: Int64 = 0, primaryDelivery: Int64 = 0
         var spareDelivery: Int64 = 0, lastSent: Int64 = 0, pendingAck: Int64 = 0
         var previous: Int64 = -1, jitterMs = -1, lossPermille = -1
-        var seen: UInt32 = 0, width = 0, previousSequence = -1
+        var seen: UInt32 = 0, width = 0, previousSequence = -1, regular = 0
         var naiveTriggered = false, moved = false
         let start = 10000 + rng.draw(35000)
         func primaryUp(_ t: Int64) -> Bool { !(start..<(start + Int64(gap))).contains(t) }
@@ -98,8 +98,9 @@ import Foundation
               }
               if step == 1 && previous >= 0 {
                 let deviation = abs(Int(t - previous) - 1000)
+                regular = deviation <= 40 ? min(5, regular + 1) : 0
                 jitterMs = jitterMs < 0 ? deviation : (7 * jitterMs + deviation + 4) / 8
-              }
+              } else { regular = 0 }
               previousSequence = sequence
               previous = t
             }
@@ -121,7 +122,8 @@ import Foundation
           if t < next || moved { continue }
           next = t + Int64(StandbyPolicy.nextCheck(t-active, fast: fast))
           switch policy.sample(now: t, active: t-active, spare: t-spare, online: online(t), fast: fast,
-                               loss: adaptive ? lossPermille : -1, jitter: adaptive ? jitterMs : -1) {
+                               loss: adaptive ? lossPermille : -1, jitter: adaptive ? jitterMs : -1,
+                               steady: adaptive && regular == 5 && lossPermille == 0) {
           case .challenge:
             if !fast { controlDue = t + 10 }
             fastUntil = t + 8000
@@ -137,6 +139,23 @@ import Foundation
       }
       print(name, "traces=1000 thresholdOnly=\(naive) challenged=\(challenges) false=\(falseMoves)")
       if loss == 0 { precondition(falseMoves == 0) }
+    }
+    // Sweep cut phase in a one-second heartbeat cycle. Virtual time
+    // starts at the last acknowledged control. No exit proof RTT included.
+    for steady in [false, true] {
+      var delays = [Int64]()
+      for cut: Int64 in 0..<1000 {
+        var detector = StandbyPolicy()
+        var now: Int64 = 250
+        while now <= 2000 {
+          let action = detector.sample(now: now, active: now, spare: now % 1000,
+                                       online: true, loss: 0, jitter: 5, steady: steady)
+          if action == .promote { delays.append(now - cut); break }
+          now += Int64(action == .challenge ? detector.interval : StandbyPolicy.nextCheck(now))
+        }
+      }
+      precondition(delays.count == 1000 && delays.max() == (steady ? 1700 : 1900))
+      print("steady=\(steady) decisions=\(delays.count) min_ms=\(delays.min()!) max_ms=\(delays.max()!)")
     }
     for latency: Int64 in 0..<1000 {
       var noisy = StandbyPolicy()

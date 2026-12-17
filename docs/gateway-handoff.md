@@ -62,9 +62,11 @@ still requires fresh progress on a verified spare within 1,200 ms.
 Quiet history requires at least four control positions with jitter ≤4 ms,
 five with jitter ≤10 ms or eight with jitter ≤15 ms. This permits a brief
 disturbance without treating a single good reply as evidence of stability.
-After admitting a spare, Android allows 1,250 ms before automatic promotion
-to cover one full heartbeat and two fast sends. This runs concurrently with
-the age checks. On noisy paths the receipt clock tolerates 749 ms of
+Android observes the owner for at least 1,250 ms before automatic promotion
+to cover one full heartbeat and two fast sends. On the first rebuild after
+a switch this starts when accelerated sampling begins, after directory
+lookup. Initial admission and later retries start the guard at verification.
+The owner age checks run concurrently. On noisy paths the receipt clock tolerates 749 ms of
 arrival variation plus 11 ms scheduling slack. If the advancing reply
 arrived more than 900 ms after its request left, the earlier 1,750 ms
 send deadline applies. This bounds the effect of a delayed final reply.
@@ -105,7 +107,7 @@ controller checks every 100 ms and applies the quality thresholds above
 if the spare has evidence at most 1,200 ms old. These timings do
 not extend the cryptographic session or lease. The original recovery path
 remains necessary before admission, during renewal and when both exits fail.
-Android now starts rearming 750 ms after a switch. While warming there is no
+Android starts rearming 250 ms after a switch and 750 ms after initial connection. While warming there is no
 two-second guarantee. A single delayed heartbeat can cause an unnecessary
 switch on a high-jitter network.
 
@@ -172,16 +174,31 @@ approved peers and fresh directory eligibility. The device signs the same
 v2 lease as Android. The candidate has its own packet socket. It proves its
 exit, then parks without reading user traffic. A user switch to a verified
 spare can start immediately. A failed or expired candidate is discarded.
-Rearming starts after 3.5 seconds. Failed admission retries after 15 seconds.
+After promotion the client waits 750 ms before looking for a new spare.
+If that first lookup or admission fails it retries once after 3.5 seconds.
+Further failures and loss of an established spare use 15 seconds. Admission
+starts accelerated sampling on the owner. Aborting disables it again.
 A change of transport or key renewal invalidates the pending handoff.
+
+The current session owns both packet directions and the reported exit
+until the final proof succeeds. The candidate consumes only probe replies
+and discards unrelated packets. If the owner recovers while the automatic
+confirmation is in flight, the spare can park again. A user-requested
+switch still requires the fresh proof. Reconnection after a path outage
+can consume an already scheduled retry immediately. Its original timer
+then expires harmlessly. A path event cannot create a new retry budget.
 
 Only the active tunnel uses accelerated control messages. The controller
 schedules its next evaluation from the age of the last acknowledged send.
 In the fast window at 1,400 ms it challenges the active exit inside the tunnel.
-Normally it makes up to five attempts spaced 100 ms apart. With incoming
+With five consecutive heartbeat intervals within 40 ms of one second,
+zero measured loss and smoothed jitter at most 10 ms, it makes up to
+four attempts spaced 75 ms apart and waits 300 ms in total. Otherwise
+it normally makes up to five attempts spaced 100 ms apart. With incoming
 heartbeat loss of at least 3% or jitter of at least 80 ms it makes up to ten
 attempts spaced 50 ms apart. Fresh progress or a valid reply cancels the
-suspicion. With no reply after 500 ms it may promote a spare whose progress
+suspicion. When the reply window expires (normally 500 ms) the client
+may promote a spare whose progress
 is at most 1,200 ms old. A valid challenge reply in the last 20 seconds
 extends the reply window to 900 ms to dampen oscillation. Both paths going
 offline suppresses promotion. These are decision thresholds. Scheduling,
@@ -210,7 +227,7 @@ counters. Device battery and end-to-end Apple gateway tests remain open.
 
 The development app now exposes **Switch** while connected to a gateway with a second ready node in the same city. The native service checks the selected IP against the signed profile. Discovery alone cannot authorize a switch. A device with a single authorized server requires re-enrollment in a pool. The production gateway must serve the same client slot and certificate on each member. Each gateway has a different server key. Manual handoff does not renew credentials. An overdue renewal must run first.
 
-On [Apple](../ios/PacketTunnel/PacketTunnelProvider.swift), the incumbent continues forwarding during the candidate handshake and first exit probe. The provider changes the packet owner on its serial queue while keeping the existing packetFlow read, routes and DNS. A second probe through the new owner must succeed before the old session is cancelled. Failure restores the incumbent if still available. Admission is bounded by 20 seconds. The initial probe has four seconds. A verified standby may stay parked until renewal or a path change. Promotion requires a fresh proof within four seconds.
+On [Apple](../ios/PacketTunnel/PacketTunnelProvider.swift), the incumbent continues forwarding through admission and both exit probes. After the final proof, the provider changes the packet owner on its serial queue while keeping the existing packetFlow read, routes and DNS. Failure leaves the incumbent in place if still available. Admission is bounded by 20 seconds. The initial probe has four seconds. A verified standby may stay parked until renewal or a path change. Promotion requires a fresh proof within four seconds.
 
 On [Android](../android/app/src/main/kotlin/io/fortisnet/vpn/FortisService.kt), a standby uses a separate datagram socket. [Standby admission](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyAdmission.kt) observes the active control channel for loss or renewal while verifying the candidate. The controller waits for the old worker to acknowledge M (park), then sends T (take the TUN) to the new worker. If promotion fails, U can resume the old worker only after the candidate exits and the old lease remains valid. Uncertain ownership enters bounded recovery. A successful switch closes the original lease. H parks the old owner during same-gateway renewal after the replacement has authenticated and offered the expected slot. These are local control commands, with no wire format change. Rebuild the native Android library together with the Kotlin app and the matching Node headers.
 
@@ -1150,7 +1167,7 @@ were removed.
 
 ## Faster Android standby admission and extreme jitter (17 December 2026)
 
-Android now waits 750 ms instead of 3.5 seconds after promotion before
+The earlier Android build waited 750 ms instead of 3.5 seconds after promotion before
 trying to admit an eligible spare. A failed first attempt gets one retry
 after 3.5 seconds. Later failures and loss of an established spare use
 15 seconds. Sampling owner heartbeats begins during candidate admission.
@@ -1224,3 +1241,64 @@ on Wi-Fi and cellular separately. Record external energy or charge-counter
 deltas, elapsed time, bytes delivered, failed admissions and exit timings.
 Report energy per hour and per delivered GiB alongside latency. Exclude
 charging intervals and document unsupported counters.
+
+
+## Consecutive London failures, 17 December 2026
+
+A separate Android application checked the expected public IPv4 address
+over HTTPS. Each elapsed time starts immediately before applying a
+temporary UDP drop to the disposable device slot and ends when the host
+reads the result. These upper bounds include probe startup, network
+retries and result polling. We removed the first drop, then blocked the
+new owner before the original exit had rejoined as standby. Other slots
+remained available. Each row shows one pair of cuts.
+
+| Build | Starting exit | First recovery (s) | Return recovery (s) |
+| --- | --- | ---: | ---: |
+| f2fd018 | London 01 | 0.783 | 3.985 |
+| f2fd018 | London 02 | 1.451 | 2.927 |
+| Updated | London 01 | 1.511 | 1.510 |
+| Updated | London 01 | 0.813 | 1.521 |
+| Updated | London 01 | 2.151 | 2.217 |
+| Updated | London 02 | 1.110 | 1.802 |
+| Updated | London 02 | 1.456 | 1.498 |
+| Updated | London 02 | 1.840 | 2.178 |
+
+The updated build starts rebuilding 500 ms earlier and overlaps the
+owner observation window with the first admission. No directory lookup
+time counts toward that window. The new spare still needs authentication,
+a valid lease, recent progress and fresh exit confirmation. Neither the
+jitter thresholds nor the retry backoff changed.
+
+All six updated pairs kept Android VPN network 103. The second failure
+started 690–1,016 ms after the first promotion. The 12 HTTPS checks
+returned the expected exit, with median 1.516 s and maximum 2.217 s.
+Nine finished within two seconds. The median for second failures was
+1.662 s. Both baseline returns exceeded 2.9 s. The samples are small and
+unpaired, with varying heartbeat phase and admission time. They do not
+establish a service bound.
+
+### Stability checks
+
+Before changing Android, a 12-minute session on London 01 sampled
+HTTPS and DNS every 15 seconds. All 49 exit checks and 49 DNS checks
+passed, with median elapsed times of 226 ms and 89 ms. Network 102 and
+the app PID persisted. Standby verification repeated three times at
+roughly 210-second intervals with no unplanned promotion. The debug
+app and service used 2.28% of one emulated CPU on average and median
+RSS was 276.5 MiB. These process measurements include Flutter. Periodic
+requests can miss short interruptions and cannot measure phone battery.
+
+After the paired cuts, the updated build stayed on London 02 for four
+minutes on network 103. All 17 HTTPS and 17 DNS checks passed. Median
+elapsed times were 234 ms and 88 ms. Standby verification repeated at
+21:44:04 UTC with no unplanned promotion. Mean CPU was 2.38% of one
+emulated core. RSS fell from 395.1 to 302.3 MiB with a median of
+382.8 MiB. This run followed repeated switches and used a different
+exit and duration. It cannot isolate the memory cost of the change.
+Compare identical runs with repeated switches and heap snapshots before
+drawing conclusions about retention.
+
+For each run, CPU is the change in process user plus system ticks divided
+by 100 ticks per second and wall seconds, expressed as a percentage.
+RSS uses 4,096-byte resident pages sampled every 15 seconds.

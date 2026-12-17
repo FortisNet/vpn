@@ -14,6 +14,9 @@ int FWLossPermille(FWHealth *state) {
 int FWJitterMs(FWHealth *state) {
   return state ? state->traffic.jitter_ms.load(std::memory_order_relaxed) : -1;
 }
+bool FWHealthSteady(FWHealth *state) {
+  return state && state->traffic.steady_path.load(std::memory_order_relaxed);
+}
 bool FWHealthFast(FWHealth *state) {
   return state && state->traffic.fast.load(std::memory_order_relaxed);
 }

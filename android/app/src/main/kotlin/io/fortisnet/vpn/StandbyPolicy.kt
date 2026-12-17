@@ -119,9 +119,14 @@ internal class StandbySchedule(now: Long) {
     fun waitMs(now: Long) = (due - now).coerceIn(0, 30000).toInt()
 
     fun promoted(now: Long) {
-        due = now + 750
+        due = now + 250
         earlyRetry = true
     }
+
+    // After promotion the new owner already passed a fresh exit challenge.
+    // Its accelerated controls continue while we authenticate the spare.
+    // Never credit time spent waiting for the directory or a failed attempt.
+    fun warmupStart(armed: Long, verified: Long) = if (earlyRetry) armed else verified
 
     fun attempted(now: Long) {
         due = now + if (earlyRetry) 3500 else 15000

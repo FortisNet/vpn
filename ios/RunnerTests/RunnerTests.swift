@@ -51,6 +51,17 @@ struct RunnerTests {
     let wrong = step.accept(reply(first, "203.0.113.41"))
     #expect(!wrong && step.phase == .checking)
     let packet = reply(first, step.target)
+    var reserve = step
+    let parked = reserve.accept(packet, park: true)
+    #expect(parked && reserve.phase == .parked)
+    _ = try reserve.promote()
+    let canceled = try #require(reserve.probe)
+    reserve.withdrawPromotion()
+    #expect(reserve.phase == .parked && reserve.probe == nil)
+    _ = try reserve.promote()
+    let stale = reserve.accept(reply(canceled, reserve.target))
+    #expect(!stale && reserve.phase == .confirming)
+
     let accepted = step.accept(packet)
     #expect(accepted && step.phase == .confirming)
     let replay = step.accept(packet)
@@ -141,14 +152,60 @@ extension RunnerTests {
 
   @Test func transportResumesOnlyPendingRetry() {
     var gate = TransportGate()
-    let decisions = [
-      gate.update(available: false), gate.shouldRetryNow(),
-      gate.update(available: true), gate.update(available: false),
-      gate.shouldRetryNow(), gate.update(available: false),
-      gate.update(available: true), gate.update(available: true),
-      gate.shouldRetryNow()
-    ]
-    #expect(decisions == [false, true, false, false, false, false, true, false, true])
+    var decisions = [gate.update(available: false)]
+    let initial = gate.schedule()
+    decisions += [gate.due(initial), gate.update(available: true)]
+    let first = gate.schedule()
+    decisions += [gate.update(available: false), gate.update(available: true)]
+    #expect(decisions == [false, true, false, false, true])
+
+    let next = gate.schedule()
+    let delayed = [gate.due(first), gate.update(available: true),
+                   gate.update(available: false), gate.due(next),
+                   gate.update(available: true), gate.due(next)]
+    #expect(delayed == [false, false, false, false, true, false])
+    let canceled = gate.schedule()
+    gate.cancel()
+    let fired = gate.due(canceled)
+    #expect(!fired)
+  }
+
+  @Test func standbyRebuildHasOnlyOneEarlyRetry() {
+    var schedule = StandbySchedule()
+    var delays = [schedule.retry()]
+    schedule.promoted()
+    delays += [schedule.retry(), schedule.retry()]
+    schedule.promoted()
+    schedule.parked()
+    delays.append(schedule.retry())
+    #expect(delays == [15, 3.5, 15, 15])
+  }
+
+  @Test func lateOwnerReplyOrRadioLossWithdrawsAutomaticPromotion() {
+    var policy = StandbyPolicy()
+    #expect(policy.stillNeeded(now: 1800, active: 1800, online: true))
+    #expect(!policy.stillNeeded(now: 1800, active: 100, online: true))
+    #expect(!policy.stillNeeded(now: 1800, active: 1800, online: false))
+    policy.proved(at: 1800)
+    #expect(!policy.stillNeeded(now: 1810, active: 1810, online: true))
+  }
+
+  @Test func fastRecoveryRequiresHealthyTelemetryAndFreshSpare() {
+    func decision(_ loss: Int, _ jitter: Int, spare: Int64 = 100, online: Bool = true,
+                  steady: Bool = true) -> StandbyPolicy.Action {
+      var policy = StandbyPolicy()
+      for t: Int64 in stride(from: 1400, to: 1700, by: 75) {
+        _ = policy.sample(now: t, active: t, spare: spare, online: true, loss: loss, jitter: jitter, steady: steady)
+      }
+      return policy.sample(now: 1700, active: 1700, spare: spare, online: online, loss: loss, jitter: jitter, steady: steady)
+    }
+    #expect(decision(0, 10) == .promote)
+    #expect(decision(0, 0, steady: false) != .promote)
+    #expect(decision(0, 11) != .promote)
+    #expect(decision(-1, -1) != .promote)
+    #expect(decision(1, 0) != .promote)
+    #expect(decision(0, 0, spare: 1201) == .wait)
+    #expect(decision(0, 0, online: false) == .wait)
   }
 
   @Test func packetFamiliesAndRoutes() {

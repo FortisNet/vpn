@@ -123,6 +123,18 @@ class StandbyPolicyTest {
         assertEquals(0L, StandbyPolicy.remaining(2920, false, 0, 150, 2900, false, 32))
     }
 
+    @Test fun onlyFirstRebuildOverlapsOwnerWarmupWithAdmission() {
+        val timer = StandbySchedule(0)
+        assertEquals(2000L, timer.warmupStart(800, 2000))
+        timer.promoted(3000)
+        val start = timer.warmupStart(3500, 4500)
+        assertEquals(3500L, start)
+        assertEquals(250L, StandbyPolicy.remaining(3000, true, 0, 5, 2900, true, 32, 4500 - start))
+        assertTrue(StandbyPolicy.remaining(100, true, 0, 5, 50, true, 32, 6000 - start) > 0)
+        timer.attempted(4600)
+        assertEquals(9500L, timer.warmupStart(8200, 9500))
+    }
+
     @Test fun promotionExpeditesOnlyOneRetry() {
         val timer = StandbySchedule(100)
         assertEquals(1, timer.waitMs(849))
@@ -130,7 +142,7 @@ class StandbyPolicyTest {
         timer.attempted(900)
         assertEquals(15000, timer.waitMs(900))
         timer.promoted(1000)
-        assertEquals(750, timer.waitMs(1000))
+        assertEquals(250, timer.waitMs(1000))
         timer.attempted(2000)
         assertEquals(3500, timer.waitMs(2000))
         timer.attempted(6000)

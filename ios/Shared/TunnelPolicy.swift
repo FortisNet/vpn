@@ -77,19 +77,43 @@ struct TunnelPolicy {
 struct TransportGate {
   private var observed = false
   private var offline = false
-  private var pending = false
+  private var revision: UInt64 = 0
+  private var pending: UInt64?
+
+  mutating func schedule() -> UInt64 {
+    revision &+= 1
+    pending = revision
+    return revision
+  }
+
+  mutating func cancel() { pending = nil }
 
   mutating func update(available: Bool) -> Bool {
+    let restored = offline && available
     if available { observed = true }
     offline = observed && !available
-    guard available && pending else { return false }
-    pending = false
+    guard restored, pending != nil else { return false }
+    pending = nil
     return true
   }
 
-  mutating func shouldRetryNow() -> Bool {
-    pending = offline
-    return !offline
+  mutating func due(_ ticket: UInt64) -> Bool {
+    guard pending == ticket, !offline else { return false }
+    pending = nil
+    return true
+  }
+}
+
+// Only the first failed rebuild after a promotion gets a short retry.
+// Persistent directory or admission failures keep the normal backoff.
+struct StandbySchedule {
+  static let initial: Double = 0.75
+  private var expedited = false
+  mutating func promoted() { expedited = true }
+  mutating func parked() { expedited = false }
+  mutating func retry() -> Double {
+    defer { expedited = false }
+    return expedited ? 3.5 : 15
   }
 }
 
@@ -279,6 +303,13 @@ struct ExitHandoff {
     return nextProbe()
   }
 
+  // Only a verified reserve can return to parked after a late owner reply.
+  mutating func withdrawPromotion() {
+    guard phase == .confirming else { return }
+    probe = nil
+    phase = .parked
+  }
+
   mutating func accept(_ packet: Data, park: Bool = false) -> Bool {
     guard let probe, probe.matches(Array(packet), expected: target) else { return false }
     self.probe = nil
@@ -301,12 +332,17 @@ struct StandbyPolicy {
   private var challenged: Int64?
   private var healthyUntil: Int64 = 0
   private var attempts = 0
+  private var window: Int64 = 500
   private(set) var interval = 100
   private var guardedUntil: Int64 = 0
   static let threshold: Int64 = 1400
   static func nextCheck(_ age: Int64, fast: Bool = true) -> Int {
     guard fast else { return 750 }
     return max(100, min(1000, Int(threshold - age)))
+  }
+
+  func stillNeeded(now: Int64, active: Int64, online: Bool) -> Bool {
+    online && now >= healthyUntil && active >= Self.threshold
   }
 
   mutating func proved(at now: Int64) {
@@ -318,23 +354,25 @@ struct StandbyPolicy {
   }
 
   mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool, fast: Bool = true,
-                       loss: Int = -1, jitter: Int = -1) -> Action {
+                       loss: Int = -1, jitter: Int = -1, steady: Bool = false) -> Action {
     guard online, active >= (fast ? Self.threshold : 2800), now >= healthyUntil else {
       challenged = nil
       return .wait
     }
     guard let start = challenged else {
       // Fit extra proofs inside the original deadline on a noisy path.
-      interval = loss >= 30 || jitter >= 80 ? 50 : 100
+      let stable = fast && steady && loss == 0 && (0...10).contains(jitter) && now >= guardedUntil
+      window = stable ? 300 : 500
+      interval = stable ? 75 : (loss >= 30 || jitter >= 80 ? 50 : 100)
       challenged = now
       attempts = 1
       return .challenge
     }
-    if attempts * interval < 500 && now - start >= Int64(attempts * interval) {
+    if Int64(attempts * interval) < window && now - start >= Int64(attempts * interval) {
       attempts += 1
       return .challenge
     }
-    guard now - start >= (now < guardedUntil ? 900 : 500), (0...1200).contains(spare) else { return .wait }
+    guard now - start >= (now < guardedUntil ? 900 : window), (0...1200).contains(spare) else { return .wait }
     challenged = nil
     return .promote
   }

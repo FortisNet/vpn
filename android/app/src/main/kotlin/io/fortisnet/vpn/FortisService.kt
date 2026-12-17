@@ -458,12 +458,13 @@ class FortisService : VpnService() {
                                             // Start collecting owner ACKs during admission.
                                             // No promotion is possible until the proof succeeds.
                                             arm(owningID, true)
+                                            val samplingSince = SystemClock.elapsedRealtime()
                                             try {
                                                 spare = admit(it, null)
                                             } finally {
                                                 if (spare == null) arm(owningID, false)
                                             }
-                                            armedAt = SystemClock.elapsedRealtime()
+                                            armedAt = rearm.warmupStart(samplingSince, SystemClock.elapsedRealtime())
                                             nextPoll = StandbyPolicy.pollMs(true)
                                         }
                                     } catch (e: Exception) {

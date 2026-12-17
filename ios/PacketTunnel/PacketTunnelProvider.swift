@@ -116,10 +116,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var handoff: ExitHandoff?
   private var switchReply: ((Data?) -> Void)?
 
-  private var forwarding: Session? {
-    handoff?.phase == .confirming ? candidate : session
-  }
-
   override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
     queue.async {
       guard self.session?.ready == true, let peer = self.peer else { completionHandler?(nil); return }
@@ -128,16 +124,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return
       }
       if messageData == Data([1]) {
-        let currentPeer = self.handoff?.phase == .confirming ? self.handoff?.target ?? peer : peer
         let time = DispatchTime.now().uptimeNanoseconds
-        guard let health = self.forwarding?.health else { completionHandler?(nil); return }
+        guard let health = self.session?.health else { completionHandler?(nil); return }
         let fields = " \(time) \(self.downloaded) \(self.uploaded)" + ProcessReading.fields()
           + " q:\(health.loss):\(health.jitter)"
         #if os(iOS)
-        guard let id = self.forwarding?.association else { completionHandler?(nil); return }
-        completionHandler?(Data((currentPeer + " " + id + fields).utf8))
+        guard let id = self.session?.association else { completionHandler?(nil); return }
+        completionHandler?(Data((peer + " " + id + fields).utf8))
         #else
-        completionHandler?(Data((currentPeer + fields).utf8))
+        completionHandler?(Data((peer + fields).utf8))
         #endif
         return
       }
@@ -168,6 +163,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
   }
 
+  private var standbySchedule = StandbySchedule()
   private var standbyPolicy = StandbyPolicy()
   private var challenges = [(sent: Int64, probe: ExitProbe)]()
   private var armRevision = 0
@@ -196,7 +192,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
           guard self.pathRevision == path, self.monitor?.currentPath.status == .satisfied,
                 let target = listing?.best(location: location, allowed: allowed, failed: [primary],
                                            now: Int64(Date().timeIntervalSince1970)) else {
-            self.scheduleStandby(after: 15)
+            self.scheduleStandby(after: self.standbySchedule.retry())
             return
           }
           do {
@@ -206,8 +202,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             _ = try latest.forPeer(primary)
             let profile = try latest.forPeer(target)
             self.handoff = ExitHandoff(target: target, slot: profile.slot)
+            self.session?.health.arm(true)
             try self.launch(profile, signer, switching: true, primary: primary)
-          } catch { self.abortSwitch() }
+          } catch { self.abortSwitch(rebuild: true) }
         }
       }
     }
@@ -223,7 +220,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       self.challenges.removeAll { now - $0.sent > 1500 }
       let action = self.standbyPolicy.sample(now: now, active: age, spare: spare.health.age,
                                             online: self.monitor?.currentPath.status == .satisfied, fast: fast,
-                                            loss: owner.health.loss, jitter: owner.health.jitter)
+                                            loss: owner.health.loss, jitter: owner.health.jitter,
+                                            steady: FWHealthSteady(owner.health.pointer))
       do {
         switch action {
         case .challenge:
@@ -246,7 +244,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     guard (0...1200).contains(spare.health.age), let bytes = try handoff?.promote(),
           write(spare.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
     queue.asyncAfter(deadline: .now() + 4) { [weak self, weak spare] in
-      guard let self, let spare, self.candidate === spare else { return }
+      guard let self, let spare, self.candidate === spare,
+            self.handoff?.probe?.packet == bytes else { return }
       self.abortSwitch()
     }
   }
@@ -258,8 +257,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     armRevision += 1
   }
 
-  private func abortSwitch() {
-    let retrySpare = candidate != nil
+  private func abortSwitch(rebuild: Bool = false) {
+    let retrySpare = rebuild || candidate != nil || handoff != nil
     disarm()
     candidate?.cancel()
     candidate = nil
@@ -267,7 +266,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     let reply = switchReply
     switchReply = nil
     reply?(nil)
-    if retrySpare { scheduleStandby(after: 15) }
+    if retrySpare { scheduleStandby(after: standbySchedule.retry()) }
   }
 
   private func checkCandidate(_ current: Session) throws {
@@ -283,17 +282,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private func candidatePackets(_ current: Session, _ profile: Profile) {
     guard let phase = handoff?.phase else { return }
     do {
+      // During the final round trip the original owner can recover. A
+      // manual choice still takes precedence over automatic failover.
+      if phase == .confirming, current.reserve, switchReply == nil, let owner = session,
+         !standbyPolicy.stillNeeded(now: nowMS, active: owner.health.age,
+                                   online: monitor?.currentPath.status == .satisfied) {
+        handoff?.withdrawPromotion()
+        watchStandby(current)
+      }
       try PacketBridge.receive(from: current.packets.fd, dual: profile.dual, ready: current.ready, scratch: scratch,
                                consume: { packet in
-        let matched = self.handoff?.accept(packet, park: current.reserve) == true
-        return matched || phase != .confirming
-      }) { packets, families in
-        self.submit(packets, families)
-      }
+        // Drain only proofs here. The owner keeps both directions of
+        // packetFlow until the serial queue commits the verified switch.
+        _ = self.handoff?.accept(packet, park: current.reserve)
+        return true
+      }) { _, _ in false }
       if phase == .checking && handoff?.phase == .parked {
         if switchReply != nil { try promote(current) }
         else {
-          session?.health.arm(true)
+          standbySchedule.parked()
           watchStandby(current)
         }
       } else if handoff?.phase == .complete {
@@ -309,7 +316,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         let reply = switchReply
         switchReply = nil
         reply?(Data(profile.gateway.utf8))
-        scheduleStandby(after: 3.5)
+        standbySchedule.promoted()
+        scheduleStandby(after: StandbySchedule.initial)
       } else if phase == .checking, handoff?.phase == .confirming, let bytes = handoff?.probe?.packet {
         guard write(current.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
       }
@@ -332,6 +340,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       self.startReply = completionHandler
       self.retry = RetryBudget()
       self.transport = TransportGate()
+      self.standbySchedule = StandbySchedule()
       let epoch = self.generation
       let monitor = NWPathMonitor()
       self.monitor = monitor
@@ -521,7 +530,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             candidate = nil
             retry.authenticated()
             previous.cancel()
-            scheduleStandby(after: 0.75)
+            scheduleStandby(after: StandbySchedule.initial)
             return
           }
           try checkCandidate(current)
@@ -554,7 +563,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     retry.authenticated()
     failed.removeAll()
     reasserting = false
-    scheduleStandby(after: 0.75)
+    scheduleStandby(after: StandbySchedule.initial)
     reads.activate(dual: profile.dual)
     readFlow()
     let reply = startReply
@@ -567,11 +576,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     packetFlow.readPackets { [weak self] packets, families in
       guard let self else { return }
       self.queue.async {
-        if let dual = self.reads.accept(token), let current = self.forwarding, current.ready {
+        if let dual = self.reads.accept(token), let current = self.session, current.ready {
           do { self.adapterDrops &+= try PacketBridge.send(packets, families: families, dual: dual, to: current.packets.fd, uploaded: &self.uploaded) }
           catch {
-            if self.candidate === current { self.abortSwitch(); self.readFlow() }
-            else { self.lost() }
+            self.lost()
             return
           }
         }
@@ -588,7 +596,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
   private func deliver(_ current: Session, _ dual: Bool) {
     do {
-      try PacketBridge.receive(from: current.packets.fd, dual: dual, ready: current.ready && forwarding === current, scratch: scratch,
+      try PacketBridge.receive(from: current.packets.fd, dual: dual, ready: current.ready && session === current, scratch: scratch,
           consume: { packet in
             guard !self.challenges.isEmpty, let peer = self.peer,
                   packet.count >= 40, packet[9] == 17, packet[20] == 0, packet[21] == 53 else { return false }
@@ -606,6 +614,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   }
 
   private func lost(renewing: Bool = false, reason: TunnelStartFailure = .handshakeFailed) {
+    transport.cancel()
     if !renewing, let peer { failed.insert(peer) }
     abortSwitch()
     reads.suspend()
@@ -620,13 +629,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
     reasserting = true
     let epoch = generation
+    let ticket = transport.schedule()
     queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-      guard let self, self.generation == epoch, self.transport.shouldRetryNow() else { return }
+      guard let self, self.generation == epoch, self.transport.due(ticket) else { return }
       self.connect()
     }
   }
 
   private func reject(_ error: Error) {
+    transport.cancel()
     guard routesInstalled else { terminate(error); return }
     abortSwitch()
     reads.suspend()

@@ -12,6 +12,7 @@ void FWHealthDestroy(FWHealth *state);
 void FWHealthArm(FWHealth *state, bool armed);
 int FWLossPermille(FWHealth *state);
 int FWJitterMs(FWHealth *state);
+bool FWHealthSteady(FWHealth *state);
 bool FWHealthFast(FWHealth *state);
 int64_t FWHealthAge(FWHealth *state);
 // Synchronous. The caller retains the key and owns both descriptors.

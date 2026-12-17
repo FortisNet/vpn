@@ -113,6 +113,43 @@ In the separate hard-loss checks all 1,000 fresh spare ages allowed
 promotion at 1,900 ms of active silence without a recent successful
 challenge. That decision excludes scheduling and actual exit verification.
 
+## Steady-path recovery comparison
+
+For the December 17 follow-up we compared the policy in `f2fd018` with
+the shorter steady-path window. Rebuild the simulation as above and run
+
+```sh
+for seed in 1101 2101 3101; do
+  build/standby-sim "$seed" --adaptive
+  build/standby-sim "$seed" --mixed
+done
+```
+
+Each mode uses 3,000 seeds in seven scenarios. The counts matched the
+baseline in every scenario and seed block. The 42,000 modeled minutes
+include repeated seeds across modes. Simulated decisions can still be
+withdrawn during final confirmation.
+
+| Workload | Traces | False decisions before | False decisions after |
+| --- | ---: | ---: | ---: |
+| Active | 21,000 | 24 | 24 |
+| Mixed | 21,000 | 14 | 14 |
+
+Both policies sent 660,353 challenges across these traces. The 10 ms
+simulation tick rounds a 75 ms interval up to 80 ms. The separate cut
+phase sweep uses exact timer intervals. It assumes an available, fresh
+spare and varies the loss instant from 0 to 999 ms after the last
+acknowledged control. The decision delay ranged from 701 to 1,700 ms on
+steady paths and from 901 to 1,900 ms with unconfirmed stability.
+The sweep excludes OS scheduling delays, final proof and application
+retries. These are modeled detector timings. Measuring end-to-end
+Apple recovery still requires a real routed tunnel.
+
+The iOS simulator ran 17 tests. The macOS debug build and provider
+type checks for both platforms passed. Native loopback covered
+AEGIS-128L, AES-128-GCM and ChaCha20-Poly1305, including cancellation,
+overlap and cutover between two pinned exits.
+
 ## Remaining device checks
 
 Use a signed build on an unplugged iPhone. Repeat single and paired runs
