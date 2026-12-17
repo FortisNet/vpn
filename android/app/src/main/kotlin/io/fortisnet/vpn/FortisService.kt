@@ -43,6 +43,7 @@ class FortisService : VpnService() {
         private var uploaded = 0L
         private var downloaded = 0L
         private var retained = -1L
+        @JvmStatic private external fun arm(id: Long, enabled: Boolean)
         @JvmStatic private external fun traffic(id: Long): LongArray?
         fun snapshot(): String {
             if (state != "active") return state
@@ -137,7 +138,7 @@ class FortisService : VpnService() {
                 val profile = managed.read()
                 val preferred = intent?.getStringExtra("gateway") ?: profile.gateway
                 require(preferred == profile.gateway || preferred in profile.backups)
-                fun sessionFor(address: String, standby: Boolean = false): GatewaySession {
+                fun sessionFor(address: String, standby: Boolean = false, primary: String? = null): GatewaySession {
                     var first = standby
                     return GatewaySession(address, profile.invite.slot, profile.address, overlap = true,
                         failover = if (profile.backups.isEmpty()) null else { failed ->
@@ -148,7 +149,16 @@ class FortisService : VpnService() {
                         alternate = if (profile.backups.isEmpty()) null else { other ->
                             require(other == profile.gateway || other in profile.backups)
                             sessionFor(other, true)
-                        }) { managed.prepare(profile.invite.slot, address, !first).also { first = false } }
+                        },
+                        reserve = if (profile.backups.size != 1) null else {
+                            {
+                                managed.best(profile, setOf(address))?.takeIf { it != address }
+                                    ?.let { sessionFor(it, true, address) }
+                            }
+                        }) {
+                        managed.prepare(profile.invite.slot, address, !first, if (first) primary else null)
+                            .also { first = false }
+                    }
                 }
                 sessionFor(preferred)
             } else Provisioning.fixture(this)
@@ -256,6 +266,9 @@ class FortisService : VpnService() {
         }
     }
 
+    private class WarmPath(val peer: GatewaySession, val id: Long,
+        val channel: ParcelFileDescriptor, val adapter: FileDescriptor,
+        val finished: CountDownLatch, val cipher: String)
     private class SwitchRequest(val ip: String, val reply: (String) -> Unit)
     @Volatile private var pending: SwitchRequest? = null
     private var signals: ParcelFileDescriptor? = null
@@ -373,69 +386,140 @@ class FortisService : VpnService() {
                     renewal = false
                     // One control thread serializes manual changes, renewal and recovery.
                     var pathChanged = false
-                    while (signal != null && session == generation) {
-                        val watch = arrayOf(pollInput(owner.fileDescriptor), pollInput(signal.fileDescriptor))
-                        check(Os.poll(watch, -1) > 0)
-                        if (watch[0].revents.toInt() != 0) break
-                        when (read(signal)) {
-                            2 -> { pathChanged = true; break }
-                            1 -> Unit
-                            else -> error("unknown control request")
+                    var spare: WarmPath? = null
+                    var armAt = SystemClock.elapsedRealtime() + 750
+                    fun age(key: Long) = traffic(key)?.getOrNull(2) ?: -1L
+                    fun discard() {
+                        spare?.let {
+                            arm(owningID, false)
+                            closeChannel(it.channel)
+                            Os.close(it.adapter)
                         }
-                        val item = pending ?: continue
-                        var replacement: ParcelFileDescriptor? = null
-                        var retiring = false
-                        try {
-                            val next = checkNotNull(target.alternate).invoke(item.ip)
-                            require(next.gateway != target.gateway && next.slot == target.slot &&
-                                next.address == target.address && next.dual == target.dual)
-                            val nextID = token.incrementAndGet()
-                            val local = FileDescriptor()
-                            val remote = FileDescriptor()
-                            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_NONBLOCK,
-                                0, local, remote)
-                            try {
-                                val finished = CountDownLatch(1)
-                                val standby = openWorker(session, device, next, nextID, remote, finished)
-                                replacement = standby
-                                val cipher = StandbyAdmission(owner, standby, local) {
-                                    session == generation && pending === item
-                                }.verify(next)
-                                // The incumbent keeps reading the TUN until this point.
-                                retiring = true
-                                send(owner, 'M')
-                                check(Os.poll(arrayOf(pollInput(owner.fileDescriptor)), 900) > 0)
-                                check(read(owner) == 'M'.code && generation == session)
-                                try {
-                                    send(standby, 'T')
-                                    check(Os.poll(arrayOf(pollInput(standby.fileDescriptor)), 800) > 0)
-                                    check(read(standby) == 'T'.code && generation == session)
-                                } catch (failure: Exception) {
-                                    // Joining first is essential. A late T must never overlap
-                                    // with the resumed owner, even after a control timeout.
-                                    closeChannel(standby)
-                                    replacement = null
-                                    check(finished.await(1000, TimeUnit.MILLISECONDS) && generation == session)
-                                    send(owner, 'U')
-                                    check(Os.poll(arrayOf(pollInput(owner.fileDescriptor)), 900) > 0)
-                                    check(read(owner) == 'U'.code)
-                                    retiring = false
-                                    throw failure
-                                }
-                                retainTotals(owningID)
-                                closeChannel(owner)
-                                owner = standby
-                                candidate = standby
-                                replacement = null
-                                target = next
-                                publish(next, cipher, nextID)
-                                mainExecutor.execute { finishSwitch(item, true) }
-                            } finally { Os.close(local); Os.close(remote) }
-                        } catch (e: Exception) {
-                            mainExecutor.execute { finishSwitch(item, false) }
-                            if (retiring) throw e
-                        } finally { replacement?.let { closeChannel(it) } }
+                        spare = null
                     }
+                    fun admit(next: GatewaySession, item: SwitchRequest?): WarmPath {
+                        require(next.gateway != target.gateway && next.slot == target.slot &&
+                            next.address == target.address && next.dual == target.dual)
+                        val key = token.incrementAndGet()
+                        val local = FileDescriptor()
+                        val remote = FileDescriptor()
+                        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_NONBLOCK,
+                            0, local, remote)
+                        var opened: ParcelFileDescriptor? = null
+                        try {
+                            val finished = CountDownLatch(1)
+                            val channel = openWorker(session, device, next, key, remote, finished)
+                            opened = channel
+                            val cipher = StandbyAdmission(owner, channel, local) {
+                                session == generation && pending === item
+                            }.verify(next)
+                            android.util.Log.i("FortisWire", "Standby verified")
+                            return WarmPath(next, key, channel, local, finished, cipher)
+                        } catch (e: Exception) {
+                            opened?.let { closeChannel(it) }
+                            Os.close(local)
+                            throw e
+                        } finally { Os.close(remote) }
+                    }
+                    try {
+                      while (signal != null && session == generation) {
+                        val watch = mutableListOf(pollInput(owner.fileDescriptor), pollInput(signal.fileDescriptor))
+                        spare?.let { watch.add(pollInput(it.channel.fileDescriptor)) }
+                        val wait = when {
+                            spare != null -> StandbyPolicy.pollMs
+                            target.reserve == null -> -1
+                            else -> (armAt - SystemClock.elapsedRealtime()).coerceIn(0, 30000).toInt()
+                        }
+                        Os.poll(watch.toTypedArray(), wait)
+                        if (watch[0].revents.toInt() != 0) break
+                        if (watch.size == 3 && watch[2].revents.toInt() != 0) {
+                            discard()
+                            armAt = SystemClock.elapsedRealtime() + StandbyPolicy.retryMs
+                        }
+                        val item = if (watch[1].revents.toInt() != 0) {
+                            when (read(signal)) {
+                                2 -> { pathChanged = true; break }
+                                1 -> pending ?: continue
+                                else -> error("unknown control request")
+                            }
+                        } else null
+                        if (item == null) {
+                            if (spare == null) {
+                                if (SystemClock.elapsedRealtime() >= armAt && pending == null) {
+                                    try {
+                                        target.reserve?.invoke()?.let {
+                                            spare = admit(it, null)
+                                            arm(owningID, true)
+                                        }
+                                    } catch (e: Exception) {
+                                        android.util.Log.w("FortisWire", "Standby unavailable: ${e.javaClass.simpleName}")
+                                        // Optional admission must never take down a healthy owner.
+                                    }
+                                    armAt = SystemClock.elapsedRealtime() + StandbyPolicy.retryMs
+                                }
+                                continue
+                            }
+                            if (!StandbyPolicy.promote(age(owningID), age(checkNotNull(spare).id))) continue
+                        }
+                        var retiring = false
+                        var replacement: ParcelFileDescriptor? = null
+                        var adapter: FileDescriptor? = null
+                        try {
+                            if (item != null && spare?.peer?.gateway != item.ip) {
+                                discard()
+                                spare = admit(checkNotNull(target.alternate).invoke(item.ip), item)
+                            }
+                            val path = checkNotNull(spare)
+                            check(StandbyPolicy.healthy(age(path.id)) && generation == session && pending === item)
+                            val standby = path.channel
+                            val finished = path.finished
+                            val cipher = path.cipher
+                            val next = path.peer
+                            val nextID = path.id
+                            arm(owningID, false)
+                            spare = null
+                            replacement = standby
+                            adapter = path.adapter
+                            // The incumbent keeps reading the TUN until this point.
+                            retiring = true
+                            send(owner, 'M')
+                            check(Os.poll(arrayOf(pollInput(owner.fileDescriptor)), 900) > 0)
+                            check(read(owner) == 'M'.code && generation == session)
+                            try {
+                                send(standby, 'T')
+                                check(Os.poll(arrayOf(pollInput(standby.fileDescriptor)), 800) > 0)
+                                check(read(standby) == 'T'.code && generation == session)
+                            } catch (failure: Exception) {
+                                // Joining first is essential. A late T must never overlap
+                                // with the resumed owner, even after a control timeout.
+                                closeChannel(standby)
+                                replacement = null
+                                check(finished.await(1000, TimeUnit.MILLISECONDS) && generation == session)
+                                send(owner, 'U')
+                                check(Os.poll(arrayOf(pollInput(owner.fileDescriptor)), 900) > 0)
+                                check(read(owner) == 'U'.code)
+                                retiring = false
+                                throw failure
+                            }
+                            retainTotals(owningID)
+                            closeChannel(owner)
+                            owner = standby
+                            candidate = standby
+                            replacement = null
+                            target = next
+                            publish(next, cipher, nextID)
+                            android.util.Log.i("FortisWire", "Standby promoted")
+                            armAt = SystemClock.elapsedRealtime() + 3500
+                            if (item != null) mainExecutor.execute { finishSwitch(item, true) }
+                        } catch (e: Exception) {
+                            if (item != null) mainExecutor.execute { finishSwitch(item, false) }
+                            if (retiring) throw e
+                        } finally {
+                            replacement?.let { closeChannel(it) }
+                            adapter?.let { Os.close(it) }
+                        }
+                      }
+                    } finally { discard() }
                     if (!pathChanged && read(owner) != 'N'.code) break
                     renewal = true
                     if (!overlap) break

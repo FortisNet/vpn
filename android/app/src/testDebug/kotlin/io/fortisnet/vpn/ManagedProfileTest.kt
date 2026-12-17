@@ -38,6 +38,8 @@ class ManagedProfileTest {
             assertThrows(Exception::class.java) { ManagedProfile(invite, initial.envelope, generator.generateKeyPair().public) }
             assertThrows(Exception::class.java) { ManagedProfile(invite.copy(slot = 2), initial.envelope, pair.public) }
             val renewed = request(initial.next, "renew")
+            assertThrows(Exception::class.java) { initial.checkExpansion(renewed) }
+            assertThrows(Exception::class.java) { initial.checkExpansion(initial) }
             initial.checkReplacement(renewed)
             assertEquals(File(dir, "revocation-id").readText(), renewed.revocationID)
             assertNotEquals(initial.revocationID, renewed.revocationID)

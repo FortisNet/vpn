@@ -101,15 +101,25 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
 
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_io_fortisnet_vpn_FortisService_traffic(JNIEnv* env, jclass, jlong id) {
-  jlong bytes[2];
+  jlong bytes[3];
   {
     std::lock_guard lock(registry);
     auto it = live.find(id);
     if (it == live.end()) return nullptr;
     bytes[0] = jlong(it->second->sent.load(std::memory_order_relaxed));
     bytes[1] = jlong(it->second->received.load(std::memory_order_relaxed));
+    auto last = it->second->last_control_ms.load(std::memory_order_relaxed);
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    bytes[2] = last ? std::chrono::duration_cast<std::chrono::milliseconds>(now).count() - last : -1;
   }
-  auto result = env->NewLongArray(2);
-  if (result) env->SetLongArrayRegion(result, 0, 2, bytes);
+  auto result = env->NewLongArray(3);
+  if (result) env->SetLongArrayRegion(result, 0, 3, bytes);
   return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_fortisnet_vpn_FortisService_arm(JNIEnv*, jclass, jlong id, jboolean enabled) {
+  std::lock_guard lock(registry);
+  auto it = live.find(id);
+  if (it != live.end()) it->second->armed.store(enabled == JNI_TRUE, std::memory_order_relaxed);
 }

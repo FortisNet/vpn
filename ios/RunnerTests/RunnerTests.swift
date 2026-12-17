@@ -4,6 +4,15 @@ import Testing
 @testable import Runner
 
 struct RunnerTests {
+  @Test func weightedFailover() throws {
+    let raw = #"{"clientIp":"192.0.2.1","version":1,"serverTime":100,"nodes":[{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-2","ipv4":"192.0.2.2","cpuPercent":10,"gatewayCost":5300},{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-3","ipv4":"192.0.2.3","cpuPercent":45,"gatewayCost":2600},{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-4","ipv4":"192.0.2.4","cpuPercent":1,"gatewayCost":200}]}"#
+    let directory = try JSONDecoder().decode(GatewayDirectory.self, from: Data(raw.utf8))
+    let peers: Set<String> = ["192.0.2.2","192.0.2.3"]
+    #expect(directory.recovery(location: "London, UK", allowed: peers, failed: [], now: 100) == "192.0.2.3")
+    #expect(directory.recovery(location: "London, UK", allowed: peers, failed: ["192.0.2.3"], now: 100) == "192.0.2.2")
+    #expect(directory.recovery(location: "London, UK", allowed: peers, failed: peers, now: 120) == nil)
+  }
+
   @Test func exhaustedPoolStillRequiresFreshReadiness() {
     let d = GatewayDirectory(version: 1, serverTime: 100, nodes: [
       .init(ipv4: "a", location: "London", vpnReady: false, lastSeen: 100, cpuPercent: 1),

@@ -109,6 +109,14 @@ internal class ManagedProfile(val invite: AppInvite, val envelope: String, devic
         require((backups.values + certificates.getValue("server")).map { it.publicKey }.distinct().size == backups.size + 1)
     }
 
+    fun checkExpansion(new: ManagedProfile) {
+        require(backups.isEmpty() && new.backups.isNotEmpty())
+        require(invite == new.invite && next == new.next && gateway == new.gateway)
+        require(certificates == new.certificates && renewAfter == new.renewAfter)
+        new.certificates.values.forEach { it.checkValidity() }
+        new.backups.values.forEach { it.checkValidity() }
+    }
+
     fun checkReplacement(new: ManagedProfile) {
         require(location == new.location && backups == new.backups)
         require(new.invite == next && new.gateway == gateway && new.renewAfter > renewAfter)

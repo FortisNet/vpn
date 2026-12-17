@@ -1,6 +1,69 @@
 # FortisWire gateway switching and recovery
 
-**Decision for the first release.** Use one OS tunnel with one active packet owner. Open a second encrypted association only during a requested switch. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
+**Decision for the first release.** Use one OS tunnel with one active packet owner. Managed Android devices with exactly two gateways can keep one verified standby. Other clients open a candidate on demand. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
+
+## Android warm standby
+
+The Android service starts with the requested exit. After 750 ms it checks the
+weighted directory for another ready member of the same location and signed
+two-gateway profile. The account service must approve both addresses in a
+device-signed lease v2. A failed standby admission leaves the active exit
+running and retries after 15 seconds. Ordinary single-gateway clients continue
+to use v1. The primary choice is not a command to switch whenever costs change.
+
+The standby proves its pin, assignment and public exit through an isolated
+socket. Only the active worker reads the OS tunnel. A manual switch to the
+verified spare parks the active reader, promotes the spare and closes the old
+worker after acknowledgement. There is no fixed wait on the old node. If
+promotion fails the controller must join the failed reader before resuming
+the original one. A lost gateway cannot guarantee continuity of existing
+TCP flows across the change of public IP.
+
+Once armed, the owner sends controls every 250 ms. The gateway still sends
+about one heartbeat per second. The client tracks the monotonic send time
+of the most recently acknowledged control. Hearing a heartbeat with an
+unchanged acknowledgement does not prove the outbound path works. The
+controller checks every 100 ms and requests promotion at 1,450 ms of stalled
+progress if the spare has evidence at most 1,200 ms old. These timings do
+not extend the cryptographic session or lease. The original recovery path
+remains necessary before admission, during renewal and when both exits fail.
+Rearming starts 3.5 seconds after a switch. While warming there is no
+two-second guarantee. A single delayed heartbeat can cause an unnecessary
+switch on a high-jitter network.
+
+### Network cost
+
+Budget up to two live associations per eligible device, with one device
+reservation. Relative to a steady one-per-second control cadence on one path,
+an armed pair sends roughly five client controls and receives two gateway
+controls per second, plus admission, retries and renewal. User traffic is
+not duplicated. The Android control loop can wake ten times a second.
+Measure battery, false switches, loss, gateway capacity and synchronized
+reconnects before broad rollout. Profiles with more than two entries use
+on-demand switching. No arbitrary third gateway can be reserved.
+
+### London qualification on 17 December 2026
+
+An Android API 35 emulator ran the Flutter debug app against the two
+Node OS v0.10.0 gateways. A temporary expiring input rule dropped only
+the enrolled device’s UDP port on its current gateway. An independent
+Android UID used ordinary VPN routing to request the HTTPS trace from
+1.1.1.1. The debug probe's recovery mode retries connect timeouts with
+a 350 ms connect timeout. The table records elapsed host time from before
+installing the rule through reading the first matching exit result. It
+includes control overhead. These are individual upper bounds, not percentiles.
+
+| From | To | First verified HTTPS exit, trial 1 | Trial 2 |
+| --- | --- | ---: | ---: |
+| London 01 | London 02 | 1.938 s | 1.590 s |
+| London 02 | London 01 | 1.949 s | 1.543 s |
+
+The VPN network handle stayed unchanged in samples. DNS and manual switching
+also passed. Both gateways acknowledged revocation and the app blocked
+traffic. The previous cold measurement used a slower DNS and HTTPS sampling
+loop. The two series cannot establish a precise speedup. This test does not
+establish packet-level leak protection, mobile radio performance or TCP
+session survival.
 
 ## What works today
 
@@ -36,7 +99,34 @@ The test selects a packet channel in the harness. It does not change OS routes, 
 * [Packet benchmark](packet-benchmark.md) covers 240 timed samples. Four remains the production cap. The Apple packet reader now reuses a serial-queue scratch buffer and copies accepted packets before handing them to the OS.
 * Android managed sessions on API 29 and later use the local non-VPN link MTU at startup where available. The client reserves 80 bytes and clamps the inner value to 1280–1420. Unknown links keep 1420. This is a local hint only. Full path probing, black-hole recovery and authenticated size negotiation remain open.
 * Native status events trigger reconciliation. The Android managed foreground timer falls back to 15 seconds when idle and two seconds when active. The instrumented lab keeps 500 ms. Mac status normally reconciles every 30 seconds disconnected and five seconds connected. The node directory still refreshes every two minutes and on explicit selection.
-* The directory flags sustained CPU pressure after three consecutive signed readings of 85% or higher. Two at 70% or lower clear it. A missing reading or a gap of at least 30 seconds resets history. Selection favors unflagged peers with fresh CPU samples. Healthy tunnels stay in place. Hardware capacity, available slots, client-specific RTT and loss are separate signals that still need instrumentation.
+* The directory flags sustained CPU pressure after three consecutive signed readings of 85% or higher. Two at 70% or lower clear it. A missing reading or a gap of at least 30 seconds resets history. Selection favors unflagged peers with fresh CPU samples. Healthy tunnels stay in place. Available slots and monitor measurements contribute to the ranking below. Client-specific RTT and loss remain separate measurements.
+
+## Weighted selection
+
+The directory computes a cost from 0 to 10,000 for each verified gateway.
+Lower wins among eligible peers. A score cannot authorize an endpoint,
+substitute a certificate or trigger a move away from a healthy tunnel.
+
+| Signal | Maximum cost | Measurement |
+| --- | ---: | --- |
+| Round-trip time | 3,500 | Mean monitor DNS delay, capped at 250 ms |
+| CPU | 2,500 | Latest reported utilization |
+| Occupancy | 2,000 | Fraction of slots unavailable, including reserved slots |
+| Probe loss | 1,500 | Fraction of three DNS requests per sample without a valid response |
+| Health gaps | 500 | Fraction of the last ten minutes without fresh health evidence |
+
+Network samples cover the last minute. Repeating a timestamp adds no
+sample. The delay measures the monitor path through the exit and can differ
+from the user's latency. Missing network measurements incur the full
+network cost. A new directory process starts with no history and charges
+the full health penalty for the first minute. The legacy 32-slot fallback
+uses CPU and available slots and charges all other penalties.
+
+For qualification, enroll a test device with both endpoints in its signed
+profile. Confirm each exit independently over HTTPS, interrupt only the
+emulator's active path and check for a change to the other authorized IP.
+Check DNS and IPv6 while traffic is blocked and after recovery. Restore the
+path and verify the healthy session stays in place.
 
 ## Open architecture work
 

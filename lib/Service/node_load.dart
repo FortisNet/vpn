@@ -35,7 +35,7 @@ Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
 bool _measured(RegisteredNode n) =>
     n.vpnReady && n.age < 30 && n.cpuPercent != null;
 String countryLoad(List<RegisteredNode> nodes) {
-  final ready = nodes.where((n) => n.vpnReady && n.age < 90);
+  final ready = nodes.where((n) => n.vpnReady && n.age < n.lifetime);
   final measured = ready.where(_measured);
   if (measured.isEmpty) return 'CPU unavailable';
   final avg =
@@ -48,17 +48,19 @@ String countryLoad(List<RegisteredNode> nodes) {
 
 RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
   final ready = nodes
-      .where((n) => n.country == country && n.vpnReady && n.age < 90)
+      .where((n) => n.country == country && n.vpnReady && n.age < n.lifetime)
       .toList();
   // A sole endpoint needs no load comparison. Unknown is never treated as zero.
   if (ready.length == 1) return ready.single;
   final candidates = ready.where(_measured).toList()
     ..sort((a, b) {
       if (a.sustainedLoad != b.sustainedLoad) return a.sustainedLoad ? 1 : -1;
-      final cpu = a.cpuPercent!.compareTo(b.cpuPercent!);
-      if (cpu != 0) return cpu;
+      final cost = a.selectionCost.compareTo(b.selectionCost);
+      if (cost != 0) return cost;
       final age = a.age.compareTo(b.age);
-      return age != 0 ? age : a.id.compareTo(b.id);
+      if (age != 0) return age;
+      final ip = a.ip.compareTo(b.ip);
+      return ip != 0 ? ip : a.id.compareTo(b.id);
     });
   return candidates.firstOrNull;
 }

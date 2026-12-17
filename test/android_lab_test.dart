@@ -25,6 +25,25 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  testWidgets('account enrollment invalidates the cached native scope', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const AndroidLab());
+    await tester.pumpAndSettle();
+    expect(find.text('Android  ·  App-only test'), findsOneWidget);
+    scope = 'managed';
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('profileChanged'),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Android  ·  Managed device'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
+  });
+
   testWidgets(
     'managed idle status waits for events and reconciles after 15 seconds',
     (tester) async {

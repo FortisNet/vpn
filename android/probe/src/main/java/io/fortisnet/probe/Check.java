@@ -30,7 +30,14 @@ public final class Check extends Activity {
         setContentView(status);
         String expected = getIntent().getStringExtra("expected");
         new Thread(() -> {
-            String result = check(expected);
+            // Bound retries in the independent debug app. A TCP attempt made
+            // during a black hole can otherwise hide recovery for 3.5 seconds.
+            boolean recovery = getIntent().getBooleanExtra("recovery", false);
+            String result;
+            do {
+                result = check(expected);
+            } while (recovery && result.equals("TIMEOUT") &&
+                     SystemClock.elapsedRealtime() - start < 4500);
             String timing = "stage=" + stage + " connect_ms=" + connected
                     + " elapsed_ms=" + (SystemClock.elapsedRealtime() - start);
             try (java.io.FileOutputStream out = openFileOutput("timing", MODE_PRIVATE)) {
@@ -39,7 +46,8 @@ public final class Check extends Activity {
             try (java.io.FileOutputStream out = openFileOutput("result", MODE_PRIVATE)) {
                 out.write(result.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             } catch (java.io.IOException ignored) { /* UI still shows the outcome. */ }
-            runOnUiThread(() -> status.setText(result));
+            String outcome = result;
+            runOnUiThread(() -> status.setText(outcome));
         }).start();
     }
 
@@ -158,7 +166,7 @@ public final class Check extends Activity {
                 new URL("https://1.1.1.1/cdn-cgi/trace").openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setUseCaches(false);
-            conn.setConnectTimeout(3500);
+            conn.setConnectTimeout(getIntent().getBooleanExtra("recovery", false) ? 350 : 3500);
             conn.setReadTimeout(3500);
             conn.setRequestProperty("Connection", "close");
             try {

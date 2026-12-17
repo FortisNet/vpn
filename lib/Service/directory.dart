@@ -16,6 +16,15 @@ class RegisteredNode {
   final int? cpuPercent;
   final bool sustainedLoad;
   final int? availableSlots;
+  final int? gatewayCost;
+
+  // The directory has verified probe history. Older directories expose
+  // only CPU and free slots on the 32-slot profile.
+  int get selectionCost =>
+      gatewayCost ??
+      5500 +
+          25 * (cpuPercent ?? 100) +
+          2000 * (32 - (availableSlots ?? 0)) ~/ 32;
 
   int get lifetime => availableSlots == null ? 90 : 20;
 
@@ -29,6 +38,7 @@ class RegisteredNode {
     this.cpuPercent,
     this.sustainedLoad = false,
     this.availableSlots,
+    this.gatewayCost,
   ]);
 }
 
@@ -73,6 +83,7 @@ class DirectorySnapshot {
             n.cpuPercent,
             n.sustainedLoad,
             n.availableSlots,
+            n.gatewayCost,
           ),
     ], profileUnavailable: peers?.isEmpty == true);
   }
@@ -108,6 +119,11 @@ class DirectorySnapshot {
       if (slots != null && (slots is! int || slots < 0 || slots > 32)) {
         throw const FormatException('Invalid available slots');
       }
+      final cost = entry['gatewayCost'];
+      if (cost != null &&
+          (cost is! int || cost < 0 || cost > 10000 || slots == null)) {
+        throw const FormatException('Invalid gateway cost');
+      }
       final cpu = entry['cpuPercent'];
       if (cpu != null && (cpu is! int || cpu < 0 || cpu > 100)) {
         throw const FormatException('Invalid CPU reading');
@@ -134,6 +150,7 @@ class DirectorySnapshot {
             age < 30 ? cpu as int? : null,
             age < 30 && cpu != null && entry['sustainedLoad'] == true,
             slots as int?,
+            cost as int?,
           ),
         );
       }
@@ -191,8 +208,10 @@ Future<DirectorySnapshot> fetchDirectory() async {
   if (!const {'android', 'ios', 'macos'}.contains(platform)) return snapshot;
   try {
     final peers = await VpnChannel('fortiswire/$platform')
-        .invokeListMethod<String>('gateways')
-        .timeout(const Duration(seconds: 3));
+        .invokeListMethod<String>('gateways', {
+          'checkPool': platform == 'android' && snapshot.nodes.length > 1,
+        })
+        .timeout(const Duration(seconds: 5));
     return snapshot.forBrowsing(peers?.toSet());
   } catch (_) {
     return snapshot.forBrowsing(const {});

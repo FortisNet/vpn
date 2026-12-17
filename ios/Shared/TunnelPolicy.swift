@@ -193,6 +193,13 @@ struct GatewayDirectory: Decodable {
     let cpuPercent: Int?
     var sustainedLoad: Bool? = nil
     var availableSlots: Int? = nil
+    var gatewayCost: Int? = nil
+
+    var selectionCost: Int {
+      if let gatewayCost { return gatewayCost }
+      let occupied = 32 - (availableSlots ?? 0)
+      return 5500 + 25 * (cpuPercent ?? 100) + 2000 * occupied / 32
+    }
   }
 
   func recovery(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
@@ -203,6 +210,7 @@ struct GatewayDirectory: Decodable {
   func best(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
     guard version == 1, nodes.count <= 256, (now-30...now+5).contains(serverTime) else { return nil }
     return nodes.filter { n in
+      if let cost = n.gatewayCost, n.availableSlots == nil || !(0...10000).contains(cost) { return false }
       let maxAge: Int64 = n.availableSlots == nil ? 29 : 19
       guard (0...32).contains(n.availableSlots ?? 0), n.location == location, allowed.contains(n.ipv4), !failed.contains(n.ipv4),
             n.vpnReady, (serverTime-maxAge...serverTime+5).contains(n.lastSeen),
@@ -211,7 +219,7 @@ struct GatewayDirectory: Decodable {
     }.min { a, b in
       if (a.cpuPercent == nil) != (b.cpuPercent == nil) { return a.cpuPercent != nil }
       if (a.sustainedLoad == true) != (b.sustainedLoad == true) { return b.sustainedLoad == true }
-      if a.cpuPercent != b.cpuPercent { return (a.cpuPercent ?? 101) < (b.cpuPercent ?? 101) }
+      if a.selectionCost != b.selectionCost { return a.selectionCost < b.selectionCost }
       if a.lastSeen != b.lastSeen { return a.lastSeen > b.lastSeen }
       return a.ipv4 < b.ipv4
     }?.ipv4

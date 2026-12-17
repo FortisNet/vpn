@@ -4,7 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
 internal object GatewayDirectory {
-    private data class Candidate(val ip: String, val cpu: Int, val seen: Long, val busy: Boolean)
+    private data class Candidate(val ip: String, val cpu: Int, val seen: Long, val busy: Boolean, val cost: Int)
 
     private fun JsonObject.number(key: String): Long? =
         get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull()
@@ -27,10 +27,17 @@ internal object GatewayDirectory {
             } else 29
             val cpu = if (!node.has("cpuPercent") || node["cpuPercent"].isJsonNull) 101L
                       else node.number("cpuPercent")?.takeIf { it in 0L..100L } ?: return@mapNotNull null
+            val cost = if (node.has("gatewayCost")) {
+                if (!node.has("availableSlots")) return@mapNotNull null
+                node.number("gatewayCost")?.takeIf { it in 0L..10000L }?.toInt() ?: return@mapNotNull null
+            } else {
+                val free = node.number("availableSlots")?.toInt() ?: 0
+                5500 + 25 * cpu.toInt().coerceAtMost(100) + 2000 * (32 - free) / 32
+            }
             if (ip !in allowed || ip in failed || node["location"].asString != location ||
                 !node["vpnReady"].asJsonPrimitive.isBoolean || !node["vpnReady"].asBoolean ||
                 seen !in time-maxAge..time+5 || seen !in now-maxAge..now+5) null
-            else Candidate(ip, cpu.toInt(), seen, node["sustainedLoad"]?.asBoolean == true)
-        }.minWithOrNull(compareBy<Candidate> { it.cpu == 101 }.thenBy { it.busy }.thenBy { it.cpu }.thenByDescending { it.seen }.thenBy { it.ip })?.ip
+            else Candidate(ip, cpu.toInt(), seen, node["sustainedLoad"]?.asBoolean == true, cost)
+        }.minWithOrNull(compareBy<Candidate> { it.cpu == 101 }.thenBy { it.busy }.thenBy { it.cost }.thenByDescending { it.seen }.thenBy { it.ip })?.ip
     }
 }

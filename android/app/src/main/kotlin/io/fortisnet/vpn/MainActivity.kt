@@ -47,6 +47,9 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread {
                                 updating.set(false)
                                 result.success(response)
+                                if (response == "ok" && call.method in setOf("enroll", "forget", "activateAccount")) {
+                                    channel.invokeMethod("profileChanged", null)
+                                }
                             }
                         }
                         return@setMethodCallHandler
@@ -59,8 +62,10 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     "gateways" -> {
+                        val checkPool = call.argument<Boolean>("checkPool") == true &&
+                            FortisService.state == "down"
                         kotlin.concurrent.thread {
-                            val addresses = try { if (managed.present()) managed.authorizedGateways() else null } catch (_: Exception) { emptyList() }
+                            val addresses = try { if (managed.present()) managed.authorizedGateways(checkPool) else null } catch (_: Exception) { emptyList() }
                             runOnUiThread { result.success(addresses) }
                         }
                         return@setMethodCallHandler

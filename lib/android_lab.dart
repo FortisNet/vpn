@@ -243,7 +243,14 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'statusChanged' && mounted && foreground) {
+      if (call.method == 'profileChanged' && mounted) {
+        device = null;
+        lifecycle++;
+        lastSnapshot = null;
+      }
+      if ((call.method == 'statusChanged' || call.method == 'profileChanged') &&
+          mounted &&
+          foreground) {
         if (pending) {
           queued ??= 'status';
         } else {
@@ -483,6 +490,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.failed => 'Tunnel unavailable',
     };
     return MobileDashboard(
+      key: ValueKey(managed),
       tablet: TabletVpn(
         connect: (ip) => refresh('connect', gateway: ip),
         gateway: gatewayIP,
