@@ -20,23 +20,25 @@ class MobileDashboard extends StatelessWidget {
   final TabletVpn? tablet;
   final List<Widget> controls;
 
+  static final _theme = ThemeData(
+    useMaterial3: true,
+    colorScheme: const ColorScheme.dark(
+      primary: Palette.accent,
+      onPrimary: Palette.darkInk,
+      surface: Palette.sidebar,
+      onSurface: Palette.text,
+    ),
+    scaffoldBackgroundColor: Palette.background,
+    dividerColor: Palette.line,
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(minimumSize: const Size(180, 48)),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      colorScheme: const ColorScheme.dark(
-        primary: Palette.accent,
-        onPrimary: Palette.darkInk,
-        surface: Palette.sidebar,
-        onSurface: Palette.text,
-      ),
-      scaffoldBackgroundColor: Palette.background,
-      dividerColor: Palette.line,
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(minimumSize: const Size(180, 48)),
-      ),
-    ),
+    theme: _theme,
     home: Scaffold(
       body: SafeArea(
         child: LayoutBuilder(

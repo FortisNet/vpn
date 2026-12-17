@@ -76,6 +76,9 @@ void main() {
     sample('0', '1000');
     sample('2000000000', '101000');
     expect(h.appCpu, '5.0%');
+    sample('2000000000', '101000');
+    expect(h.samples, hasLength(1));
+    expect(h.appCpu, '5.0%');
     expect(h.appMemory, '5.0 MiB');
     sample('4000000000', '1');
     expect(h.appCpu, '—');

@@ -109,11 +109,13 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
                       _rotate(-details.delta.dx * .42, details.delta.dy * .32),
                   child: FutureBuilder(
                     future: _land,
-                    builder: (context, snapshot) => CustomPaint(
-                      painter: _GlobePainter(
-                        projection,
-                        snapshot.data ?? [],
-                        markers,
+                    builder: (context, snapshot) => RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _GlobePainter(
+                          projection,
+                          snapshot.data ?? const [],
+                          markers,
+                        ),
                       ),
                     ),
                   ),
@@ -378,5 +380,26 @@ class _GlobePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _GlobePainter oldDelegate) => true;
+  bool shouldRepaint(covariant _GlobePainter old) {
+    final previous = old.projection;
+    if (land != old.land ||
+        projection.center != previous.center ||
+        projection.radius != previous.radius ||
+        projection.sinLat != previous.sinLat ||
+        projection.cosLat != previous.cosLat ||
+        projection.sinLon != previous.sinLon ||
+        projection.cosLon != previous.cosLon ||
+        markers.length != old.markers.length) {
+      return true;
+    }
+    // Interactive pins are separate widgets. Only their leader lines
+    // are painted on the globe.
+    for (var i = 0; i < markers.length; i++) {
+      if (markers[i].anchor != old.markers[i].anchor ||
+          markers[i].position != old.markers[i].position) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

@@ -239,7 +239,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   String? cipher;
   final history = TrafficHistory();
-  TunnelUsage? usage;
+  final usage = ValueNotifier<TunnelUsage?>(null);
   int lifecycle = 0;
 
   @override
@@ -309,7 +309,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     setState(() {
       verified = null;
       cipher = null;
-      usage = null;
+      usage.value = null;
     });
     if (resumed) syncStatus();
   }
@@ -358,6 +358,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       final quality = qualityIndex >= 6 && parts[qualityIndex].startsWith('q:')
           ? parts.removeAt(qualityIndex)
           : null;
+      final wasDegraded = history.degraded;
       if (parts.first == 'active' &&
           parts.length >= 10 &&
           parts[parts.length - 4] == 'metrics') {
@@ -392,8 +393,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           sample != null &&
           lastSnapshot == identity &&
           gatewayIP == peer &&
-          sample.upload == usage?.upload &&
-          sample.download == usage?.download &&
+          sample.upload == usage.value?.upload &&
+          sample.download == usage.value?.download &&
           !history.degraded;
       final expired =
           managed &&
@@ -404,11 +405,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           gatewayIP == peer &&
           error == null &&
           !expired) {
-        if (sample?.elapsed != usage?.elapsed ||
-            sample?.upload != usage?.upload ||
-            sample?.download != usage?.download) {
-          setState(() => usage = sample);
-        }
+        // Only quality transitions affect the server directory. Ordinary
+        // counters belong to the statistics panel, even within one second.
+        usage.value = sample;
+        if (wasDegraded != history.degraded) setState(() {});
         return;
       }
       final next = RouteState.values.byName(fields.first);
@@ -427,7 +427,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         gatewayIP = peer;
         state = next;
         cipher = suite;
-        usage = sample;
+        usage.value = sample;
         error = null;
         verified = null;
       });
@@ -441,7 +441,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       setState(() {
         verified = null;
         cipher = null;
-        usage = null;
+        usage.value = null;
         missingProfile = e is PlatformException && e.code == 'missing_profile';
         error = missingProfile
             ? (managed || unconfigured
@@ -494,6 +494,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   @override
   void dispose() {
     channel.setMethodCallHandler(null);
+    usage.dispose();
     invitation.dispose();
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
@@ -571,36 +572,45 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           const SizedBox(height: 12),
           Text(cipher!, style: const TextStyle(color: Colors.tealAccent)),
         ],
-        if (usage case final sample?) ...[
-          TrafficChart(history, null, showNode: false),
-          const SizedBox(height: 18),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 20,
-            runSpacing: 12,
-            children: [
-              for (final item in [
-                ('Session', sample.duration),
-                ('Uploaded', TunnelUsage.bytes(sample.upload)),
-                ('Downloaded', TunnelUsage.bytes(sample.download)),
-              ])
-                Column(
-                  mainAxisSize: MainAxisSize.min,
+        ValueListenableBuilder<TunnelUsage?>(
+          valueListenable: usage,
+          builder: (context, sample, _) {
+            if (sample == null) return const SizedBox.shrink();
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TrafficChart(history, null, showNode: false),
+                const SizedBox(height: 18),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 20,
+                  runSpacing: 12,
                   children: [
-                    Text(
-                      item.$1,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item.$2,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
+                    for (final item in [
+                      ('Session', sample.duration),
+                      ('Uploaded', TunnelUsage.bytes(sample.upload)),
+                      ('Downloaded', TunnelUsage.bytes(sample.download)),
+                    ])
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            item.$1,
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            item.$2,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
-            ],
-          ),
-        ],
+              ],
+            );
+          },
+        ),
         const SizedBox(height: 24),
         if (running || (!unconfigured && device != null))
           FilledButton(

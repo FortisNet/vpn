@@ -972,3 +972,94 @@ not establish a worst-case bound for mobile networks or idle sessions.
 Both gateways acknowledged revocation, the issuer retired the test
 certificate and both directory entries returned to 28 free slots.
 The temporary firewall rules and raw packet captures were removed.
+
+## Flutter dashboard rendering (17 December 2026)
+
+Android now publishes counters to a panel-local listener. Route, proof and
+degraded-link transitions still reach the directory. The shared mobile
+theme is reused. The globe has its own repaint boundary. Rotation, size,
+loaded geography or a changed marker layout invalidate the map. Pin
+selection and hit testing remain separate. The traffic plot caches a
+single normalised series until the next accepted observation or reset.
+An identical timestamp and byte counters no longer erase the CPU reading.
+
+Widget tests check that the directory widget survives counter updates,
+that degraded and recovered links propagate, that rotating the globe
+repaints it and that a changed or reset series replaces the plot.
+
+### Four foreground measurements
+
+Repeat the previous method with VPN `0488f30` as the baseline. Alternate
+the two ARM64 debug APKs on one FortisLab emulator. Each window lasted
+125 seconds. Average four process RSS readings at 30, 60, 90 and 120
+seconds. Keep all windows, including the disrupted fourth run.
+
+| Run | CPU seconds | Mean RSS (MiB) | Mean anonymous RSS (MiB) | Wi-Fi bytes | Outbound UDP packets | 50 ms bursts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous 1 | 1.63 | 288.1 | 173.4 | 84,111 | 538 | 486 |
+| Revised 1 | 1.56 | 432.8 | 229.5 | 72,160 | 500 | 389 |
+| Previous 2 | 1.38 | 448.7 | 233.9 | 62,760 | 389 | 443 |
+| Revised 2 | 3.21 | 445.6 | 232.4 | 112,705 | 569 | 390 |
+
+The fourth window contained an unplanned promotion. In the capture,
+the longest gaps between incoming gateway datagrams were 5.52 s
+(London 01) and 9.96 s (London 02). The worker logged a heartbeat or
+lease failure and then restored standby. These observations do not
+identify the cause. The first controlled outage followed this window.
+
+### Additional matched restarts
+
+Both builds later experienced unplanned promotions. The emulator lost
+validated Wi-Fi, even with the VPN disconnected. We restarted the
+emulator separately before each build for a third pair. A baseline
+promotion and standby recovery occurred during warm-up, before its
+measurement window. There were no promotions inside either window.
+
+| First app after boot | CPU seconds | Mean RSS (MiB) | Mean anonymous RSS (MiB) | Wi-Fi bytes | Outbound UDP packets | 50 ms bursts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous 3 | 1.67 | 280.5 | 153.8 | 84,000 | 500 | 513 |
+| Revised 3 | 1.70 | 243.5 | 148.0 | 81,946 | 613 | 399 |
+
+The restart pair showed 13.2% lower RSS and 1.8% more CPU time.
+Across **all three** windows per build, CPU time rose from 4.68 to
+6.47 seconds and Wi-Fi bytes rose from 230,871 to 266,811. Average
+RSS rose from 339.1 to 374.0 MiB. The baseline ran first after boot
+twice, the revision once. Background traffic, gateway interruptions
+and startup order prevent attributing these differences to rendering.
+
+In a separate 60-second interval immediately following each restart
+window, the Dart VM reported main-isolate heap use of 125.4 to 131.2 MB
+(previous) and 135.2 to 128.1 MB (revised). The VM reported identical
+current and accumulated object counts at each final snapshot. Garbage
+collection can reduce these counts. They cannot establish an allocation
+rate. The tests demonstrate less rebuilding and repeated geometry work.
+Total CPU, memory and battery savings remain unproven. Measure frame
+timings and allocation rates on physical hardware with identical replay
+traffic before making release claims.
+
+### London active recovery
+
+Both series used the revised build. The first followed the interrupted
+window. The repeat followed an emulator restart and automatic session
+renewal. Each fault affected only the temporary device slot. Times include
+ADB, probe startup, retries and independent HTTPS exit verification.
+The VPN dashboard was in the background while the probe ran.
+
+| Direction | First series (s) | Repeat (s) |
+| --- | --- | --- |
+| London 01 → 02 | 2.312, 1.601, 1.139 | 1.264, 1.179, 1.162 |
+| London 02 → 01 | 0.951, 1.207, 1.939 | 1.520, 1.400, 1.238 |
+
+All twelve controlled outages reached the expected exit. DNS checks
+passed and the Android VPN network stayed the same within each series.
+The combined median was 1.251 s. Eleven of twelve verified exits met
+the two-second target. In the slowest case the native promotion was
+logged 1.849 s after the pre-rule timestamp. The repeat peaked at
+1.520 s. The previous six-trial result was 1.227 s median and 1.634 s
+maximum. The detector and its safety margins were unchanged. Investigate
+correlated underlay stalls and delayed promotion on impaired networks
+before treating two seconds as a service guarantee.
+
+Both gateways acknowledged the temporary device revocation and returned
+to 28 free slots. The issuer retired the certificate. All temporary
+fault rules, profile forwards and raw packet captures were removed.

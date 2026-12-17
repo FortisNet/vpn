@@ -9,6 +9,8 @@ typedef Rate = ({double down, double up, int time});
 /// One minute of inner IP throughput. Never bridge a gap or a counter reset.
 class TrafficHistory {
   final samples = <Rate>[];
+  List<TrafficPoint>? _points;
+  List<TrafficPoint> get _plot => _points ??= trafficPoints(samples);
   int? _time, _cpuMicros, memoryBytes;
   double? cpuPercent;
   String packetLoss = '—', jitter = '—';
@@ -38,6 +40,7 @@ class TrafficHistory {
   int _down = 0, _up = 0;
 
   void clear() {
+    _points = null;
     samples.clear();
     _quality(null);
     _time = _cpuMicros = memoryBytes = null;
@@ -61,12 +64,15 @@ class TrafficHistory {
         up < 0) {
       return clear();
     }
+    // A status event and the chart timer can read the same observation.
+    if (time == _time && down == _down && up == _up) return;
     final elapsed = time - (_time ?? time);
     if (elapsed <= 0 || elapsed > 15000000000 || down < _down || up < _up) {
       clear();
     } else {
       if (elapsed < 500000000) return;
       final scale = 8e9 / elapsed;
+      _points = null;
       samples.removeWhere((r) => time - r.time > 60000000000);
       samples.add((
         down: (down - _down) * scale,
@@ -178,7 +184,7 @@ class TrafficChart extends StatelessWidget {
                       style: TextStyle(color: Palette.secondary, fontSize: 12),
                     ),
                   )
-                : CustomPaint(painter: _Plot(List.of(samples))),
+                : CustomPaint(painter: _Plot(history._plot)),
           ),
           const Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -217,18 +223,14 @@ List<TrafficPoint> trafficPoints(List<Rate> data) {
 }
 
 class _Plot extends CustomPainter {
-  _Plot(this.data);
-  final List<Rate> data;
+  _Plot(this.points);
+  final List<TrafficPoint> points;
   @override
   void paint(Canvas canvas, Size size) {
-    final points = trafficPoints(data);
+    final grid = Paint()..color = Palette.line;
     for (var i = 0; i <= 2; i++) {
       final y = 2 + (size.height - 4) * i / 2;
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        Paint()..color = Palette.line,
-      );
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
     void draw(Color color, double Function(TrafficPoint) value) {
       final path = Path();
@@ -260,5 +262,5 @@ class _Plot extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Plot old) => true;
+  bool shouldRepaint(_Plot old) => points != old.points;
 }
