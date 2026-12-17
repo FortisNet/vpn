@@ -45,9 +45,11 @@ class FortisService : VpnService() {
         private var retained = -1L
         @JvmStatic private external fun arm(id: Long, enabled: Boolean)
         @JvmStatic private external fun traffic(id: Long): LongArray?
+        private val dashboard = DashboardWatch()
         fun snapshot(): String {
             if (state != "active") return state
             val bytes = traffic(association) ?: return "reconnecting"
+            dashboard.snapshot(association, bytes[0], bytes[1])
             val elapsed = (SystemClock.elapsedRealtime() - since) / 1000
             if (retained == association) {
                 bytes[0] = uploaded
@@ -466,11 +468,21 @@ class FortisService : VpnService() {
                             }
                             val sample = traffic(owningID) ?: continue
                             val fast = sample[3] != 0L
+                            // Reuse the standby sample. Wake a quiet dashboard on the
+                            // first burst only, never per packet or per heartbeat.
+                            if (dashboard.wake(owningID, sample[0], sample[1])) {
+                                val observed = owningID
+                                mainExecutor.execute {
+                                    if (session == generation && association == observed && state == "active") {
+                                        changed?.invoke()
+                                    }
+                                }
+                            }
                             val remaining = StandbyPolicy.remaining(
                                 sample[2], fast, sample[4], sample[5], sample[6], sample[7] != 0L, sample[8],
                                 SystemClock.elapsedRealtime() - armedAt)
                             nextPoll = StandbyPolicy.pollMs(fast, remaining)
-                            if (!StandbyPolicy.promote(remaining, age(checkNotNull(spare).id))) continue
+                            if (!StandbyPolicy.promote(remaining) { age(checkNotNull(spare).id) }) continue
                         }
                         var retiring = false
                         var replacement: ParcelFileDescriptor? = null

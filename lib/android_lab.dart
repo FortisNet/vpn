@@ -85,6 +85,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   RouteState state = RouteState.down;
   bool? verified;
   final proofAge = Stopwatch();
+  Duration get proofLifetime => Duration(seconds: verified == true ? 60 : 10);
+  bool quietTraffic = false;
   bool wrongExit = false;
   bool? device;
   bool publicTransport = false;
@@ -260,24 +262,34 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         }
       }
     });
-    startPolling();
+    syncStatus();
   }
 
-  void startPolling() {
+  void syncStatus() {
     timer?.cancel();
     refresh('status');
   }
 
   void scheduleStatus() {
     timer?.cancel();
-    // Lab fixtures keep their rapid instrumentation loop.
-    final delay = managed || unconfigured
-        ? switch (state) {
-            RouteState.active => const Duration(seconds: 2),
-            RouteState.down || RouteState.denied => const Duration(seconds: 15),
-            _ => const Duration(seconds: 1),
-          }
-        : const Duration(milliseconds: 500);
+    // Native events report transitions. The timer samples visible charts
+    // and bounds recovery time if a status event was missed.
+    var delay = !managed && !unconfigured
+        ? const Duration(milliseconds: 500)
+        : error != null
+        ? const Duration(seconds: 2)
+        : switch (state) {
+            RouteState.active => Duration(seconds: quietTraffic ? 10 : 2),
+            RouteState.down || RouteState.denied => const Duration(minutes: 1),
+            _ => const Duration(seconds: 5),
+          };
+    if (managed &&
+        state == RouteState.active &&
+        !switching &&
+        verified != null) {
+      final remaining = proofLifetime - proofAge.elapsed;
+      if (remaining < delay) delay = remaining;
+    }
     timer = Timer(delay, () => refresh('status'));
   }
 
@@ -299,7 +311,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       cipher = null;
       usage = null;
     });
-    if (resumed) startPolling();
+    if (resumed) syncStatus();
   }
 
   Future<void> refresh(String action, {String? gateway}) async {
@@ -376,13 +388,27 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       }
       // New counters are not a new session. Never repeat HTTPS per poll.
       final identity = fields.join('/');
+      quietTraffic =
+          sample != null &&
+          lastSnapshot == identity &&
+          gatewayIP == peer &&
+          sample.upload == usage?.upload &&
+          sample.download == usage?.download &&
+          !history.degraded;
       final expired =
           managed &&
           !switching &&
           verified != null &&
-          proofAge.elapsed >= Duration(seconds: verified! ? 60 : 10);
-      if (lastSnapshot == identity && error == null && !expired) {
-        if (sample?.elapsed != usage?.elapsed) setState(() => usage = sample);
+          proofAge.elapsed >= proofLifetime;
+      if (lastSnapshot == identity &&
+          gatewayIP == peer &&
+          error == null &&
+          !expired) {
+        if (sample?.elapsed != usage?.elapsed ||
+            sample?.upload != usage?.upload ||
+            sample?.download != usage?.download) {
+          setState(() => usage = sample);
+        }
         return;
       }
       final next = RouteState.values.byName(fields.first);

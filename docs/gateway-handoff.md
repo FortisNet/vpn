@@ -239,7 +239,7 @@ The test selects a packet channel in the harness. It does not change OS routes, 
 
 * [Packet benchmark](packet-benchmark.md) covers 240 timed samples. Four remains the production cap. The Apple packet reader now reuses a serial-queue scratch buffer and copies accepted packets before handing them to the OS.
 * Android managed sessions on API 29 and later use the local non-VPN link MTU at startup where available. The client reserves 80 bytes and clamps the inner value to 1280–1420. Unknown links keep 1420. This is a local hint only. Full path probing, black-hole recovery and authenticated size negotiation remain open.
-* Native status events trigger reconciliation. The Android managed foreground timer falls back to 15 seconds when idle and two seconds when active. The instrumented lab keeps 500 ms. Mac status normally reconciles every 30 seconds disconnected and five seconds connected. The foreground directory refreshes every five minutes while disconnected. Connected clients recheck only relevant groups on demand.
+* Native status events trigger reconciliation. The Android managed dashboard reconciles once a minute when disconnected. Chart updates run every two seconds during traffic or detected degradation and every ten seconds on a quiet tunnel. The instrumented lab keeps 500 ms. Mac status normally reconciles every 30 seconds disconnected and five seconds connected. The foreground directory refreshes every five minutes while disconnected. Connected clients recheck only relevant groups on demand.
 * The directory flags sustained CPU pressure after three consecutive signed readings of 85% or higher. Two at 70% or lower clear it. A missing reading or a gap of at least 30 seconds resets history. Selection favors unflagged peers with fresh CPU samples. Healthy tunnels stay in place. Available slots and monitor measurements contribute to the ranking below. Client-specific RTT and loss remain separate measurements.
 
 ## Weighted selection
@@ -888,3 +888,87 @@ trade-offs on Wi-Fi and cellular.
 Both gateways acknowledged temporary device revocation. The issuer
 retired its certificate, both locations reported their original 28
 free slots, and the temporary fault rules and packet captures were removed.
+
+## Android event-driven dashboard (17 December 2026)
+
+The managed dashboard reads a snapshot on launch, resume, profile changes
+and VPN state transitions, including promotion between active gateways.
+Repeated notifications during an outstanding read share a follow-up read.
+The foreground fallback is 60 seconds when down or denied, five seconds
+for transitional or blocked states and two seconds on a read error.
+Suspension cancels the timer. Lab instrumentation still uses 500 ms.
+
+The chart normally samples every two seconds. Unchanged byte counters
+on the same healthy association allow a ten-second interval. This fits
+the chart's 15-second limit between samples. Once two snapshots agree,
+the Android controller reuses an existing owner sample to signal the
+first increase in either direction. It ignores older samples and other
+associations. No new timer, packet or thread is required. If a spare is
+unavailable, the ten-second chart fallback still applies. Observed loss
+of at least 5% or jitter of at least 80 ms keeps the two-second interval.
+
+The dashboard caps its next wait at the remaining exit-proof lifetime
+(60 seconds on success, ten on failure). A changed gateway or association
+invalidates the previous proof. Verify the public exit independently of
+tunnel readiness. A quiet chart does not slow failure detection. The
+controller reads spare counters through JNI only when the existing
+deadline permits promotion, then rechecks freshness before cutover.
+
+### Test method
+
+Compare Android debug builds on the same ARM64 emulator with FortisWire
+`a9a5108`. Alternate VPN `b70276e` and this revision. Start each
+125-second foreground observation about 13 seconds after London 02 is
+ready as standby for London 01. Keep automatic exit checks and ordinary
+background traffic enabled. Sum process user and system ticks (100 Hz)
+and take deltas of the VPN UID's foreground Wi-Fi RX and TX counters.
+Exclude virtual interface counters. Count encrypted gateway packets
+and group bidirectional packets at a 50 ms gap using `tool/radio_bursts.py`.
+
+| Build and run | Elapsed (s) | CPU (s) | Wi-Fi bytes | Outbound packets | 50 ms bursts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous 1 | 125 | 2.73 | 72,845 | 486 | 519 |
+| Event-driven 1 | 126 | 1.41 | 72,939 | 512 | 542 |
+| Previous 2 | 125 | 3.17 | 69,978 | 461 | 372 |
+| Event-driven 2 | 125 | 1.36 | 62,961 | 392 | 308 |
+
+Over 250 and 251 measured seconds respectively (whole-second clock),
+process CPU time fell from 5.90 to 2.77 seconds, down 53.1%. That
+corresponds to 2.36% and 1.10% of one core. Wi-Fi bytes fell from
+142,823 to 135,900 (4.8%). Bursts fell from 891 to 850. Both network
+measures increased slightly in the first pair. Traffic varied and
+two pairs cannot establish consistent bandwidth or radio savings.
+
+In the second pair, mean process RSS rose from 433.0 to 471.8 MiB
+(four samples at 30-second intervals). The first revised run averaged
+418.2 MiB. There was no matching first baseline RSS capture. RSS
+includes shared mappings and debug runtime memory. Repeat with a
+release build and a physical phone before drawing memory or battery
+conclusions. No physical power or modem wakeups were measured.
+
+### Active London failover
+
+The same enrolled emulator used London 01 (`138.68.172.190`) and
+London 02 (`157.245.44.97`). After verifying the spare, check DNS and
+the current exit in an independent Android app. Drop only the test
+slot's UDP traffic on its owner. Measure from before rule installation
+through reading the expected new public IP over HTTPS, including ADB
+and retries. Remove the rule and wait for standby verification before
+reversing direction.
+
+| Direction | Trial 1 | Trial 2 | Trial 3 |
+| --- | ---: | ---: | ---: |
+| London 01 to 02 | 1.240 s | 1.508 s | 1.634 s |
+| London 02 to 01 | 1.172 s | 0.891 s | 1.214 s |
+
+All six cuts promoted the spare, kept Android network 105 and reached
+the expected public exit. DNS passed before each cut and after the last.
+The standby rearmed after the sixth promotion. Median verified recovery
+was 1.227 s and the maximum was 1.634 s, compared with 1.370 s and
+1.548 s in the earlier radio tests. The native promotion log followed
+the pre-rule device timestamp by 0.504–1.318 s. Six active trials do
+not establish a worst-case bound for mobile networks or idle sessions.
+
+Both gateways acknowledged revocation, the issuer retired the test
+certificate and both directory entries returned to 28 free slots.
+The temporary firewall rules and raw packet captures were removed.

@@ -60,5 +60,7 @@ internal object StandbyPolicy {
         return if (remaining in 1..99) remaining.toInt() else 100
     }
 
-    fun promote(remaining: Long, spareAge: Long) = remaining <= 0 && healthy(spareAge)
+    // Reading the spare crosses JNI. Only sample it when promotion is due.
+    inline fun promote(remaining: Long, spareAge: () -> Long) =
+        remaining <= 0 && healthy(spareAge())
 }

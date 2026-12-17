@@ -63,7 +63,7 @@ void main() {
   });
 
   testWidgets(
-    'managed idle status waits for events and reconciles after 15 seconds',
+    'managed idle status waits for events and reconciles after a minute',
     (tester) async {
       var polls = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -73,12 +73,100 @@ void main() {
       });
       await tester.pumpWidget(const AndroidLab());
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 12));
+      await tester.pump(const Duration(seconds: 58));
       expect(polls, 1);
       await tester.pump(const Duration(seconds: 4));
       expect(polls, 2);
     },
   );
+  Future<void> nativeChange(WidgetTester tester) async {
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('statusChanged'),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+  }
+
+  testWidgets('quiet charts wake for traffic and route events', (tester) async {
+    var polls = 0;
+    status = 'active/1/aes128/1/10/20';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return 'managed';
+      if (call.method == 'status') polls++;
+      return status;
+    });
+    await tester.pumpWidget(const AndroidLab());
+    await tester.pumpAndSettle();
+    status = 'active/1/aes128/3/10/20';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 8));
+    expect(polls, 2);
+    status = 'active/1/aes128/11/20/1024';
+    await nativeChange(tester);
+    expect(polls, 3);
+    expect(find.text('1.0 KiB'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(polls, 4);
+    status = 'blocked';
+    await nativeChange(tester);
+    expect(find.textContaining('Traffic blocked'), findsWidgets);
+    status = 'down';
+    await nativeChange(tester);
+    expect(find.text('Disconnected'), findsOneWidget);
+  });
+
+  testWidgets('degraded quiet link keeps rapid quality checks', (tester) async {
+    var polls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return 'managed';
+      polls++;
+      return 'active/1/aes128/$polls/10/20/q:80:90/metrics/${polls * 2000000000}/100000/10485760';
+    });
+    await tester.pumpWidget(const AndroidLab());
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 2));
+    expect(polls, 3);
+  });
+
+  testWidgets('status bursts coalesce and background events wait for resume', (
+    tester,
+  ) async {
+    final slow = Completer<String>();
+    var reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return 'managed';
+      if (call.method != 'status') return null;
+      reads++;
+      if (reads == 2) return slow.future;
+      return status;
+    });
+    await tester.pumpWidget(const AndroidLab());
+    await tester.pumpAndSettle();
+    // Trigger the reconciliation timer and hold its response.
+    await tester.pump(const Duration(minutes: 1));
+    expect(reads, 2);
+    await nativeChange(tester);
+    await nativeChange(tester);
+    status = 'blocked';
+    slow.complete('opening');
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    expect(find.textContaining('Traffic blocked'), findsWidgets);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    status = 'down';
+    await nativeChange(tester);
+    await tester.pump(const Duration(minutes: 2));
+    expect(reads, 3);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(reads, 4);
+    expect(find.text('Disconnected'), findsOneWidget);
+  });
+
   testWidgets(
     'Android enrolls only on request and separates enrollment from connection',
     (tester) async {
