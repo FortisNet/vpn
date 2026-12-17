@@ -7,7 +7,7 @@ Run from the Flutter repository on a Mac with Xcode.
 ```sh
 mkdir -p build
 swiftc -O ios/Shared/*.swift tool/ios/StandbySimulation.swift -o build/standby-sim
-build/standby-sim 1101
+build/standby-sim 1101 --fixed
 ```
 
 [StandbySimulation.swift](../tool/ios/StandbySimulation.swift) runs the
@@ -81,7 +81,7 @@ Both modes kept the spare admitted. Run the following from the Flutter checkout.
 ```sh
 FW_TEST_AEGIS=yes FW_AEGIS_FIRST=yes FW_POWER_SAMPLE=1 FW_POWER_COMPARE=1 sh tool/test-ios-wire.sh
 FW_TEST_AEGIS=yes FW_AEGIS_FIRST=yes FW_POWER_SAMPLE=1 FW_POWER_COMPARE=1 FW_POWER_RADIO=1 sh tool/test-ios-wire.sh
-build/standby-sim 1101 --mixed
+build/standby-sim 1101 --fixed --mixed
 ```
 
 The AEGIS-128L harness sampled fixed, adaptive, adaptive, fixed in that

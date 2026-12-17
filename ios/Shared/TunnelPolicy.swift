@@ -301,6 +301,7 @@ struct StandbyPolicy {
   private var challenged: Int64?
   private var healthyUntil: Int64 = 0
   private var attempts = 0
+  private(set) var interval = 100
   private var guardedUntil: Int64 = 0
   static let threshold: Int64 = 1400
   static func nextCheck(_ age: Int64, fast: Bool = true) -> Int {
@@ -316,17 +317,20 @@ struct StandbyPolicy {
     guardedUntil = now + 20000
   }
 
-  mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool, fast: Bool = true) -> Action {
+  mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool, fast: Bool = true,
+                       loss: Int = -1, jitter: Int = -1) -> Action {
     guard online, active >= (fast ? Self.threshold : 2800), now >= healthyUntil else {
       challenged = nil
       return .wait
     }
     guard let start = challenged else {
+      // Fit extra proofs inside the original deadline on a noisy path.
+      interval = loss >= 30 || jitter >= 80 ? 50 : 100
       challenged = now
       attempts = 1
       return .challenge
     }
-    if attempts < 5 && now - start >= Int64(attempts * 100) {
+    if attempts * interval < 500 && now - start >= Int64(attempts * interval) {
       attempts += 1
       return .challenge
     }

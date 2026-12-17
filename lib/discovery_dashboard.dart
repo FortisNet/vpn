@@ -398,6 +398,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
           cpu: cpu,
           appCpu: history.appCpu,
           appMemory: history.appMemory,
+          packetLoss: history.packetLoss,
+          jitter: history.jitter,
         ),
       ),
     );

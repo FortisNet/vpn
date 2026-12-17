@@ -21,11 +21,13 @@ void main() {
       await tester.tap(find.text('Check iOS VPN status'));
       await tester.pumpAndSettle();
       expect(find.text('3.0 MiB'), findsOneWidget);
-      status = 'connected 192.0.2.1 session1 1000000000 1000000 500000 10100 1048576 20200 2097152';
+      status = 'connected 192.0.2.1 session1 1000000000 1000000 500000 10100 1048576 20200 2097152 q:31:12';
       await tester.ensureVisible(find.text('Check iOS VPN status'));
       await tester.tap(find.text('Check iOS VPN status'));
       await tester.pumpAndSettle();
       expect(find.text('3.0%'), findsOneWidget);
+      expect(find.text('3.1%'), findsOneWidget);
+      expect(find.text('12 ms'), findsOneWidget);
       expect(find.text('8.00 Mbps'), findsOneWidget);
       expect(find.text('4.00 Mbps'), findsOneWidget);
     },

@@ -48,6 +48,7 @@ import Foundation
     // confirmation. Every request and reply can be independently lost.
     // Mixed traces send a burst at the start and again after 30 seconds.
     // Challenges also travel as inner packets and restart the fast interval.
+    let adaptive = !CommandLine.arguments.contains("--fixed")
     let mixed = CommandLine.arguments.contains("--mixed")
     for (name, loss, jitter, gap) in [
       ("stable",0,20,0), ("jitter",0,300,0), ("loss1",1,150,0),
@@ -62,6 +63,8 @@ import Foundation
         var next: Int64 = 250, responses = [Int64]()
         var active: Int64 = 0, spare: Int64 = 0, primaryDelivery: Int64 = 0
         var spareDelivery: Int64 = 0, lastSent: Int64 = 0, pendingAck: Int64 = 0
+        var previous: Int64 = -1, jitterMs = -1, lossPermille = -1
+        var seen: UInt32 = 0, width = 0, previousSequence = -1
         var naiveTriggered = false, moved = false
         let start = 10000 + rng.draw(35000)
         func primaryUp(_ t: Int64) -> Bool { !(start..<(start + Int64(gap))).contains(t) }
@@ -85,6 +88,21 @@ import Foundation
             if rng.draw(100) >= loss { spareDelivery = t + 40 + rng.draw(Int64(jitter)) }
           }
           if primaryDelivery > 0 && t >= primaryDelivery {
+            if online(t) {
+              let sequence = Int((t - phase) / 1000)
+              let step = previousSequence < 0 ? 1 : sequence - previousSequence
+              seen = (seen << step) | 1
+              width = min(32, width + step)
+              if width > 1 {
+                lossPermille = ((width - seen.nonzeroBitCount) * 1000 + width / 2) / width
+              }
+              if step == 1 && previous >= 0 {
+                let deviation = abs(Int(t - previous) - 1000)
+                jitterMs = jitterMs < 0 ? deviation : (7 * jitterMs + deviation + 4) / 8
+              }
+              previousSequence = sequence
+              previous = t
+            }
             if online(t) && pendingAck > acknowledged {
               acknowledged = pendingAck
               active = fast ? pendingAck : t
@@ -102,12 +120,13 @@ import Foundation
           if t - active >= 1450 && t - spare <= 1200 && online(t) { naiveTriggered = true }
           if t < next || moved { continue }
           next = t + Int64(StandbyPolicy.nextCheck(t-active, fast: fast))
-          switch policy.sample(now: t, active: t-active, spare: t-spare, online: online(t), fast: fast) {
+          switch policy.sample(now: t, active: t-active, spare: t-spare, online: online(t), fast: fast,
+                               loss: adaptive ? lossPermille : -1, jitter: adaptive ? jitterMs : -1) {
           case .challenge:
             if !fast { controlDue = t + 10 }
             fastUntil = t + 8000
             challenges += 1
-            next = t + 100
+            next = t + Int64(policy.interval)
             if primaryUp(t) && probeRng.draw(100) >= loss && probeRng.draw(100) >= loss { responses.append(t + 45 + probeRng.draw(Int64(jitter))) }
           case .promote: moved = true
           case .wait: break
@@ -120,6 +139,11 @@ import Foundation
       if loss == 0 { precondition(falseMoves == 0) }
     }
     for latency: Int64 in 0..<1000 {
+      var noisy = StandbyPolicy()
+      for t: Int64 in stride(from: 1400, to: 1900, by: 50) {
+        precondition(noisy.sample(now: t, active: t, spare: latency, online: true, loss: 50, jitter: 100) == .challenge)
+      }
+      precondition(noisy.sample(now: 1900, active: 1900, spare: latency, online: true) == .promote)
       var policy = StandbyPolicy()
       for t: Int64 in stride(from: 1400, through: 1800, by: 100) {
         let expected: StandbyPolicy.Action = .challenge

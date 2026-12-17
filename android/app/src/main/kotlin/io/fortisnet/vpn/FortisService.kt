@@ -56,7 +56,8 @@ class FortisService : VpnService() {
                 bytes[0] += uploaded
                 bytes[1] += downloaded
             }
-            return "active/$association/$suite/$elapsed/${bytes[0]}/${bytes[1]}" + (currentIP?.let { "/$it" } ?: "")
+            return "active/$association/$suite/$elapsed/${bytes[0]}/${bytes[1]}" + (currentIP?.let { "/$it" } ?: "") +
+                "/q:${bytes[4]}:${bytes[5]}"
         }
         fun provisioned(ctx: Context): Boolean =
             ManagedDevice(ctx).present() || Provisioning.hasFixture(ctx)
@@ -463,7 +464,7 @@ class FortisService : VpnService() {
                             val sample = traffic(owningID) ?: continue
                             val fast = sample[3] != 0L
                             observedFast = fast
-                            if (!StandbyPolicy.promote(sample[2], age(checkNotNull(spare).id), fast)) continue
+                            if (!StandbyPolicy.promote(sample[2], age(checkNotNull(spare).id), fast, sample[4], sample[5])) continue
                         }
                         var retiring = false
                         var replacement: ParcelFileDescriptor? = null

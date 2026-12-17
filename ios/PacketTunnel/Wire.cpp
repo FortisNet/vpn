@@ -8,6 +8,12 @@ void FWHealthDestroy(FWHealth *state) { delete state; }
 void FWHealthArm(FWHealth *state, bool armed) {
   if (state) state->traffic.armed.store(armed, std::memory_order_relaxed);
 }
+int FWLossPermille(FWHealth *state) {
+  return state ? state->traffic.loss_permille.load(std::memory_order_relaxed) : -1;
+}
+int FWJitterMs(FWHealth *state) {
+  return state ? state->traffic.jitter_ms.load(std::memory_order_relaxed) : -1;
+}
 bool FWHealthFast(FWHealth *state) {
   return state && state->traffic.fast.load(std::memory_order_relaxed);
 }

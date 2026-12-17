@@ -32,11 +32,14 @@ void main() {
     await tester.pumpWidget(AndroidLab(probe: () async => true));
     await tester.pumpAndSettle();
     expect(find.text('10.0 MiB'), findsOneWidget);
-    status = 'active/1/aes128/2/40/60/metrics/2000000000/120000/11534336';
+    status =
+        'active/1/aes128/2/40/60/q:31:12/metrics/2000000000/120000/11534336';
     await tester.pump(const Duration(milliseconds: 550));
     await tester.pumpAndSettle();
     expect(find.text('2.0%'), findsOneWidget);
     expect(find.text('11.0 MiB'), findsOneWidget);
+    expect(find.text('3.1%'), findsOneWidget);
+    expect(find.text('12 ms'), findsOneWidget);
     expect(find.text('HTTPS verified'), findsOneWidget);
   });
 

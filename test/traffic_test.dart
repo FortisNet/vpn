@@ -2,6 +2,44 @@ import 'package:fortis_vpn/traffic_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'quality is independent of resource readings and never survives a reset',
+    () {
+      final h = TrafficHistory();
+      h.update([
+        '0',
+        '0',
+        '0',
+        '100',
+        '1048576',
+        'q:31:14',
+      ], singleProcess: true);
+      expect(h.packetLoss, '3.1%');
+      expect(h.jitter, '14 ms');
+      expect(h.appMemory, '1.0 MiB');
+      h.update([
+        '1000000000',
+        '500',
+        '400',
+        '100',
+        '1048576',
+        '100',
+        '1048576',
+        'q:0:0',
+      ]);
+      expect(h.packetLoss, '0.0%');
+      expect(h.jitter, '0 ms');
+      expect(h.appMemory, '2.0 MiB');
+      h.update(['2000000000', '500', '400', 'q:1001:-1']);
+      expect(h.packetLoss, '—');
+      expect(h.jitter, '—');
+      h.update(['3000000000', '500', '400', 'q:21:5']);
+      h.clear();
+      expect(h.jitter, '—');
+      expect(h.packetLoss, '—');
+    },
+  );
+
   test('Apple CPU is summed across app and provider, resets on a gap', () {
     final h = TrafficHistory();
     h.update(['0', '0', '0', '120', '1048576', '400', '2097152']);

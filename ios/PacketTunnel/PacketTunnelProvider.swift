@@ -46,6 +46,8 @@ private final class Channel {
 // the provider has already discarded its session on the control queue.
 private final class Health: @unchecked Sendable {
   let pointer = FWHealthCreate()
+  var loss: Int { Int(FWLossPermille(pointer)) }
+  var jitter: Int { Int(FWJitterMs(pointer)) }
   var fast: Bool { FWHealthFast(pointer) }
   var age: Int64 { FWHealthAge(pointer) }
   func arm(_ enabled: Bool) { FWHealthArm(pointer, enabled) }
@@ -128,7 +130,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       if messageData == Data([1]) {
         let currentPeer = self.handoff?.phase == .confirming ? self.handoff?.target ?? peer : peer
         let time = DispatchTime.now().uptimeNanoseconds
+        guard let health = self.forwarding?.health else { completionHandler?(nil); return }
         let fields = " \(time) \(self.downloaded) \(self.uploaded)" + ProcessReading.fields()
+          + " q:\(health.loss):\(health.jitter)"
         #if os(iOS)
         guard let id = self.forwarding?.association else { completionHandler?(nil); return }
         completionHandler?(Data((currentPeer + " " + id + fields).utf8))
@@ -218,16 +222,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       let now = self.nowMS
       self.challenges.removeAll { now - $0.sent > 1500 }
       let action = self.standbyPolicy.sample(now: now, active: age, spare: spare.health.age,
-                                            online: self.monitor?.currentPath.status == .satisfied, fast: fast)
+                                            online: self.monitor?.currentPath.status == .satisfied, fast: fast,
+                                            loss: owner.health.loss, jitter: owner.health.jitter)
       do {
         switch action {
         case .challenge:
           let probe = ExitProbe(slot: owner.policy.slot)
-          if self.challenges.count == 5 { self.challenges.removeFirst() }
+          if self.challenges.count >= 10 { self.challenges.removeFirst() }
           self.challenges.append((self.nowMS, probe))
           let packet = probe.packet
           guard write(owner.packets.fd, packet, packet.count) == packet.count else { throw WireError.transport }
-          self.watchStandby(spare, after: 100)
+          self.watchStandby(spare, after: self.standbyPolicy.interval)
         case .promote:
           try self.promote(spare)
         case .wait:

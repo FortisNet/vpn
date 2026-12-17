@@ -57,7 +57,7 @@ final class FortisMenuBar: NSObject {
     let countriesHeight = model.showsCountries ? 220.0 : 0.0
     let errorHeight = model.state.error == nil ? 0.0 : 30.0
     let nodeHeight = model.state.ip == nil ? 0.0 : 26.0
-    let chartHeight = model.state.chart == nil ? 0.0 : 166.0
+    let chartHeight = model.state.chart == nil ? 0.0 : 204.0
     let height = 140 + countriesHeight + errorHeight + nodeHeight + chartHeight
     if popover.contentSize.height != height {
       popover.contentSize = NSSize(width: 310, height: height)
@@ -110,7 +110,7 @@ private struct TrayTraffic {
   let download: String
   let upload: String
   let cpu: String
-  let appCpu, appMemory: String
+  let appCpu, appMemory, packetLoss, jitter: String
   let points: [[Double]]
 
   init?(_ payload: [String: Any]?) {
@@ -124,6 +124,8 @@ private struct TrayTraffic {
     self.cpu = cpu
     appCpu = payload["appCpu"] as? String ?? "—"
     appMemory = payload["appMemory"] as? String ?? "—"
+    packetLoss = payload["packetLoss"] as? String ?? "—"
+    jitter = payload["jitter"] as? String ?? "—"
     self.points = points
   }
 }
@@ -155,6 +157,10 @@ private struct TrayChart: View {
         metric("App CPU", traffic.appCpu, secondary)
         metric("App memory", traffic.appMemory, secondary)
       }
+      HStack {
+        metric("Packet loss", traffic.packetLoss, secondary)
+        metric("Network jitter", traffic.jitter, secondary)
+      }.help("Estimated from VPN gateway heartbeat arrivals")
       if traffic.points.isEmpty {
         Text("Waiting for traffic samples…")
           .font(.caption).foregroundColor(secondary).frame(height: 44)
@@ -192,7 +198,7 @@ private struct TrayChart: View {
     .padding(10)
     .background(Color(red: 0.09, green: 0.15, blue: 0.19))
     .cornerRadius(9)
-    .frame(height: 156)
+    .frame(height: 194)
   }
 }
 

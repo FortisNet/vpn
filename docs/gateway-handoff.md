@@ -19,6 +19,32 @@ That retry does not mark the session busy. The six-second expiry, fresh
 spare requirement, lease and exit checks still apply. A failure during
 silence can therefore take longer to detect than one during active traffic.
 
+## Gateway quality
+
+The Flutter traffic card and Mac tray show the current owner's inbound
+heartbeat loss and network jitter. Both come from authenticated FortisWire
+controls. An em dash means there is insufficient evidence. The measurements
+restart on a new association and use the existing status channel.
+
+* Loss counts sequence holes divided by the number of expected controls
+  since the first observation, capped at the last 32 positions. Late
+  arrivals repair holes. Duplicates cannot raise the received count.
+  A silent path cannot reveal the size of a gap until another control arrives.
+* Jitter measures absolute deviation of consecutive arrivals from one
+  second in milliseconds. The first pair initializes the estimate, then
+  each new deviation has weight 1/8. Gaps are skipped. Gateway timer
+  changes and scheduler delays can contribute to this value.
+* These are control-path estimates. They do not measure all IP payloads,
+  upstream packet loss or application latency. No payload inspection or
+  extra packets are needed for measurement.
+
+Android adds a grace period to both active and idle thresholds. It adds
+the jitter in milliseconds and one millisecond per part per thousand lost,
+caps each contribution at 160 ms, subtracts a 30 ms noise allowance and
+clamps the result to 0–160 ms. Missing measurements contribute zero.
+Apple adjusts the challenge frequency within the same response window.
+Neither policy relaxes the standby freshness check.
+
 ## Android warm standby
 
 The Android service starts with the requested exit. After 750 ms it checks the
@@ -40,7 +66,7 @@ During the fast window, the owner sends controls every 250 ms. The gateway still
 about one heartbeat per second. The client tracks the monotonic send time
 of the most recently acknowledged control. Hearing a heartbeat with an
 unchanged acknowledgement does not prove the outbound path works. The
-controller checks every 100 ms and requests promotion at 1,450 ms of stalled
+controller checks every 100 ms and requests promotion after 1,450–1,610 ms of stalled
 progress if the spare has evidence at most 1,200 ms old. These timings do
 not extend the cryptographic session or lease. The original recovery path
 remains necessary before admission, during renewal and when both exits fail.
@@ -112,8 +138,10 @@ A change of transport or key renewal invalidates the pending handoff.
 
 Only the active tunnel uses accelerated control messages. The controller
 schedules its next evaluation from the age of the last acknowledged send.
-In the fast window at 1,400 ms it challenges the active exit inside the tunnel up to five
-times at 100 ms intervals. Fresh progress or a valid reply cancels the
+In the fast window at 1,400 ms it challenges the active exit inside the tunnel.
+Normally it makes up to five attempts spaced 100 ms apart. With incoming
+heartbeat loss of at least 3% or jitter of at least 80 ms it makes up to ten
+attempts spaced 50 ms apart. Fresh progress or a valid reply cancels the
 suspicion. With no reply after 500 ms it may promote a spare whose progress
 is at most 1,200 ms old. A valid challenge reply in the last 20 seconds
 extends the reply window to 900 ms to dampen oscillation. Both paths going
@@ -209,3 +237,59 @@ Flow draining would require flow-level ownership, bounded lifetimes and immediat
 ## Release evidence
 
 Use two independently provisioned gateways and physical devices. Test Wi-Fi, cellular, network changes, idle, small interactive packets, sustained upload, download and mixed duplex. Repeat with each cipher on supported hardware. Record time from request to verified B separately from the longest gap between delivered sequence-numbered packets. Count loss, duplicates, reorder, DNS failures, unexpected direct egress, active-flow resets, CPU, memory and energy. Include cancellation at every stage, a wrong pin, an authenticated gateway with broken internet, A failing first, both failing, renewal and revocation. Require zero unintended direct egress, no simultaneous TUN readers and no stale callbacks reclaiming the tunnel before enabling switching by default.
+
+## Quality-aware repeat on 17 December 2026
+
+The Android emulator ran the Flutter app with both London exits and an
+isolated temporary account. The emulator clock was corrected before
+testing because the directory rejected timestamps roughly ten seconds
+ahead of the client. The directory freshness policy was unchanged.
+
+| Direction | HTTPS trial 1 | HTTPS trial 2 |
+| --- | ---: | ---: |
+| London 01 to 02 | 1.820 s | 1.527 s |
+| London 02 to 01 | 1.594 s | 1.555 s |
+
+The same host-side timing method as above includes fault injection,
+request retries and exit verification. The device recorded promotion
+1.232–1.439 seconds after the pre-rule timestamp. DNS checks succeeded,
+the VPN handle stayed at 102 and both gateways acknowledged revocation.
+The emulator displayed nonzero loss and jitter as well as zero loss.
+The failures were primary-only drops with a verified spare. The timing
+goal does not cover an offline device, a stale spare or every network.
+
+### Simulated false decisions
+
+Each cell counts one-minute traces with at least one false promotion
+decision out of 1,000. The two policies in each row used matching seeds
+8101–9100. The Android replay assumes a fresh spare, 100 ms polls and
+a 40–339 ms delivery delay with no packet loss. Its model differs from
+the Apple model. Compare across columns within each row only.
+
+| Controller and condition | Previous | Adaptive |
+| --- | ---: | ---: |
+| Android, jitter | 422 | 213 |
+| Apple, active, 10% loss and 0–449 ms added delay | 14 | 8 |
+| Apple, mixed, same severe loss | 13 | 8 |
+| Apple, active, 800 ms uplink burst | 2 | 2 |
+| Apple, mixed, same burst | 2 | 2 |
+
+The other five Apple conditions yielded zero in each run. In the severe
+active run, verification requests increased from 46,339 to 71,511 across
+the traces. This trade-off needs device energy testing. Android still
+makes frequent false decisions in the high-jitter replay. The Apple
+hard-loss model allowed a decision at 1,900 ms for all 1,000 tested
+fresh spare ages on a noisy path without a recent successful challenge.
+That result excludes actual network I/O and exit verification.
+
+Run the Android tests and build the Swift simulator as described in
+[Apple standby measurements](apple-standby-measurements.md), then run
+these comparisons from the Flutter checkout.
+
+```sh
+(cd android && ./gradlew :app:testDebugUnitTest)
+build/standby-sim 8101 --fixed
+build/standby-sim 8101
+build/standby-sim 8101 --fixed --mixed
+build/standby-sim 8101 --mixed
+```

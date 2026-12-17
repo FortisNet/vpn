@@ -6,6 +6,10 @@ internal object StandbyPolicy {
     const val retryMs = 15000L
     fun pollMs(fast: Boolean) = if (fast) 100 else 750
     fun healthy(age: Long) = age in 0..1200
-    fun promote(activeAge: Long, spareAge: Long, fast: Boolean = true) =
-        activeAge >= (if (fast) 1450L else 2800L) && healthy(spareAge)
+    // Add bounded tolerance for a noisy owner. Never relax spare freshness.
+    fun promote(activeAge: Long, spareAge: Long, fast: Boolean = true,
+                lossPermille: Long = -1, jitterMs: Long = -1): Boolean {
+        val grace = (jitterMs.coerceIn(0, 160) + lossPermille.coerceIn(0, 160) - 30).coerceIn(0, 160)
+        return activeAge >= (if (fast) 1450L else 2800L) + grace && healthy(spareAge)
+    }
 }

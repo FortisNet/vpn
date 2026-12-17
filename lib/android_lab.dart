@@ -341,6 +341,11 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       missingProfile = false;
       final parts = name?.split('/') ?? [];
       if (parts.isEmpty) throw const FormatException();
+      if (parts.last.startsWith('q:')) parts.removeLast();
+      final qualityIndex = parts.length - 5;
+      final quality = qualityIndex >= 6 && parts[qualityIndex].startsWith('q:')
+          ? parts.removeAt(qualityIndex)
+          : null;
       if (parts.first == 'active' &&
           parts.length >= 10 &&
           parts[parts.length - 4] == 'metrics') {
@@ -350,6 +355,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           parts[4],
           parts[parts.length - 2],
           parts.last,
+          ?quality,
         ], singleProcess: true);
         parts.removeRange(parts.length - 4, parts.length);
       } else {

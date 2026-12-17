@@ -11,6 +11,20 @@ class TrafficHistory {
   final samples = <Rate>[];
   int? _time, _cpuMicros, memoryBytes;
   double? cpuPercent;
+  String packetLoss = '—', jitter = '—';
+
+  void _quality(String? tag) {
+    packetLoss = jitter = '—';
+    final values = tag?.split(':');
+    if (values == null || values.length != 3) return;
+    final loss = int.tryParse(values[1]);
+    final ms = int.tryParse(values[2]);
+    if (loss != null && loss >= 0 && loss <= 1000) {
+      packetLoss = '${(loss / 10).toStringAsFixed(1)}%';
+    }
+    if (ms != null && ms >= 0 && ms <= 5000) jitter = '$ms ms';
+  }
+
   String get appCpu =>
       cpuPercent == null ? '—' : '${cpuPercent!.toStringAsFixed(1)}%';
   String get appMemory => memoryBytes == null
@@ -20,11 +34,16 @@ class TrafficHistory {
 
   void clear() {
     samples.clear();
+    _quality(null);
     _time = _cpuMicros = memoryBytes = null;
     cpuPercent = null;
   }
 
   void update(List<String> fields, {bool singleProcess = false}) {
+    final quality = fields.lastOrNull?.startsWith('q:') == true
+        ? fields.last
+        : null;
+    if (quality != null) fields = fields.sublist(0, fields.length - 1);
     if (![3, 5, 7].contains(fields.length)) return clear();
     final time = int.tryParse(fields[0]);
     final down = int.tryParse(fields[1]);
@@ -50,6 +69,7 @@ class TrafficHistory {
         time: time,
       ));
     }
+    _quality(quality);
     // CPU microseconds across all threads, measured against monotonic ns.
     // 100% is one full core. Never claim partial Apple data as the total.
     final extra = fields.skip(3).map(int.tryParse).toList();
@@ -131,6 +151,16 @@ class TrafficChart extends StatelessWidget {
               metric('App CPU', history.appCpu, Palette.secondary),
               metric('App memory', history.appMemory, Palette.secondary),
             ],
+          ),
+          const SizedBox(height: 10),
+          Tooltip(
+            message: 'Estimated from incoming VPN gateway heartbeats. Loss covers up to 32 heartbeats. Jitter measures variation in arrival time.',
+            child: Row(
+              children: [
+                metric('Packet loss', history.packetLoss, Palette.secondary),
+                metric('Network jitter', history.jitter, Palette.secondary),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           SizedBox(
