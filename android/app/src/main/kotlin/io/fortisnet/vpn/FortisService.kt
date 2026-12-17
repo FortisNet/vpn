@@ -464,7 +464,7 @@ class FortisService : VpnService() {
                             val sample = traffic(owningID) ?: continue
                             val fast = sample[3] != 0L
                             observedFast = fast
-                            if (!StandbyPolicy.promote(sample[2], age(checkNotNull(spare).id), fast, sample[4], sample[5])) continue
+                            if (!StandbyPolicy.promote(sample[2], age(checkNotNull(spare).id), fast, sample[4], sample[5], sample[6], sample[7] != 0L)) continue
                         }
                         var retiring = false
                         var replacement: ParcelFileDescriptor? = null

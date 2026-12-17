@@ -38,10 +38,22 @@ restart on a new association and use the existing status channel.
   upstream packet loss or application latency. No payload inspection or
   extra packets are needed for measurement.
 
-Android adds a grace period to both active and idle thresholds. It adds
+Android normally adds a grace period to both active and idle thresholds. It adds
 the jitter in milliseconds and one millisecond per part per thousand lost,
 caps each contribution at 160 ms, subtracts a 30 ms noise allowance and
 clamps the result to 0–160 ms. Missing measurements contribute zero.
+On Android a second clock tracks receipt of advancing acknowledgements.
+Repeated acknowledgements cannot refresh it. During active traffic, the
+controller waits at least 1,300 ms after receipt unless the acknowledged
+request is already 1,610 ms old. The cap limits the effect of a reply
+that was in flight when the uplink failed.
+
+A stable path uses a shorter wait. It requires five consecutive heartbeat
+intervals within 40 ms of one second, smoothed jitter at most 40 ms and no
+sequence holes in the current window. Android then requires 1,280 ms of
+request age and 1,120 ms of receipt age, or 1,400 ms of request age alone.
+The idle policy is unchanged.
+
 Apple adjusts the challenge frequency within the same response window.
 Neither policy relaxes the standby freshness check.
 
@@ -66,8 +78,8 @@ During the fast window, the owner sends controls every 250 ms. The gateway still
 about one heartbeat per second. The client tracks the monotonic send time
 of the most recently acknowledged control. Hearing a heartbeat with an
 unchanged acknowledgement does not prove the outbound path works. The
-controller checks every 100 ms and requests promotion after 1,450–1,610 ms of stalled
-progress if the spare has evidence at most 1,200 ms old. These timings do
+controller checks every 100 ms and applies the quality thresholds above
+if the spare has evidence at most 1,200 ms old. These timings do
 not extend the cryptographic session or lease. The original recovery path
 remains necessary before admission, during renewal and when both exits fail.
 Rearming starts 3.5 seconds after a switch. While warming there is no
@@ -293,3 +305,47 @@ build/standby-sim 8101
 build/standby-sim 8101 --fixed --mixed
 build/standby-sim 8101 --mixed
 ```
+
+## Android acknowledgement timing follow-up
+
+Run `(cd android && ./gradlew :app:testDebugUnitTest)` and inspect the
+[policy replay](../android/app/src/testDebug/kotlin/io/fortisnet/vpn/StandbyPolicyTest.kt).
+Each cell counts traces with at least one false decision per 1,000
+one-minute traces. The gateway stays healthy, with no dropped packets.
+Only reply delivery delay varies. The spare's acknowledgement age is
+500 ms. Each row replays identical inputs for the previous adaptive
+policy and the new policy. Independent polls randomize the 100 ms timer
+offset relative to the 250 ms client send cycle.
+
+| Delay | First seed | Poll offset | Previous | New |
+| --- | ---: | --- | ---: | ---: |
+| 40–339 ms | 8101 | Fixed | 213 | 0 |
+| 40–339 ms | 21101 | Fixed | 246 | 0 |
+| 40–339 ms | 41101 | Independent | 196 | 1 |
+| 40–489 ms | 31101 | Fixed | 700 | 473 |
+| 40–489 ms | 51101 | Independent | 647 | 461 |
+
+The 40–489 ms scenario still has frequent false decisions. The upper
+bound on waiting for delayed replies trades tolerance for recovery speed.
+In 6,100 simulated hard cuts with a healthy spare, varying the poll phase
+and delaying the last reply by 0–600 ms gave a worst decision time of
+1,709 ms. This excludes application retries, scheduling stalls and exit
+verification.
+
+### London repeat with real HTTPS
+
+The first revision used the receipt check on all active paths. One of
+four host-side HTTPS measurements reached 2.027 s. The final revision
+added the shorter stable-path wait and repeated the same experiment.
+
+| Direction | First revision, seconds | Final revision, seconds |
+| --- | --- | --- |
+| London 01 to 02 | 2.027, 1.852 | 1.989, 1.840 |
+| London 02 to 01 | 1.914, 1.893 | 1.868, 1.632 |
+
+In the final Android emulator run the promotion log appeared 1.262–1.466 s
+after the device timestamp recorded before injecting each outage. DNS
+checks passed and the VPN handle remained 103. Real London trials used
+primary-only outages with a verified spare. The high jitter was simulated
+separately. Four successful HTTPS recoveries with an 11 ms minimum margin
+do not establish a two-second guarantee on physical devices.

@@ -101,22 +101,26 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
 
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_io_fortisnet_vpn_FortisService_traffic(JNIEnv* env, jclass, jlong id) {
-  jlong bytes[6];
+  jlong bytes[8];
   {
     std::lock_guard lock(registry);
     auto it = live.find(id);
     if (it == live.end()) return nullptr;
     bytes[0] = jlong(it->second->sent.load(std::memory_order_relaxed));
     bytes[1] = jlong(it->second->received.load(std::memory_order_relaxed));
-    auto last = it->second->last_control_ms.load(std::memory_order_relaxed);
+    auto last = it->second->last_control_ms.load(std::memory_order_acquire);
+    auto received = it->second->ack_received_ms.load(std::memory_order_relaxed);
     auto now = std::chrono::steady_clock::now().time_since_epoch();
     bytes[4] = it->second->loss_permille.load(std::memory_order_relaxed);
     bytes[5] = it->second->jitter_ms.load(std::memory_order_relaxed);
     bytes[3] = it->second->fast.load(std::memory_order_relaxed);
-    bytes[2] = last ? std::chrono::duration_cast<std::chrono::milliseconds>(now).count() - last : -1;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+    bytes[2] = last ? ms - last : -1;
+    bytes[7] = it->second->steady_path.load(std::memory_order_relaxed);
+    bytes[6] = received ? ms - received : -1;
   }
-  auto result = env->NewLongArray(6);
-  if (result) env->SetLongArrayRegion(result, 0, 6, bytes);
+  auto result = env->NewLongArray(8);
+  if (result) env->SetLongArrayRegion(result, 0, 8, bytes);
   return result;
 }
 
