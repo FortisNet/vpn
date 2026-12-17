@@ -8,8 +8,10 @@ The C++ worker keeps one spare authenticated. Arming the spare starts an
 eight-second fast window. Each upload or download inside the tunnel resets
 the window, including a diagnostic probe. Outer control traffic does not.
 When quiet, the owner sends one control per second. A new inner packet
-schedules an immediate control and restores 125 ms spacing on Android
-or 250 ms on Apple platforms.
+schedules an immediate control. Active Android owners normally use 125 ms
+spacing. They use 50 ms while the receive window has fewer than four
+positions or measured jitter reaches 80 ms, unless loss is detected.
+Apple platforms retain 250 ms spacing.
 The spare stays at its normal cadence. No new handshake is required to wake.
 
 While idle, the controller checks every 750 ms and waits for 2,800 ms of
@@ -48,16 +50,17 @@ still requires fresh progress on a verified spare within 1,200 ms.
 | --- | ---: | ---: |
 | Five consecutive intervals within 40 ms of one second, jitter ≤10 ms and no loss | 1,280 ms | 1,080 ms |
 | Other quiet history with no loss | 1,320 ms | 1,130 ms |
-| Uncertain or noisy history | 1,840 ms, or 1,750 ms for a late reply | 1,660 ms |
+| Otherwise, at least eight positions, no loss, jitter ≤35 ms and last ACK delay ≤200 ms | 1,450 ms | 1,250 ms |
+| Uncertain or noisy history | 1,900 ms, or 1,750 ms for a late reply | 1,760 ms |
 
 Quiet history requires at least four control positions with jitter ≤4 ms,
 five with jitter ≤10 ms or eight with jitter ≤15 ms. This permits a brief
 disturbance without treating a single good reply as evidence of stability.
 After admitting a spare, Android allows 1,250 ms before automatic promotion
 to cover one full heartbeat and two fast sends. This runs concurrently with
-the age checks. On noisy paths the receipt clock tolerates 650 ms of
-arrival variation plus 10 ms scheduling slack. If the advancing reply
-arrived more than 840 ms after its request left, the earlier 1,750 ms
+the age checks. On noisy paths the receipt clock tolerates 749 ms of
+arrival variation plus 11 ms scheduling slack. If the advancing reply
+arrived more than 900 ms after its request left, the earlier 1,750 ms
 send deadline applies. This bounds the effect of a delayed final reply.
 A fresh ACK replaces the pending deadline.
 The controller shortens the last 100 ms poll to check on time. An overdue
@@ -104,7 +107,7 @@ switch on a high-jitter network.
 
 Budget up to two live associations per eligible device, with one device
 reservation. Relative to a steady one-per-second control cadence on one path,
-an armed pair sends roughly nine client controls per second on active
+an armed pair sends roughly nine or 21 client controls per second on active
 Android or five on active Apple devices. Both send two while idle and
 receive about two gateway controls per second, plus admission, retries and renewal. User traffic is
 not duplicated. The Android control loop can wake ten times a second.
@@ -545,3 +548,63 @@ promotions corresponded to induced outages. The standby rearmed after
 the final switch. Both gateways acknowledged revocation. London used
 natural network conditions. These measurements do not establish a
 two-second HTTPS bound under simulated jitter or on a physical phone.
+
+### Android 40–789 ms reply delay with a 50 ms uplink, 17 December 2026
+
+A gateway replies once a second. With 125 ms request spacing, the age of
+the last acknowledged request just before the next healthy reply can
+reach 1,000 + 124 + 50 + 789 = 1,963 ms. With 50 ms spacing that becomes
+1,888 ms, leaving 12 ms before the noisy-path deadline. This calculation
+assumes integer milliseconds, regular sends and no packet loss. The
+timestamp ring now retains 128 sends to cover six seconds at 20 Hz.
+Physical-device energy cost remains unmeasured.
+
+StandbyPolicyTest compares c7db4f8 with the revised policy under identical
+seeded reply sequences. Each trial models a healthy minute with uniform
+independent delays, zero loss and a verified spare aged 500 ms. A trial
+counts once if the controller would promote unnecessarily. The sender
+uses only quality estimates already available at transmission time.
+
+| Reply delay | Uplink | Trials | Previous | Revised |
+| --- | ---: | ---: | ---: | ---: |
+| 40–339 ms | 0 ms | 5,000 | 3 | 4 |
+| 40–489 ms | 0 ms | 4,000 | 2 | 3 |
+| 40–589 ms | 0 or 25 ms | 4,000 | 0 | 1 |
+| 40–689 ms | 0 or 25 ms | 4,000 | 1 | 1 |
+| 40–689 ms | 50 ms | 1,000 | 100 | 0 |
+| 40–789 ms | 0 ms | 1,000 | 627 | 0 |
+| 40–789 ms | 50 ms | 3,000 | 2,770 | 12 |
+| 40–789 ms | 75 ms | 1,000 | 989 | 122 |
+| 40–889 ms | 50 ms | 1,000 | 999 | 983 |
+
+The combined target used seed groups 201101, 211101 and 221101 with
+2, 6 and 4 affected trials respectively. The observed reduction was
+99.57%. Several milder cases gained one false switch each. Performance
+deteriorates sharply outside the tested delay budget. The delayed final
+reply sweep covered 100 polling offsets and 101 final delays. Worst
+modeled promotion times were 1,280 ms with stable history and 1,900 ms
+with uncertain history. The latter leaves only 100 ms for scheduling
+and application recovery to meet a two-second end-to-end goal.
+
+The first London run recorded 1.555, 2.224 and 1.629 s from London 01
+to 02 and 1.573, 1.577 and 1.552 s in reverse. The slowest promotion
+appeared after 1.854 s. This motivated the intermediate deadline for
+moderate variation with a short round trip. These timings alone cannot
+identify the exact cause of the outlier.
+
+Final Flutter Android emulator run, using natural London network conditions
+and a verified spare. Each temporary UDP drop affected only the test
+device on its active gateway. Times are conservative upper bounds from
+just before inserting the rule until the host saw a separate Android
+app confirm the expected public IP over HTTPS, including retries and ADB.
+
+| Direction | Trial 1 | Trial 2 | Trial 3 |
+| --- | ---: | ---: | ---: |
+| London 01 to 02 | 1.505 s | 1.507 s | 1.520 s |
+| London 02 to 01 | 1.582 s | 1.509 s | 1.548 s |
+
+Median verified recovery was 1.515 s rounded to milliseconds. Promotion
+logs appeared 1.072–1.252 s after the pre-cut device timestamps. Network
+handle 103 persisted. DNS passed, the standby rearmed and both gateways
+acknowledged revocation. The six final cuts did not inject the simulated
+delays. Physical mobile performance under those delays remains unverified.

@@ -40,11 +40,18 @@ internal object StandbyPolicy {
         if (lossPermille == 0L && jitterMs in 0L..tolerance) {
             return minOf(1320 - activeAge, 1130 - ackAge)
         }
-        // At 40–689 ms delivery, consecutive replies can be 1,649 ms apart.
-        // The prior request can be 124 ms old at the gateway plus uplink
-        // delay. Allow 25 ms uplink, but do not extend a very late final ACK.
-        val requestLimit = if (activeAge - ackAge > 840L) 1750L else 1840L
-        return minOf(requestLimit - activeAge, 1660L - ackAge)
+        // A modest timing disturbance can outlive the quiet threshold.
+        // Require both sustained low variation and a recent short round trip.
+        if (lossPermille == 0L && activeAge - ackAge in 0L..200L &&
+            window >= 8 && jitterMs in 0L..35L) {
+            return minOf(1450 - activeAge, 1250 - ackAge)
+        }
+        // At 40–789 ms delivery, adjacent replies can be 1,749 ms apart.
+        // Limit the hold independently by request age. A reply outside
+        // the expected 50 ms uplink + 49 ms phase + 789 ms delivery
+        // envelope must not restart a full timeout after an uplink cut.
+        val requestLimit = if (activeAge - ackAge > 900L) 1750L else 1900L
+        return minOf(requestLimit - activeAge, 1760L - ackAge)
     }
 
     fun pollMs(fast: Boolean, remaining: Long = Long.MAX_VALUE): Int {
