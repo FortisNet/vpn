@@ -40,9 +40,11 @@ internal object StandbyPolicy {
         if (lossPermille == 0L && jitterMs in 0L..tolerance) {
             return minOf(1320 - activeAge, 1130 - ackAge)
         }
-        // A one-second reply period plus 550 ms variation and 10 ms
-        // scheduling slack. Keep the independent send-age cap unchanged.
-        return minOf(1750 - activeAge, 1560 - ackAge)
+        // At 40–689 ms delivery, consecutive replies can be 1,649 ms apart.
+        // The prior request can be 124 ms old at the gateway plus uplink
+        // delay. Allow 25 ms uplink, but do not extend a very late final ACK.
+        val requestLimit = if (activeAge - ackAge > 840L) 1750L else 1840L
+        return minOf(requestLimit - activeAge, 1660L - ackAge)
     }
 
     fun pollMs(fast: Boolean, remaining: Long = Long.MAX_VALUE): Int {

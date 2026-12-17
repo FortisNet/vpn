@@ -29,9 +29,14 @@ class StandbyPolicyTest {
         assertEquals(1L, due(1200, 1079, true))
         assertEquals(0L, due(1200, 1080, true))
         assertEquals(0L, due(1280, 100, true))
-        assertEquals(1L, due(1600, 1559))
-        assertEquals(0L, due(1600, 1560))
+        assertEquals(1L, due(1700, 1659))
+        assertEquals(0L, due(1700, 1660))
         assertEquals(0L, due(1750, 0))
+        assertEquals(1L, due(1839, 999))
+        assertEquals(0L, due(1840, 1000))
+        assertEquals(0L, due(1750, 909))
+        assertTrue(due(1838, 1649) > 0)
+        assertFalse(StandbyPolicy.promote(due(1840, 1000), 1201))
         assertTrue(StandbyPolicy.remaining(1300, true, 1, 10, 1150, true) > 0)
         assertTrue(StandbyPolicy.remaining(1300, true, 0, 16, 1150, true) > 0)
         assertTrue(StandbyPolicy.remaining(1300, false, 0, 10, 1150, true) > 0)
@@ -49,11 +54,24 @@ class StandbyPolicyTest {
         assertEquals(750, StandbyPolicy.pollMs(false, 5))
     }
 
+    @Test fun noisyPathAllowsEveryControlPhaseAtTheDelayBoundary() {
+        // Evaluate one millisecond before the latest possible next reply.
+        // Earlier polls cannot expire either deadline sooner.
+        for (uplink in 0L..25L) for (phase in 0L until 125L) {
+            for (delay in 40L..689L) {
+                val sendAge = 1000 + 689 - 1 + phase + uplink
+                val receiveAge = 1000 + 689 - 1 - delay
+                val left = StandbyPolicy.remaining(sendAge, true, 0, 150, receiveAge, false, 32)
+                assertTrue(left > 0)
+            }
+        }
+    }
+
     @Test fun hardFailureWithDelayedFinalReply() {
         for (stable in listOf(false, true)) {
             var worst = 0L
             for (phase in 0L until 100L) {
-                for (delay in 0L..600L step 10) {
+                for (delay in 0L..1000L step 10) {
                     var t = phase
                     while (t <= 2000) {
                         // Last control sent at cut, previous one 125 ms earlier.
@@ -66,17 +84,17 @@ class StandbyPolicyTest {
                 }
             }
             println("stable=$stable worst=$worst")
-            assertTrue(worst <= if (stable) 1280L else 1750L)
+            assertTrue(worst <= if (stable) 1280L else 1840L)
         }
     }
 
-    // Frozen 17c00a0 active, zero-loss policy. Both replays schedule
+    // Frozen 064c5d6 active, zero-loss policy. Both replays schedule
     // the last poll at their respective deadline and use the same replies.
     private fun previousPolicy(age: Long, ack: Long, jitter: Long, stable: Boolean, count: Long): Long {
-        if (stable && jitter in 0L..10L) return minOf(1340 - age, 1080 - ack)
+        if (stable && jitter in 0L..10L) return minOf(1280 - age, 1080 - ack)
         if ((count >= 8 && jitter in 0L..15L) || (count >= 5 && jitter in 0L..10L) ||
-            (count >= 4 && jitter in 0L..4L)) return minOf(1370 - age, 1130 - ack)
-        return minOf(1750 - age, 1450 - ack)
+            (count >= 4 && jitter in 0L..4L)) return minOf(1320 - age, 1130 - ack)
+        return minOf(1750 - age, 1560 - ack)
     }
 
     @Test fun replayDelayedAcknowledgements() {
@@ -90,6 +108,11 @@ class StandbyPolicyTest {
         replay(121101, 550)
         replay(131101, 550, independentPoll = true, uplink = 25)
         replay(141101, 650, independentPoll = true)
+        replay(151101, 650)
+        replay(161101, 650, independentPoll = true)
+        replay(171101, 650, independentPoll = true, uplink = 25)
+        replay(181101, 650, independentPoll = true, uplink = 50)
+        replay(191101, 750, independentPoll = true)
         replay(71101, 450, independentPoll = true)
         replay(81101, 300, independentPoll = true)
         replay(91101, 450, independentPoll = true)
@@ -119,7 +142,7 @@ class StandbyPolicyTest {
                 if (previous >= 0) {
                     val cutoff = gateway - 1000 - uplink
                     while (!baselineMoved && baselinePoll < arrival) {
-                        val left = previousPolicy(baselinePoll - Math.floorDiv(cutoff, 250L) * 250,
+                        val left = previousPolicy(baselinePoll - Math.floorDiv(cutoff, 125L) * 125,
                             baselinePoll - previous, jitter, steady >= 5, second)
                         baselineMoved = left <= 0
                         baselinePoll += left.coerceIn(1, 100)
@@ -145,7 +168,7 @@ class StandbyPolicyTest {
             if (baselineMoved) baseline++
         }
         println("jitter traces=1000 seed=$firstSeed spread=$spread uplink=$uplink previous=$baseline revised=$revised")
-        if (spread <= 550) assertTrue(revised < 10)
-        if (spread == 550) assertTrue(revised < baseline)
+        if (spread <= 650 && uplink <= 25) assertTrue(revised < 10)
+        if (spread == 650) assertTrue(revised < baseline)
     }
 }

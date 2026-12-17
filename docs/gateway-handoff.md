@@ -48,16 +48,18 @@ still requires fresh progress on a verified spare within 1,200 ms.
 | --- | ---: | ---: |
 | Five consecutive intervals within 40 ms of one second, jitter ≤10 ms and no loss | 1,280 ms | 1,080 ms |
 | Other quiet history with no loss | 1,320 ms | 1,130 ms |
-| Uncertain or noisy history | 1,750 ms | 1,560 ms |
+| Uncertain or noisy history | 1,840 ms, or 1,750 ms for a late reply | 1,660 ms |
 
 Quiet history requires at least four control positions with jitter ≤4 ms,
 five with jitter ≤10 ms or eight with jitter ≤15 ms. This permits a brief
 disturbance without treating a single good reply as evidence of stability.
 After admitting a spare, Android allows 1,250 ms before automatic promotion
 to cover one full heartbeat and two fast sends. This runs concurrently with
-the age checks. On noisy paths the receipt clock tolerates 550 ms of
-arrival variation plus 10 ms scheduling slack. The send deadline bounds the effect of a delayed
-reply arriving after an uplink cut. A fresh ACK replaces the pending deadline.
+the age checks. On noisy paths the receipt clock tolerates 650 ms of
+arrival variation plus 10 ms scheduling slack. If the advancing reply
+arrived more than 840 ms after its request left, the earlier 1,750 ms
+send deadline applies. This bounds the effect of a delayed final reply.
+A fresh ACK replaces the pending deadline.
 The controller shortens the last 100 ms poll to check on time. An overdue
 owner with a stale spare returns to regular polling.
 
@@ -480,3 +482,66 @@ Network handle 103 persisted, DNS succeeded and both gateways confirmed
 revocation. London used natural network conditions. The synthetic jitter
 was tested independently. These six observations do not establish a
 two-second end-to-end bound under injected jitter or on a physical phone.
+
+## Android 40–689 ms retest, 17 December 2026
+
+Only Android's uncertain-path timing changed. The previous build
+(`064c5d6`) already sent active controls every 125 ms. The revised
+controller keeps that cadence, the quiet-path deadlines, the rearm
+interval and the spare freshness check.
+
+With one gateway reply per second and uniform 40–689 ms delivery delays,
+two healthy arrivals can be 1,000 + 689 − 40 = 1,649 ms apart. The earlier
+1,560 ms receipt deadline could expire first. Now it is 1,660 ms. With
+25 ms of uplink delay and up to 124 ms between the latest delivered
+request and the gateway's cycle, the age of the acknowledged request
+just before the next reply can reach 1,000 + 689 + 25 + 124 = 1,838 ms.
+The send deadline is 1,840 ms for such replies. The request-to-reply
+time itself can reach 838 ms in this model. Above 840 ms we retain the
+shorter 1,750 ms deadline to limit stalls after an uplink outage.
+
+### Paired simulations
+
+Run `(cd android && ./gradlew :app:testDebugUnitTest)` from the Flutter
+checkout. [StandbyPolicyTest](../android/app/src/testDebug/kotlin/io/fortisnet/vpn/StandbyPolicyTest.kt)
+compares the previous and current controllers against identical arrivals.
+Each cell counts simulated one-minute traces with at least one false
+decision. All use a healthy spare with 500 ms ACK age, no drops and zero
+uplink delay unless specified. The delivery delay varies per reply.
+
+| Reply delay | First seeds | Previous | Revised |
+| --- | --- | ---: | ---: |
+| 40–339 ms | 8101, 21101, 41101, 81101, 101101 | 3 / 5,000 | 3 / 5,000 |
+| 40–489 ms | 31101, 51101, 71101, 91101 | 2 / 4,000 | 2 / 4,000 |
+| 40–589 ms, including one set with 25 ms uplink | 61101, 111101, 121101, 131101 | 0 / 4,000 | 0 / 4,000 |
+| 40–689 ms, original | 141101 | 645 / 1,000 | 0 / 1,000 |
+| 40–689 ms, additional | 151101, 161101 | 1,329 / 2,000 | 1 / 2,000 |
+| 40–689 ms, 25 ms uplink | 171101 | 783 / 1,000 | 0 / 1,000 |
+| 40–689 ms, 50 ms uplink | 181101 | 916 / 1,000 | 100 / 1,000 |
+| 40–789 ms | 191101 | 1,000 / 1,000 | 627 / 1,000 |
+
+The wider delay and longer uplink tests expose the limits of these
+deadlines. In separate hard-cut simulations, 100 polling phases and 101
+final-reply delays produced maximum decision times of 1,280 ms for
+stable paths and 1,840 ms for uncertain paths. The latter leaves only
+160 ms for scheduling and application recovery within two seconds.
+
+### London HTTPS recovery
+
+The Flutter Android debug app ran on the disposable emulator. Each
+primary-only outage affected the temporary account's UDP port. As in
+earlier trials, the host timed from before installing the rule until
+reading an independent HTTPS result with the expected public IP.
+
+| Direction | Trial 1 | Trial 2 | Trial 3 |
+| --- | ---: | ---: | ---: |
+| London 01 to 02 | 1.495 s | 1.623 s | 1.532 s |
+| London 02 to 01 | 1.581 s | 1.621 s | 1.530 s |
+
+Median verified recovery was 1.557 s rounded to milliseconds. Promotion
+log entries appeared 1.152–1.242 s after the device timestamps taken
+before the cuts. Network handle 102 persisted, DNS passed and all six
+promotions corresponded to induced outages. The standby rearmed after
+the final switch. Both gateways acknowledged revocation. London used
+natural network conditions. These measurements do not establish a
+two-second HTTPS bound under simulated jitter or on a physical phone.
