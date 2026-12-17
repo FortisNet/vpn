@@ -7,22 +7,60 @@ class StandbyPolicyTest {
     private fun due(sent: Long, received: Long, stable: Boolean = false) =
         StandbyPolicy.remaining(sent, true, 0, 10, received, stable)
 
+    @Test fun recoveredLossRequiresEightDistinctIntervalsOnOneOwner() {
+        val history = RecoveryWindow()
+        fun observe(now: Long, ack: Long = 0, id: Long = 1) =
+            history.observe(id, now, ack + 100, ack, true, 31, 15)
+        for (i in 0L..7) {
+            assertFalse(observe(i * 1000))
+            assertFalse(observe(i * 1000 + 100, 100))
+        }
+        assertTrue(observe(8000))
+        assertTrue(observe(9250, 1250))
+        assertFalse(observe(9300))
+        assertFalse(observe(10300, id = 2))
+        fun left(recovered: Boolean, loss: Long = 31) =
+            StandbyPolicy.remaining(1350, true, loss, 15, 1250, false, 32, 9000, recovered)
+        assertEquals(0L, left(true))
+        assertTrue(left(false) > 0)
+        assertTrue(left(true, 64) > 0)
+    }
+
+    @Test fun simultaneousSilenceNeedsNewerStandbyEvidence() {
+        assertFalse(StandbyPolicy.promote(0, 1100) { 1100 })
+        assertFalse(StandbyPolicy.promote(0, 1100) { 1199 })
+        assertFalse(StandbyPolicy.promote(0, -1) { 0 })
+        assertTrue(StandbyPolicy.promote(-100, 1200) { 50 })
+    }
+
     @Test fun healthyOwnerSkipsSpareRead() {
-        assertFalse(StandbyPolicy.promote(1) { error("unexpected spare read") })
+        assertFalse(StandbyPolicy.promote(1, 1450) { error("unexpected spare read") })
         var reads = 0
-        assertFalse(StandbyPolicy.promote(0) { reads++; 1201 })
-        assertTrue(StandbyPolicy.promote(-1) { reads++; 10 })
+        assertFalse(StandbyPolicy.promote(0, 1450) { reads++; 1201 })
+        assertTrue(StandbyPolicy.promote(-1, 1450) { reads++; 10 })
         assertEquals(2, reads)
     }
 
     @Test fun rearmedOwnerGetsAFullReplyWindow() {
         fun left(ms: Long) = StandbyPolicy.remaining(1800, true, 0, 2, 1350, true, 12, ms)
         assertEquals(389L, left(861))
-        assertFalse(StandbyPolicy.promote(left(1249)) { 100 })
-        assertTrue(StandbyPolicy.promote(left(1250)) { 100 })
-        assertFalse(StandbyPolicy.promote(left(1250)) { 1201 })
+        assertFalse(StandbyPolicy.promote(left(1249), 1450) { 100 })
+        assertTrue(StandbyPolicy.promote(left(1250), 1450) { 100 })
+        assertFalse(StandbyPolicy.promote(left(1250), 1450) { 1201 })
         // A reply during warm-up moves the deadline forward.
         assertTrue(StandbyPolicy.remaining(300, true, 0, 2, 200, true, 12, 1250) > 0)
+    }
+
+    @Test fun oldEchoOnlyUsesRegularArrivalEvidenceWithEnoughHistory() {
+        fun left(steady: Boolean, loss: Long = 0, jitter: Long = 23, window: Long = 12) =
+            StandbyPolicy.remaining(1450, true, loss, jitter, 1162, steady, window)
+        assertEquals(0L, left(true))
+        assertEquals(0L, left(false))
+        assertTrue(left(false, window = 11) > 0)
+        assertTrue(left(false, jitter = 26) > 0)
+        assertTrue(left(true, loss = 1) > 0)
+        assertTrue(left(true, jitter = 36) > 0)
+        assertTrue(left(true, window = 7) > 0)
     }
 
     @Test fun moderateJitterRequiresShortRoundTripAndHistory() {
@@ -54,7 +92,7 @@ class StandbyPolicyTest {
         assertEquals(0L, due(1900, 1000))
         assertEquals(0L, due(1750, 849))
         assertTrue(due(1888, 1749) > 0)
-        assertFalse(StandbyPolicy.promote(due(1900, 1000)) { 1201 })
+        assertFalse(StandbyPolicy.promote(due(1900, 1000), 1450) { 1201 })
         assertTrue(StandbyPolicy.remaining(1300, true, 1, 10, 1150, true) > 0)
         assertTrue(StandbyPolicy.remaining(1300, true, 0, 16, 1150, true) > 0)
         assertTrue(StandbyPolicy.remaining(1300, false, 0, 10, 1150, true) > 0)
@@ -62,10 +100,10 @@ class StandbyPolicyTest {
         assertEquals(0L, StandbyPolicy.remaining(2960, false, 200, 250, 2960, false))
         assertTrue(due(-1, -1) > 0)
         assertTrue(due(1449, -1) > 0)
-        assertTrue(StandbyPolicy.promote(0) { 1200 })
-        assertFalse(StandbyPolicy.promote(-50) { 1201 })
-        assertFalse(StandbyPolicy.promote(-50) { -1 })
-        assertFalse(StandbyPolicy.promote(1) { 500 })
+        assertTrue(StandbyPolicy.promote(0, 1450) { 1200 })
+        assertFalse(StandbyPolicy.promote(-50, 1450) { 1201 })
+        assertFalse(StandbyPolicy.promote(-50, 1450) { -1 })
+        assertFalse(StandbyPolicy.promote(1, 1450) { 500 })
         assertEquals(100, StandbyPolicy.pollMs(true, -1))
         assertEquals(100, StandbyPolicy.pollMs(true, 0))
         assertEquals(5, StandbyPolicy.pollMs(true, 5))
@@ -95,7 +133,7 @@ class StandbyPolicyTest {
                         // Last control sent at cut, previous send one active interval earlier.
                         val remaining = if (t < delay) due(t + (if (stable) 125L else 50L), t, stable)
                                         else due(t, t - delay, stable)
-                        if (StandbyPolicy.promote(remaining) { t % 1000 }) break
+                        if (StandbyPolicy.promote(remaining, t) { t % 1000 }) break
                         t += StandbyPolicy.pollMs(true, remaining)
                     }
                     worst = maxOf(worst, t)
@@ -118,6 +156,12 @@ class StandbyPolicyTest {
     @Test fun steadyControlBudgetWithAndWithoutUplinkDelay() {
         replay(251101, 5, independentPoll = true)
         replay(261101, 5, independentPoll = true, uplink = 50)
+    }
+
+    @Test fun independentShortHistoryTraces() {
+        replay(500001, 300, independentPoll = true)
+        replay(510001, 450, independentPoll = true)
+        replay(520001, 750, independentPoll = true, uplink = 50)
     }
 
     @Test fun replayDelayedAcknowledgements() {
@@ -204,7 +248,7 @@ class StandbyPolicyTest {
                     while (!revisedMoved && poll < arrival) {
                         val remaining = StandbyPolicy.remaining(
                             poll - sent, true, 0, jitter, poll - previous, steady >= 5, minOf(second, 32L))
-                        revisedMoved = StandbyPolicy.promote(remaining) { 500 }
+                        revisedMoved = StandbyPolicy.promote(remaining, poll - sent) { 500 }
                         poll += StandbyPolicy.pollMs(true, remaining)
                     }
                     val deviation = kotlin.math.abs(arrival - previous - 1000)

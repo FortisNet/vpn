@@ -9,11 +9,14 @@ internal object StandbyPolicy {
     // Positive values are time left to wait. A new ACK replaces the deadline.
     fun remaining(activeAge: Long, fast: Boolean, lossPermille: Long,
                   jitterMs: Long, ackAge: Long, steady: Boolean, window: Long = 0,
-                  armedFor: Long = Long.MAX_VALUE): Long {
+                  armedFor: Long = Long.MAX_VALUE, recovered: Boolean = false): Long {
         // A new spare may be admitted midway through a slow heartbeat.
         // Allow a full gateway period and two fast controls before promotion.
         val deadline = ownerDeadline(activeAge, fast, lossPermille, jitterMs, ackAge, steady, window)
-        return maxOf(deadline, 1250L - armedFor.coerceAtLeast(0))
+        val budget = if (recovered && fast && window >= 9 && lossPermille in 1..63 &&
+            jitterMs in 0..35 && ackAge >= 0 && activeAge - ackAge in 0..200)
+            minOf(deadline, 1450 - activeAge, 1250 - ackAge) else deadline
+        return maxOf(budget, 1250L - armedFor.coerceAtLeast(0))
     }
 
     private fun ownerDeadline(activeAge: Long, fast: Boolean, lossPermille: Long,
@@ -40,10 +43,12 @@ internal object StandbyPolicy {
         if (lossPermille == 0L && jitterMs in 0L..tolerance) {
             return minOf(1320 - activeAge, 1130 - ackAge)
         }
-        // A modest timing disturbance can outlive the quiet threshold.
-        // Require both sustained low variation and a recent short round trip.
-        if (lossPermille == 0L && activeAge - ackAge in 0L..200L &&
-            window >= 8 && jitterMs in 0L..35L) {
+        // The echoed send can precede the last reply by nearly a second
+        // across an idle-to-active transition. Require either five regular
+        // intervals or a longer history with a stricter jitter limit.
+        val regular = steady || (window >= 12 && jitterMs in 0..25)
+        if (lossPermille == 0L && window >= 8 && jitterMs in 0L..35L &&
+            (regular || activeAge - ackAge in 0L..200L)) {
             return minOf(1450 - activeAge, 1250 - ackAge)
         }
         // At 40–789 ms delivery, adjacent replies can be 1,749 ms apart.
@@ -61,6 +66,40 @@ internal object StandbyPolicy {
     }
 
     // Reading the spare crosses JNI. Only sample it when promotion is due.
-    inline fun promote(remaining: Long, spareAge: () -> Long) =
-        remaining <= 0 && healthy(spareAge())
+    inline fun promote(remaining: Long, ownerProgressAge: Long, spareAge: () -> Long): Boolean {
+        if (remaining > 0) return false
+        val age = spareAge()
+        // The idle spare records authenticated ACK arrival. Require progress
+        // newer than the owner’s last acknowledged send (arrival if idle).
+        return healthy(age) && age < ownerProgressAge
+    }
+}
+
+/** A historical gap can remain in the 32-control loss window long after
+ * the path recovers. Require eight new, tightly spaced replies on this
+ * owner before using the existing moderate-jitter budget again. */
+internal class RecoveryWindow {
+    private var owner = -1L
+    private var last = -1L
+    private var intervals = 0
+
+    fun observe(id: Long, now: Long, age: Long, ack: Long, fast: Boolean,
+                loss: Long, jitter: Long): Boolean {
+        if (owner != id || !fast || ack !in 0..2000 || age - ack !in 0..200 ||
+            loss !in 0..63 || jitter !in 0..35) {
+            owner = id
+            last = -1
+            intervals = 0
+            return false
+        }
+        val arrival = now - ack
+        // JNI timestamps and the caller's clock are sampled separately.
+        // Do not count repeated reads of one ACK as new progress.
+        if (last < 0 || arrival - last !in 0..50) {
+            intervals = if (last >= 0 && arrival - last in 960..1040)
+                minOf(8, intervals + 1) else 0
+            last = arrival
+        }
+        return intervals == 8
+    }
 }

@@ -1063,3 +1063,87 @@ before treating two seconds as a service guarantee.
 Both gateways acknowledged the temporary device revocation and returned
 to 28 free slots. The issuer retired the certificate. All temporary
 fault rules, profile forwards and raw packet captures were removed.
+
+## Android shared outage recovery (17 December 2026)
+
+The transport gate holds one retry authorised by the existing policy.
+If all previously validated networks disappear, a later validation can
+run that pending attempt immediately. Repeated callbacks, an obsolete
+timer or disconnect cannot launch it again. Explicit access rejection
+and credential failures still stop retries. Network restoration does
+not reset the backoff budget. The service keeps the TUN during recovery.
+
+A recent standby heartbeat alone did not prevent an unproductive switch
+when both gateways lost traffic. Automatic promotion now requires newer
+standby progress than the owner, an available underlying network and a
+fresh exit check on the standby's isolated adapter. The client uses the
+existing DNS probe inside the authenticated tunnel. It checks the expected
+gateway IP, DNS transaction and ports. A single attempt allows 300 ms
+and at most 32 packets. Unrelated packets do not restart its timer.
+After confirmation the controller checks owner progress again. If the
+resolver is unreachable, automatic promotion can be delayed even when
+a gateway is healthy. The normal authenticated reconnection path remains.
+
+For a loss-free path with at least eight controls, a delayed echoed send
+can use the existing 1,450 ms send / 1,250 ms receive deadlines if five
+intervals are steady and jitter is at most 35 ms. A 12-control history
+with jitter at most 25 ms also qualifies. This handles older sends across
+an idle-to-active transition. A separate recovery window permits the same
+deadlines for historical loss up to 63 per thousand after eight consecutive
+960–1,040 ms intervals on one active owner with short round trips. The
+new classifier is local to Android. It does not alter packet formats.
+
+### London test method and development findings
+
+Use the isolated ARM64 Android emulator, one temporary device and both
+London gateways. The measured time includes rule installation, the
+independent app launch, TLS, exit-IP verification and reading the result.
+A test-only rule drops UDP for the allocated slot. Both directions
+require an active lease, verified spare and matching exit before a cut.
+
+During development, one series peaked at 2.251 s. The first challenge
+implementation timed out twice because it stopped at the first unmatched
+packet. Bounded draining fixed this failure. Two subsequent six-cut
+series peaked at 2.200 and 2.224 s. In the instrumented series proof
+took 20–24 ms. The longest wait included an owner send age of 1,901 ms,
+a reply age of 1,613 ms, no observed loss and 23 ms jitter. Those findings
+motivated the longer-history rule. The results below use the final APK.
+
+### Final build results
+
+| Direction | Before shared outages (s) | After shared outages (s) |
+| --- | --- | --- |
+| London 01 → 02 | 1.489, 1.080, 1.306 | 0.847, 1.498, 1.559 |
+| London 02 → 01 | 1.534, 1.606, 1.941 | 1.551, 0.854, 0.876 |
+
+All 12 verified exits took less than two seconds. The median was
+1.494 s and the maximum 1.941 s. Compared with the preceding dashboard
+experiment (1.251 s median, 2.312 s maximum), the observed maximum
+fell and the median rose. The fresh checks took 19–31 ms. DNS passed
+and Android retained network 110. These are small samples with variable
+network conditions. Every cut began with a verified standby. After the
+shared outages some subsequent standby admissions took about ten seconds.
+The final rearm was unconfirmed when the temporary identity was revoked.
+Back-to-back failures before readiness have no two-second guarantee.
+
+We dropped both gateways' UDP traffic for the test slot for 12 seconds
+twice, first during admission and then with the standby verified.
+Neither outage promoted an unreachable standby. The TUN stayed installed
+and the app re-established both paths automatically. Standby verification
+was logged about seven to eight seconds after each block expired. With
+emulator Wi-Fi and mobile data disabled for 12 seconds, the TUN also
+remained installed. Standby verification followed radio restoration by
+about 4.8 seconds. The independent app verified the London 02 IP and
+DNS after recovery. TUN persistence alone cannot establish leak freedom.
+
+The synthetic timing tests exercise detector decisions, excluding the
+network challenge. Four 1,000-trace sets at 40–789 ms delay with a
+50 ms uplink yielded 2, 6, 4 and 6 traces with a false promotion decision.
+The 75 ms uplink stress case yielded 122/1,000. The 40–889 ms case
+with 50 ms uplink yielded 983/1,000. These extremes remain outside
+the qualified range. Physical device and impaired-network testing
+remain necessary before release.
+
+Both gateways acknowledged revocation and returned to 28 free slots.
+The issuer retired the certificate and the temporary firewall tables
+were removed.

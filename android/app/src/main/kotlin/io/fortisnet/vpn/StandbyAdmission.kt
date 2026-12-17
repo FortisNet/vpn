@@ -50,16 +50,29 @@ internal class StandbyAdmission(
         }
         check(take() == 'R'.code)
         deadline = minOf(deadline, SystemClock.elapsedRealtime() + 4000)
+        checkExit(target, 4, 900)
+        return cipher
+    }
+
+    fun confirm(target: GatewaySession) = checkExit(target, 1, 300)
+
+    private fun checkExit(target: GatewaySession, attempts: Int, waitMs: Int) {
         val response = ByteArray(1421)
         // A lost first query must not delay admission until the next arm cycle.
-        repeat(4) {
+        repeat(attempts) {
             val probe = ExitProbe(target.slot)
             val packet = probe.query()
             check(Os.write(isolated, packet, 0, packet.size) == packet.size)
-            if (awaitInput(isolated, 900)) {
+            // An earlier attempt or other traffic can leave packets queued.
+            // Keep the same challenge until its deadline; unrelated replies
+            // must neither satisfy it nor cause a new transaction every read.
+            val until = SystemClock.elapsedRealtime() + waitMs
+            for (ignored in 0 until 32) {
+                val left = until - SystemClock.elapsedRealtime()
+                if (left <= 0 || !awaitInput(isolated, left.toInt())) break
                 val count = Os.read(isolated, response, 0, response.size)
                 check(count > 0)
-                if (probe.matches(response.copyOf(count), target.gateway)) return cipher
+                if (probe.matches(response.copyOf(count), target.gateway)) return
             }
         }
         error("Standby exit not verified")

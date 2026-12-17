@@ -290,6 +290,7 @@ class FortisService : VpnService() {
 
     private fun startWorker(device: ParcelFileDescriptor, initial: GatewaySession, policy: RetryPolicy, failed: Set<String> = emptySet()) {
         val session = ++generation
+        val underlay = transport
         val signal = signals?.let { ParcelFileDescriptor.dup(it.fileDescriptor) }
         thread(name = "FortisControl") {
             var target = initial
@@ -425,6 +426,7 @@ class FortisService : VpnService() {
                         } finally { Os.close(remote) }
                     }
                     try {
+                      val recovery = RecoveryWindow()
                       var armedAt = 0L
                       var nextPoll = StandbyPolicy.pollMs(true)
                       while (signal != null && session == generation) {
@@ -478,11 +480,30 @@ class FortisService : VpnService() {
                                     }
                                 }
                             }
+                            val now = SystemClock.elapsedRealtime()
+                            val recovered = recovery.observe(owningID, now, sample[2], sample[6],
+                                fast, sample[4], sample[5])
                             val remaining = StandbyPolicy.remaining(
                                 sample[2], fast, sample[4], sample[5], sample[6], sample[7] != 0L, sample[8],
-                                SystemClock.elapsedRealtime() - armedAt)
+                                now - armedAt, recovered)
                             nextPoll = StandbyPolicy.pollMs(fast, remaining)
-                            if (!StandbyPolicy.promote(remaining) { age(checkNotNull(spare).id) }) continue
+                            val path = checkNotNull(spare)
+                            if (underlay.offline || !StandbyPolicy.promote(remaining, sample[2]) { age(path.id) }) continue
+                            // Two silent gateways can both have recent ACKs. Challenge
+                            // the isolated path before handing it any user traffic.
+                            try {
+                                StandbyAdmission(owner, path.channel, path.adapter) {
+                                    session == generation && pending == null && !underlay.offline
+                                }.confirm(path.peer)
+                            } catch (_: Exception) {
+                                continue
+                            }
+                            if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                                android.util.Log.d("FortisTiming", "owner=${sample[2]} ack=${sample[6]} loss=${sample[4]} jitter=${sample[5]} window=${sample[8]} proof=${SystemClock.elapsedRealtime()-now}")
+                            }
+                            val latest = traffic(owningID) ?: continue
+                            if (latest[6] < sample[6] || latest[2] < sample[2] ||
+                                latest[3] != sample[3] || underlay.offline) continue
                         }
                         var retiring = false
                         var replacement: ParcelFileDescriptor? = null
@@ -566,11 +587,11 @@ class FortisService : VpnService() {
                             Failure.TRANSPORT -> "networkRetry"
                             Failure.GATEWAY -> if (delay == null) "blocked" else "reconnecting"
                         }
-                        if (delay != null) handler.postDelayed({
-                            if (session == generation) transport.retry {
+                        if (delay != null) {
+                            transport.schedule({ run -> handler.postDelayed({ run() }, delay) }) {
                                 if (session == generation) startWorker(device, target, policy, if (renewal) emptySet() else tried + target.gateway)
                             }
-                        }, delay)
+                        }
                     }
                 }
             }
