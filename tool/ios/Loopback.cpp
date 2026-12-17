@@ -8,6 +8,7 @@
 #include <libproc.h>
 #include <sys/resource.h>
 
+void testFixed(FWHealth*, bool);
 void testStandby(int, int, const char*, int, SecKeyRef, int);
 
 using namespace vpn;
@@ -249,15 +250,20 @@ void testHandoff(SecKeyRef key, const char* primary, const char* alternate) {
       return u;
     };
     // Includes both loopback endpoints. Compare ABBA to reduce order bias.
-    for (bool armed : {false, true, true, false}) {
+    const bool compare = std::getenv("FW_POWER_COMPARE") != nullptr;
+    for (bool variant : {false, true, true, false}) {
+      const bool armed = compare || variant;
+      const bool fixed = compare ? !variant : armed;
       std::unique_ptr<LoopbackLink> spare;
       if (armed) {
         spare = std::make_unique<LoopbackLink>(key, alternate, false, "second/");
         spare->admit();
         spare->probe();
       }
+      testFixed(a.health.get(), fixed);
       FWHealthArm(a.health.get(), armed);
-      std::this_thread::sleep_for(std::chrono::seconds(2));
+      std::this_thread::sleep_for(std::chrono::seconds(compare ? 10 : 2));
+      if (compare) assert(FWHealthFast(a.health.get()) == fixed);
       unsigned before = 0, lost = 0;
       if (a.radio) {
         before = a.radio->observed;
@@ -274,6 +280,10 @@ void testHandoff(SecKeyRef key, const char* primary, const char* alternate) {
       }
       double ms = double(std::clock()-cpu)*1000/CLOCKS_PER_SEC;
       auto last = usage();
+      if (compare) {
+        assert(FWHealthFast(a.health.get()) == fixed);
+        printf("cadence=%s\n", fixed ? "fixed" : "adaptive");
+      }
       if (a.radio) {
         a.radio->impaired = false;
         if (spare) spare->radio->impaired = false;
@@ -285,8 +295,15 @@ void testHandoff(SecKeyRef key, const char* primary, const char* alternate) {
           armed, ms, last.ri_energy_nj-first.ri_energy_nj,
           last.ri_pkg_idle_wkups-first.ri_pkg_idle_wkups, last.ri_resident_size);
       fflush(stdout);
+      if (compare && !fixed) {
+        a.probe(256);
+        for (int i = 0; i < 100 && !FWHealthFast(a.health.get()); ++i)
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(FWHealthFast(a.health.get()));
+      }
       if (spare) spare->retire();
     }
+    testFixed(a.health.get(), false);
     FWHealthArm(a.health.get(), false);
   }
 #endif

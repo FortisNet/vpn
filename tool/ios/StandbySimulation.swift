@@ -37,9 +37,18 @@ import Foundation
     let proof = reply(handoff.probe!)
     precondition(handoff.accept(proof) && handoff.phase == .complete)
 
+    var idle = StandbyPolicy()
+    precondition(StandbyPolicy.nextCheck(2000, fast: false) == 750)
+    precondition(idle.sample(now: 2100, active: 2100, spare: 100, online: true, fast: false) == .wait)
+    precondition(idle.sample(now: 2101, active: 2101, spare: 100, online: true, fast: true) == .challenge)
+    precondition(idle.sample(now: 2150, active: 0, spare: 100, online: true, fast: true) == .wait)
+    precondition(idle.sample(now: 5000, active: 2850, spare: 100, online: true, fast: false) == .challenge)
     // 1,000 one-minute traces per scenario. Both gateways remain healthy.
     // Count the first false promotion decision per trace, before post-switch
     // confirmation. Every request and reply can be independently lost.
+    // Mixed traces send a burst at the start and again after 30 seconds.
+    // Challenges also travel as inner packets and restart the fast interval.
+    let mixed = CommandLine.arguments.contains("--mixed")
     for (name, loss, jitter, gap) in [
       ("stable",0,20,0), ("jitter",0,300,0), ("loss1",1,150,0),
       ("loss5",5,250,0), ("radio-gap",0,80,2300), ("uplink-burst",1,150,800), ("heavy",10,450,0)
@@ -57,8 +66,17 @@ import Foundation
         let start = 10000 + rng.draw(35000)
         func primaryUp(_ t: Int64) -> Bool { !(start..<(start + Int64(gap))).contains(t) }
         func online(_ t: Int64) -> Bool { name != "radio-gap" || primaryUp(t) }
+        var fastUntil: Int64 = 8000, controlDue: Int64 = 0, acknowledged: Int64 = -1
         for t: Int64 in stride(from: 0, to: 60000, by: 10) {
-          if t % 250 == 0 && rng.draw(100) >= loss && primaryUp(t) { lastSent = t }
+          if mixed && t == 30000 {
+            fastUntil = t + 8000
+            controlDue = t
+          }
+          let fast = !mixed || t < fastUntil
+          if t >= controlDue {
+            if rng.draw(100) >= loss && primaryUp(t) { lastSent = t }
+            controlDue = t + (fast || t - active >= 2500 ? 250 : 1000)
+          }
           if t % 1000 == phase && online(t) {
             if rng.draw(100) >= loss {
               pendingAck = lastSent
@@ -67,7 +85,10 @@ import Foundation
             if rng.draw(100) >= loss { spareDelivery = t + 40 + rng.draw(Int64(jitter)) }
           }
           if primaryDelivery > 0 && t >= primaryDelivery {
-            if online(t) { active = pendingAck }
+            if online(t) && pendingAck > acknowledged {
+              acknowledged = pendingAck
+              active = fast ? pendingAck : t
+            }
             primaryDelivery = 0
           }
           if spareDelivery > 0 && t >= spareDelivery {
@@ -80,9 +101,11 @@ import Foundation
           }
           if t - active >= 1450 && t - spare <= 1200 && online(t) { naiveTriggered = true }
           if t < next || moved { continue }
-          next = t + Int64(StandbyPolicy.nextCheck(t-active))
-          switch policy.sample(now: t, active: t-active, spare: t-spare, online: online(t)) {
+          next = t + Int64(StandbyPolicy.nextCheck(t-active, fast: fast))
+          switch policy.sample(now: t, active: t-active, spare: t-spare, online: online(t), fast: fast) {
           case .challenge:
+            if !fast { controlDue = t + 10 }
+            fastUntil = t + 8000
             challenges += 1
             next = t + 100
             if primaryUp(t) && probeRng.draw(100) >= loss && probeRng.draw(100) >= loss { responses.append(t + 45 + probeRng.draw(Int64(jitter))) }

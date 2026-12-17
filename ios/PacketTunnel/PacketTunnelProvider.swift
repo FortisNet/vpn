@@ -46,6 +46,7 @@ private final class Channel {
 // the provider has already discarded its session on the control queue.
 private final class Health: @unchecked Sendable {
   let pointer = FWHealthCreate()
+  var fast: Bool { FWHealthFast(pointer) }
   var age: Int64 { FWHealthAge(pointer) }
   func arm(_ enabled: Bool) { FWHealthArm(pointer, enabled) }
   deinit { FWHealthDestroy(pointer) }
@@ -212,11 +213,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self, weak spare] in
       guard let self, let spare, self.candidate === spare, self.handoff?.phase == .parked,
             let owner = self.session else { return }
+      let fast = owner.health.fast
       let age = owner.health.age
       let now = self.nowMS
       self.challenges.removeAll { now - $0.sent > 1500 }
       let action = self.standbyPolicy.sample(now: now, active: age, spare: spare.health.age,
-                                            online: self.monitor?.currentPath.status == .satisfied)
+                                            online: self.monitor?.currentPath.status == .satisfied, fast: fast)
       do {
         switch action {
         case .challenge:
@@ -229,7 +231,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         case .promote:
           try self.promote(spare)
         case .wait:
-          self.watchStandby(spare, after: StandbyPolicy.nextCheck(age))
+          self.watchStandby(spare, after: StandbyPolicy.nextCheck(age, fast: fast))
         }
       } catch { self.abortSwitch() }
     }

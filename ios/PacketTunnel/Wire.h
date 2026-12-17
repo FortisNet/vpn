@@ -10,6 +10,7 @@ typedef struct FWHealth FWHealth;
 FWHealth *FWHealthCreate(void);
 void FWHealthDestroy(FWHealth *state);
 void FWHealthArm(FWHealth *state, bool armed);
+bool FWHealthFast(FWHealth *state);
 int64_t FWHealthAge(FWHealth *state);
 // Synchronous. The caller retains the key and owns both descriptors.
 void FWTransfer(int packets, int control, const char *directory, const char *gateway,

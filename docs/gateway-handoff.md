@@ -2,6 +2,23 @@
 
 **Decision for the first release.** Use one OS tunnel with one active packet owner. Managed Android, iOS and macOS devices with exactly two gateways can keep one verified standby. Other clients open a candidate on demand. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
 
+## Adaptive standby on Android, iOS and macOS
+
+The C++ worker keeps one spare authenticated. Arming the spare starts an
+eight-second fast window. Each upload or download inside the tunnel resets
+the window, including a diagnostic probe. Outer control traffic does not.
+When quiet, the owner sends one control per second instead of four. A new
+inner packet schedules an immediate control and restores 250 ms spacing.
+The spare stays at its normal cadence. No new handshake is required to wake.
+
+While idle, the controller checks every 750 ms and waits for 2,800 ms of
+stalled progress before Android requests promotion or Apple challenges the
+owner. Idle progress uses the receive time of an advancing acknowledgement.
+The worker independently probes at 250 ms after 2,500 ms without progress.
+That retry does not mark the session busy. The six-second expiry, fresh
+spare requirement, lease and exit checks still apply. A failure during
+silence can therefore take longer to detect than one during active traffic.
+
 ## Android warm standby
 
 The Android service starts with the requested exit. After 750 ms it checks the
@@ -19,7 +36,7 @@ promotion fails the controller must join the failed reader before resuming
 the original one. A lost gateway cannot guarantee continuity of existing
 TCP flows across the change of public IP.
 
-Once armed, the owner sends controls every 250 ms. The gateway still sends
+During the fast window, the owner sends controls every 250 ms. The gateway still sends
 about one heartbeat per second. The client tracks the monotonic send time
 of the most recently acknowledged control. Hearing a heartbeat with an
 unchanged acknowledgement does not prove the outbound path works. The
@@ -35,7 +52,8 @@ switch on a high-jitter network.
 
 Budget up to two live associations per eligible device, with one device
 reservation. Relative to a steady one-per-second control cadence on one path,
-an armed pair sends roughly five client controls and receives two gateway
+an armed pair sends roughly five client controls while active or two while
+idle and receives two gateway
 controls per second, plus admission, retries and renewal. User traffic is
 not duplicated. The Android control loop can wake ten times a second.
 Measure battery, false switches, loss, gateway capacity and synchronized
@@ -65,6 +83,22 @@ loop. The two series cannot establish a precise speedup. This test does not
 establish packet-level leak protection, mobile radio performance or TCP
 session survival.
 
+### Adaptive repeat on the same London pool
+
+| From | To | First verified HTTPS exit, trial 1 | Trial 2 |
+| --- | --- | ---: | ---: |
+| London 01 | London 02 | 1.903 s | 1.571 s |
+| London 02 | London 01 | 1.657 s | 1.852 s |
+
+All four trials started with traffic and a verified spare. Before the
+second outbound trial the owner entered idle and resumed fast checks after
+a probe. The promotion log appeared 1.255–1.397 s after the pre-rule
+timestamp. The VPN handle stayed at 102, both expected public addresses
+were observed and DNS probes passed. The median HTTPS upper bound was
+1.755 s versus 1.764 s previously. Four trials do not establish a speedup
+or a service guarantee. Both gateways acknowledged revocation, the issuer
+retired the test certificate and both gateways reported 28 free slots.
+
 ## Apple warm standby
 
 Both Xcode targets compile [the same provider](../ios/PacketTunnel/PacketTunnelProvider.swift).
@@ -78,7 +112,7 @@ A change of transport or key renewal invalidates the pending handoff.
 
 Only the active tunnel uses accelerated control messages. The controller
 schedules its next evaluation from the age of the last acknowledged send.
-At 1,400 ms it challenges the active exit inside the tunnel up to five
+In the fast window at 1,400 ms it challenges the active exit inside the tunnel up to five
 times at 100 ms intervals. Fresh progress or a valid reply cancels the
 suspicion. With no reply after 500 ms it may promote a spare whose progress
 is at most 1,200 ms old. A valid challenge reply in the last 20 seconds

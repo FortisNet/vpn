@@ -8,6 +8,14 @@ void FWHealthDestroy(FWHealth *state) { delete state; }
 void FWHealthArm(FWHealth *state, bool armed) {
   if (state) state->traffic.armed.store(armed, std::memory_order_relaxed);
 }
+bool FWHealthFast(FWHealth *state) {
+  return state && state->traffic.fast.load(std::memory_order_relaxed);
+}
+#ifdef FW_LOOPBACK_TEST
+void testFixed(FWHealth *state, bool fixed) {
+  state->traffic.fixed_cadence.store(fixed, std::memory_order_relaxed);
+}
+#endif
 int64_t FWHealthAge(FWHealth *state) {
   if (!state) return -1;
   auto last = state->traffic.last_control_ms.load(std::memory_order_relaxed);

@@ -303,8 +303,9 @@ struct StandbyPolicy {
   private var attempts = 0
   private var guardedUntil: Int64 = 0
   static let threshold: Int64 = 1400
-  static func nextCheck(_ age: Int64) -> Int {
-    max(100, min(1000, Int(threshold - age)))
+  static func nextCheck(_ age: Int64, fast: Bool = true) -> Int {
+    guard fast else { return 750 }
+    return max(100, min(1000, Int(threshold - age)))
   }
 
   mutating func proved(at now: Int64) {
@@ -315,8 +316,8 @@ struct StandbyPolicy {
     guardedUntil = now + 20000
   }
 
-  mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool) -> Action {
-    guard online, active >= Self.threshold, now >= healthyUntil else {
+  mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool, fast: Bool = true) -> Action {
+    guard online, active >= (fast ? Self.threshold : 2800), now >= healthyUntil else {
       challenged = nil
       return .wait
     }

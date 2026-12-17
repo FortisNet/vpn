@@ -74,6 +74,45 @@ and cannot predict phone battery percentage per hour. The simulator and
 an unsigned Mac build verified packaging, including the packet extension.
 No live Apple system routes were installed.
 
+## Adaptive versus fixed warm standby
+
+Both modes kept the spare admitted. Run the following from the Flutter checkout.
+
+```sh
+FW_TEST_AEGIS=yes FW_AEGIS_FIRST=yes FW_POWER_SAMPLE=1 FW_POWER_COMPARE=1 sh tool/test-ios-wire.sh
+FW_TEST_AEGIS=yes FW_AEGIS_FIRST=yes FW_POWER_SAMPLE=1 FW_POWER_COMPARE=1 FW_POWER_RADIO=1 sh tool/test-ios-wire.sh
+build/standby-sim 1101 --mixed
+```
+
+The AEGIS-128L harness sampled fixed, adaptive, adaptive, fixed in that
+order. It allowed ten seconds to settle before each 20-second window,
+asserted the expected cadence before and after sampling and verified that
+a 256-byte probe woke each idle owner. Values below are means per window.
+The last two columns show reductions relative to fixed controls.
+
+| Path | Fixed CPU ms | Adaptive CPU ms | Fixed mJ | Adaptive mJ | CPU saved | Energy saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct | 19.822 | 8.749 | 6.021 | 6.027 | 55.9% | -0.1% |
+| Delayed relay | 50.922 | 27.089 | 5.681 | 3.759 | 46.8% | 33.8% |
+
+The delayed relay counted 142 and 142 encrypted datagrams with fixed controls
+and 83 and 82 with adaptive controls, a 41.9% reduction. Direct energy
+was effectively unchanged. The direct run overlapped other development
+work. Two observations per mode cannot isolate scheduler and power-state
+noise. These are AC-powered Mac process counters including both endpoints
+and the optional relay. No phone battery savings can be inferred.
+
+In the mixed policy model, inner traffic at 0 and 30 seconds starts an
+eight-second fast window. Challenges also wake the owner. Each of seven
+conditions used 1,000 traces with the same seeds as the active tests.
+Stable, jitter, 1% loss, 5% loss and shared radio gaps produced no false
+decisions. Uplink bursts produced 1 and severe loss produced 10, compared
+with 5 and 9 in the active model. The synthetic loss sequences change
+with packet cadence. These counts do not establish an improvement.
+In the separate hard-loss checks all 1,000 fresh spare ages allowed
+promotion at 1,900 ms of active silence without a recent successful
+challenge. That decision excludes scheduling and actual exit verification.
+
 ## Remaining device checks
 
 Use a signed build on an unplugged iPhone. Repeat single and paired runs
