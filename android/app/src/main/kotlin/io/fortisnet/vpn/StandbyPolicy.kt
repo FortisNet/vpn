@@ -1,26 +1,46 @@
 package io.fortisnet.vpn
 
-/** The spare receives one control per second. Require evidence that the other
- * path is alive. A device-wide outage must never trigger a blind swap. */
+/** Both ages are monotonic milliseconds for the same advancing ACK.
+ * A stale standby can never authorize a promotion. */
 internal object StandbyPolicy {
     const val retryMs = 15000L
-    fun pollMs(fast: Boolean) = if (fast) 100 else 750
     fun healthy(age: Long) = age in 0..1200
-    // Add bounded tolerance for a noisy owner. Never relax spare freshness.
-    fun promote(activeAge: Long, spareAge: Long, fast: Boolean = true,
-                lossPermille: Long = -1, jitterMs: Long = -1,
-                ackAge: Long = -1, steady: Boolean = false): Boolean {
-        if (!healthy(spareAge)) return false
-        // Only shorten the wait after five consecutive stable intervals,
-        // with no holes in the control window and a fresh spare.
-        if (fast && steady && lossPermille == 0L && jitterMs in 0L..40L && ackAge >= 0) {
-            return activeAge >= 1400 || (activeAge >= 1280 && ackAge >= 1120)
-        }
-        // A gateway can echo a request up to one send interval old. Allow
-        // one heartbeat plus 300 ms variation after actual ACK receipt.
-        // Cap the hold by send age so a late ACK cannot hide an uplink cut.
-        if (fast && activeAge < 1610 && ackAge in 0 until 1300L) return false
+
+    // Positive values are time left to wait. A new ACK replaces the deadline.
+    fun remaining(activeAge: Long, fast: Boolean, lossPermille: Long,
+                  jitterMs: Long, ackAge: Long, steady: Boolean, window: Long = 0): Long {
+        if (activeAge < 0) return Long.MAX_VALUE
         val grace = (jitterMs.coerceIn(0, 160) + lossPermille.coerceIn(0, 160) - 30).coerceIn(0, 160)
-        return activeAge >= (if (fast) 1450L else 2800L) + grace
+        if (!fast) return 2800 + grace - activeAge
+        if (ackAge < 0) return 1450 + grace - activeAge
+
+        // Five consecutive stable intervals and a gap-free receive window.
+        // Wait one gateway period plus twice the 40 ms stability tolerance.
+        // Bound delayed replies by request age even after a one-way cut.
+        if (steady && lossPermille == 0L && jitterMs in 0L..10L) {
+            return minOf(1340 - activeAge, 1080 - ackAge)
+        }
+        // One disturbed interval resets the consecutive count. Keep a
+        // separate allowance when the longer history is still quiet.
+        val tolerance = when {
+            window >= 8 -> 15L
+            window >= 5 -> 10L
+            window >= 4 -> 4L
+            else -> -1L
+        }
+        if (lossPermille == 0L && jitterMs in 0L..tolerance) {
+            return minOf(1370 - activeAge, 1130 - ackAge)
+        }
+        // On uncertain paths tolerate 450 ms of arrival variation. Bound
+        // that hold at one period plus three 250 ms send intervals.
+        return minOf(1750 - activeAge, 1450 - ackAge)
     }
+
+    fun pollMs(fast: Boolean, remaining: Long = Long.MAX_VALUE): Int {
+        if (!fast) return 750
+        // If already overdue but the spare is stale, avoid a busy loop.
+        return if (remaining in 1..99) remaining.toInt() else 100
+    }
+
+    fun promote(remaining: Long, spareAge: Long) = remaining <= 0 && healthy(spareAge)
 }

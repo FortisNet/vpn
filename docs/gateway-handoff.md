@@ -38,21 +38,30 @@ restart on a new association and use the existing status channel.
   upstream packet loss or application latency. No payload inspection or
   extra packets are needed for measurement.
 
-Android normally adds a grace period to both active and idle thresholds. It adds
-the jitter in milliseconds and one millisecond per part per thousand lost,
-caps each contribution at 160 ms, subtracts a 30 ms noise allowance and
-clamps the result to 0–160 ms. Missing measurements contribute zero.
-On Android a second clock tracks receipt of advancing acknowledgements.
-Repeated acknowledgements cannot refresh it. During active traffic, the
-controller waits at least 1,300 ms after receipt unless the acknowledged
-request is already 1,610 ms old. The cap limits the effect of a reply
-that was in flight when the uplink failed.
+Android times both the acknowledged request and the arrival of its reply.
+Only advancing acknowledgements refresh the clocks. The first deadline
+reached makes the owner eligible for replacement. Every automatic switch
+still requires fresh progress on a verified spare within 1,200 ms.
 
-A stable path uses a shorter wait. It requires five consecutive heartbeat
-intervals within 40 ms of one second, smoothed jitter at most 40 ms and no
-sequence holes in the current window. Android then requires 1,280 ms of
-request age and 1,120 ms of receipt age, or 1,400 ms of request age alone.
-The idle policy is unchanged.
+| Active path | Time from acknowledged send | Time from reply |
+| --- | ---: | ---: |
+| Five consecutive intervals within 40 ms of one second, jitter ≤10 ms and no loss | 1,340 ms | 1,080 ms |
+| Other quiet history with no loss | 1,370 ms | 1,130 ms |
+| Uncertain or noisy history | 1,750 ms | 1,450 ms |
+
+Quiet history requires at least four control positions with jitter ≤4 ms,
+five with jitter ≤10 ms or eight with jitter ≤15 ms. This permits a brief
+disturbance without treating a single good reply as evidence of stability.
+On noisy paths a reply can arrive 450 ms later than the previous one relative
+to its one-second schedule. The send deadline bounds the effect of a delayed
+reply arriving after an uplink cut. A fresh ACK replaces the pending deadline.
+The controller shortens the last 100 ms poll to check on time. An overdue
+owner with a stale spare returns to regular polling.
+
+Idle polling remains at 750 ms. Idle timeout is 2,800 ms plus a grace period.
+If the receipt clock is unavailable during activity the fallback is 1,450 ms
+plus that grace period. Add jitter in ms and loss in parts per thousand,
+each clipped to 0–160, subtract 30 and clamp to 0–160 ms.
 
 Apple adjusts the challenge frequency within the same response window.
 Neither policy relaxes the standby freshness check.
@@ -349,3 +358,58 @@ checks passed and the VPN handle remained 103. Real London trials used
 primary-only outages with a verified spare. The high jitter was simulated
 separately. Four successful HTTPS recoveries with an 11 ms minimum margin
 do not establish a two-second guarantee on physical devices.
+
+## Android extreme jitter and London retest, 17 December 2026
+
+The final controller evaluates the two deadlines above. It uses the active
+association's existing heartbeat window. Measuring its size requires no
+additional gateway traffic. The previous policy is frozen in the Android
+unit test for paired comparisons. Run from the Flutter checkout with
+`(cd android && ./gradlew :app:testDebugUnitTest)`. The XML report for
+`StandbyPolicyTest` contains the per-seed results.
+
+Each trace covers one simulated minute with a healthy primary and a
+verified spare whose acknowledgement age is 500 ms. The model sends
+controls every 250 ms and gateways reply once per second. It adds uniform
+delay to each reply. A trace counts once if a decision to promote occurs.
+The previous controller polls every 100 ms. The revised controller can
+shorten the final poll. These are deterministic regression tests, including
+traces used for tuning. They do not model all radio or scheduler behavior.
+
+| Delivery delay | First seed in each set of 1,000 | Previous | Revised |
+| --- | --- | ---: | ---: |
+| 40–339 ms | 8101, 21101, 41101, 81101, 101101 | 3 / 5,000 | 4 / 5,000 |
+| 40–489 ms | 31101, 51101, 71101, 91101 | 1,881 / 4,000 | 1 / 4,000 |
+| 40–589 ms | 61101 | 865 / 1,000 | 751 / 1,000 |
+
+Seeds starting at 41101 and above randomize the poll offset. In the
+last two additional sets, 91101 gave 479 versus 1 and 101101 gave 1
+versus 1. A 450 ms allowance covers the middle range by construction.
+The widest range still often exceeds it. Increasing timeouts further
+would leave less time for application recovery. The hard-cut simulation
+varied the final reply delay from 0 to 600 ms and poll offsets from 0
+to 99 ms. Maximum decision times were 1,340 ms for stable paths and
+1,750 ms for uncertain paths, assuming an available spare.
+
+### Live Android emulator
+
+Earlier development trials included two HTTPS recovery measurements
+above two seconds (2.247 and 2.206 s). After revising the quiet-path
+criteria and removing temporary timing diagnostics, the final debug
+build completed six consecutive primary-only outages. The temporary
+rule affected only the test account's assigned UDP port. Times are
+host-side upper bounds from before installing the drop rule to reading
+a successful HTTPS result with the expected new public IP.
+
+| Direction | First | Second | Third |
+| --- | ---: | ---: | ---: |
+| London 01 to London 02 | 1.550 s | 1.528 s | 1.498 s |
+| London 02 to London 01 | 1.506 s | 1.573 s | 1.897 s |
+
+Median verified recovery was 1.539 s. The promotion log appeared
+1.099–1.343 s after the device timestamp before each outage. DNS checks
+passed, network handle 107 stayed active and both gateways acknowledged
+revocation. These London trials used natural network conditions. Extreme
+jitter was simulated separately. The slowest trial left 103 ms of margin.
+The results do not guarantee a particular recovery time on a physical
+phone, during a shared outage or with a stale standby.

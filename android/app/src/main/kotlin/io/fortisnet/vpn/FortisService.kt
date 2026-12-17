@@ -423,12 +423,12 @@ class FortisService : VpnService() {
                         } finally { Os.close(remote) }
                     }
                     try {
-                      var observedFast = true
+                      var nextPoll = StandbyPolicy.pollMs(true)
                       while (signal != null && session == generation) {
                         val watch = mutableListOf(pollInput(owner.fileDescriptor), pollInput(signal.fileDescriptor))
                         spare?.let { watch.add(pollInput(it.channel.fileDescriptor)) }
                         val wait = when {
-                            spare != null -> StandbyPolicy.pollMs(observedFast)
+                            spare != null -> nextPoll
                             target.reserve == null -> -1
                             else -> (armAt - SystemClock.elapsedRealtime()).coerceIn(0, 30000).toInt()
                         }
@@ -452,6 +452,7 @@ class FortisService : VpnService() {
                                         target.reserve?.invoke()?.let {
                                             spare = admit(it, null)
                                             arm(owningID, true)
+                                            nextPoll = StandbyPolicy.pollMs(true)
                                         }
                                     } catch (e: Exception) {
                                         android.util.Log.w("FortisWire", "Standby unavailable: ${e.javaClass.simpleName}")
@@ -463,8 +464,10 @@ class FortisService : VpnService() {
                             }
                             val sample = traffic(owningID) ?: continue
                             val fast = sample[3] != 0L
-                            observedFast = fast
-                            if (!StandbyPolicy.promote(sample[2], age(checkNotNull(spare).id), fast, sample[4], sample[5], sample[6], sample[7] != 0L)) continue
+                            val remaining = StandbyPolicy.remaining(
+                                sample[2], fast, sample[4], sample[5], sample[6], sample[7] != 0L, sample[8])
+                            nextPoll = StandbyPolicy.pollMs(fast, remaining)
+                            if (!StandbyPolicy.promote(remaining, age(checkNotNull(spare).id))) continue
                         }
                         var retiring = false
                         var replacement: ParcelFileDescriptor? = null
