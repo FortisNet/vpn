@@ -361,11 +361,17 @@ void main() {
       );
       final fake = FakeWorker()..reply = 'connected ${one.ip}';
       var exit = one.ip;
+      var reads = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: DiscoveryDashboard(
             tunnel: fake,
-            fetch: () async => DirectorySnapshot(exit, [one, backup]),
+            verify: (ip) async =>
+                ip == exit ? ExitEvidence.matched : ExitEvidence.mismatch,
+            fetch: () async {
+              reads++;
+              return DirectorySnapshot(exit, [one, backup]);
+            },
           ),
         ),
       );
@@ -383,7 +389,9 @@ void main() {
         findsOneWidget,
       );
       exit = backup.ip;
+      final before = reads;
       await tester.pump(const Duration(minutes: 2));
+      expect(reads, before);
       await tester.pumpAndSettle();
       expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
       expect(fake.peer, isNull);

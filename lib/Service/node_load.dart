@@ -81,3 +81,66 @@ VpnNode? directoryMarker(RegisteredNode s) {
     latencyMs: 0,
   );
 }
+
+/// Refresh just the requested group. Other groups remain browsable but
+/// must pass a new live profile check before a user can connect.
+Future<DirectorySnapshot> directoryView(
+  Future<DirectorySnapshot> Function() fetch,
+  List<RegisteredNode> previous, {
+  String? country,
+  String? gateway,
+}) async {
+  if (fetch != fetchDirectory || (country == null && gateway == null)) {
+    return fetch();
+  }
+  final local = previous.where((n) => n.ip == gateway).firstOrNull;
+  String path;
+  if (country != null) {
+    final region = previous
+        .where((n) => n.country == country)
+        .firstOrNull
+        ?.location
+        .split(',')
+        .last
+        .trim();
+    final code = region == 'UK' ? 'GB' : region;
+    if (code == null || !RegExp(r'^[A-Z]{2}$').hasMatch(code)) {
+      if (gateway == null) return fetch();
+      throw const FormatException('Unknown group');
+    }
+    path = '/api/nodes/$code';
+  } else {
+    path = '/api/nodes/near/$gateway';
+  }
+  final result = await fetchScope(path);
+  return mergeScope(
+    previous,
+    result,
+    country: country,
+    location: local?.location,
+  );
+}
+
+DirectorySnapshot mergeScope(
+  List<RegisteredNode> previous,
+  DirectorySnapshot result, {
+  String? country,
+  String? location,
+}) {
+  final ids = result.nodes.map((n) => n.id).toSet();
+  final ips = result.nodes.map((n) => n.ip).toSet();
+  final nodes = [
+    ...result.nodes,
+    for (final n in previous)
+      if ((country != null ? n.country != country : n.location != location) &&
+          !ids.contains(n.id) &&
+          !ips.contains(n.ip))
+        n.savedCopy,
+  ];
+  nodes.sort((a, b) => a.id.compareTo(b.id));
+  return DirectorySnapshot(
+    result.clientIp,
+    nodes,
+    profileUnavailable: result.profileUnavailable,
+  );
+}

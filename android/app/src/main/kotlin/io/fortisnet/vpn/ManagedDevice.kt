@@ -203,7 +203,7 @@ internal class ManagedDevice(private val context: Context) {
 
     fun best(profile: ManagedProfile, failed: Set<String>): String? {
         val location = profile.location ?: return null
-        val connection = open(URL("https://${AppInvite.host}/api/nodes"), true)
+        val connection = open(URL("https://${AppInvite.host}/api/nodes/near/${profile.gateway}"), true)
         try {
             connection.apply {
                 instanceFollowRedirects = false

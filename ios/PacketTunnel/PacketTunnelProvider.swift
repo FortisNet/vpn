@@ -188,7 +188,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       let path = self.pathRevision
       let association = owner.association
       Task { [weak self] in
-        let listing = try? await GatewayDirectory.read()
+        let listing = try? await GatewayDirectory.read(near: primary)
         guard let self else { return }
         self.queue.async {
           guard self.session?.association == association, self.armRevision == revision,
@@ -375,7 +375,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     let allowed = Set(backups.keys).union([profile.gateway])
     let epoch = generation
     refresh = Task { [weak self] in
-      let listing = try? await GatewayDirectory.read()
+      let listing = try? await GatewayDirectory.read(near: profile.gateway)
       guard let self else { return }
       self.queue.async {
         guard self.generation == epoch, self.profileID == id else { return }

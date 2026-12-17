@@ -225,8 +225,8 @@ struct GatewayDirectory: Decodable {
     }?.ipv4
   }
 
-  static func read() async throws -> GatewayDirectory {
-    let url = URL(string: "https://vpn.fortisnet.io/api/nodes")!
+  static func read(near gateway: String) async throws -> GatewayDirectory {
+    guard gateway.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }), let url = URL(string: "https://vpn.fortisnet.io/api/nodes/near/\(gateway)") else { throw WireError.transport }
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.urlCache = nil

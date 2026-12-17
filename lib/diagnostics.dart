@@ -95,6 +95,7 @@ class Diagnostics extends ChangeNotifier {
     });
   }
 
+  Trace exitIp() => Trace._(this, 'GET vpn /api/ip');
   Trace directory() => Trace._(this, 'GET vpn /api/nodes');
   Trace probe() => Trace._(this, 'HEAD example.com');
   Trace _native(String method) => Trace._(

@@ -514,6 +514,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     return MobileDashboard(
       key: ValueKey(managed),
       tablet: TabletVpn(
+        degraded: history.degraded,
         connect: (ip) => refresh('connect', gateway: ip),
         gateway: gatewayIP,
         switchTo: managed ? switchExit : null,

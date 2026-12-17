@@ -4,7 +4,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-const directoryRefreshInterval = Duration(minutes: 2);
+import 'package:path_provider/path_provider.dart';
+part 'directory_cache.dart';
+
+const directoryRefreshInterval = Duration(minutes: 5);
 
 class RegisteredNode {
   final String id;
@@ -17,6 +20,21 @@ class RegisteredNode {
   final bool sustainedLoad;
   final int? availableSlots;
   final int? gatewayCost;
+  final bool saved;
+  RegisteredNode get savedCopy => RegisteredNode(
+    id,
+    location,
+    ip,
+    90,
+    false,
+    false,
+    null,
+    false,
+    null,
+    null,
+    true,
+  );
+  bool get canRecheck => saved || vpnReady;
 
   // The directory has verified probe history. Older directories expose
   // only CPU and free slots on the 32-slot profile.
@@ -39,6 +57,7 @@ class RegisteredNode {
     this.sustainedLoad = false,
     this.availableSlots,
     this.gatewayCost,
+    this.saved = false,
   ]);
 }
 
@@ -166,7 +185,7 @@ enum ExitEvidence { matched, mismatch, unavailable }
 
 Future<ExitEvidence> verifyExit(
   String? peer, {
-  Future<DirectorySnapshot> Function() read = _readDirectory,
+  Future<DirectorySnapshot> Function() read = _readIp,
 }) async {
   if (peer == null) return ExitEvidence.unavailable;
   try {
@@ -203,7 +222,15 @@ Future<DirectorySnapshot> readDirectoryWithRetry(
 }
 
 Future<DirectorySnapshot> fetchDirectory() async {
-  final snapshot = await readDirectoryWithRetry(_readDirectory);
+  final snapshot = await fetchScope('/api/nodes');
+  unawaited(_saveDirectory(snapshot.nodes));
+  return snapshot;
+}
+
+Future<DirectorySnapshot> fetchScope(String path) async {
+  final snapshot = await readDirectoryWithRetry(
+    (timeout) => _readDirectory(path, timeout),
+  );
   final platform = Platform.operatingSystem;
   if (!const {'android', 'ios', 'macos'}.contains(platform)) return snapshot;
   try {
@@ -218,20 +245,35 @@ Future<DirectorySnapshot> fetchDirectory() async {
   }
 }
 
-Future<DirectorySnapshot> _readDirectory([
+Future<DirectorySnapshot> _readIp() => _readDirectory('/api/ip');
+Future<DirectorySnapshot> _readDirectory(
+  String path, [
   Duration timeout = const Duration(seconds: 8),
 ]) async {
-  final trace = diagnostics.directory();
+  final ipOnly = path == '/api/ip';
+  final trace = ipOnly ? diagnostics.exitIp() : diagnostics.directory();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     Future<DirectorySnapshot> read() async {
-      final request = await client.getUrl(
-        Uri.https('vpn.fortisnet.io', '/api/nodes'),
-      );
+      final request = await client.getUrl(Uri.https('vpn.fortisnet.io', path));
       request.followRedirects = false;
+      if (!ipOnly) {
+        request.headers.set('X-Fortis-Listing', '1');
+        final tag = _validators.tag(path);
+        if (tag != null) request.headers.set('If-None-Match', tag);
+      }
       request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache, no-store');
       final response = await request.close();
       trace.status = response.statusCode;
+      if (!ipOnly && response.statusCode == 304) {
+        return _validators.revalidate(
+          path,
+          response.headers.value('etag'),
+          response.headers.value('x-fortis-time'),
+          response.headers.value('x-fortis-ip'),
+          _now,
+        );
+      }
       if (response.statusCode == 403) throw DirectoryRestricted();
       if (const {502, 503, 504}.contains(response.statusCode) &&
           response.headers.value(HttpHeaders.retryAfterHeader) == null) {
@@ -248,10 +290,20 @@ Future<DirectorySnapshot> _readDirectory([
         }
         bytes.addAll(chunk);
       }
-      return DirectorySnapshot.parse(
-        utf8.decode(bytes),
-        now: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      final body = utf8.decode(bytes);
+      final snapshot = DirectorySnapshot.parse(
+        ipOnly
+            ? jsonEncode({
+                ...jsonDecode(body) as Map<String, dynamic>,
+                'nodes': [],
+              })
+            : body,
+        now: _now,
       );
+      if (!ipOnly) {
+        _validators.remember(path, response.headers.value('etag'), body);
+      }
+      return snapshot;
     }
 
     final listing = await read().timeout(timeout);

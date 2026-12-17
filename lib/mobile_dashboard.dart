@@ -104,6 +104,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   TabletVpn? get vpn => widget.tablet ?? widget.phone;
 
   bool recheck = false;
+  final gate = DirectoryRefreshGate();
+  bool received = false;
+  Future<void> restore() async {
+    final saved = await cachedDirectory();
+    if (!mounted || received || servers.isNotEmpty || saved.isEmpty || fresh) {
+      return;
+    }
+    setState(() {
+      servers = saved;
+      recheck = true;
+      note = 'Saved list · Connect checks availability';
+    });
+  }
 
   Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
     if (!AccountGate.allowConnection(context)) return;
@@ -123,7 +136,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       return;
     }
     final before = epoch;
-    await refresh(background: true);
+    await refresh(background: true, country: country);
     if (!mounted ||
         !foreground ||
         epoch != before + 1 ||
@@ -174,8 +187,11 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     polling = Timer.periodic(directoryRefreshInterval, (_) {
-      if (foreground) unawaited(refresh(background: true));
+      if (foreground && vpn?.active != true && vpn?.busy != true) {
+        unawaited(refresh(background: true));
+      }
     });
+    if (widget.fetch == fetchDirectory) unawaited(restore());
     unawaited(refresh());
   }
 
@@ -183,7 +199,15 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   void didUpdateWidget(ServerAtlas oldWidget) {
     super.didUpdateWidget(oldWidget);
     final old = oldWidget.tablet ?? oldWidget.phone;
-    if (old?.gateway == vpn?.gateway && old?.active == vpn?.active) return;
+    if (old?.gateway == vpn?.gateway && old?.active == vpn?.active) {
+      if (foreground &&
+          vpn?.active == true &&
+          gate.update(vpn?.degraded == true)) {
+        unawaited(refresh(background: true));
+      }
+      return;
+    }
+    gate.update(false);
     epoch++;
     loading = fresh = recheck = false;
     expiry?.cancel();
@@ -214,7 +238,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> refresh({bool background = false}) async {
+  Future<void> refresh({bool background = false, String? country}) async {
     if (loading || !foreground) return;
     final request = ++epoch;
     setState(() {
@@ -227,17 +251,34 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       note = null;
     });
     try {
-      final result = await widget.fetch();
+      if (vpn?.active == true &&
+          vpn?.gateway == null &&
+          country == null &&
+          widget.fetch == fetchDirectory) {
+        return;
+      }
+      final result = await directoryView(
+        widget.fetch,
+        servers,
+        country: country,
+        gateway: vpn?.active == true ? vpn?.gateway : null,
+      );
       if (!mounted || request != epoch) return;
       expiry?.cancel();
       if (widget.tablet != null) clientIp = result.clientIp;
+      received = true;
       servers = result.nodes;
       selected =
           servers.where((s) => s.ip == vpn?.gateway).firstOrNull?.id ??
           servers.where((s) => s.id == selected).firstOrNull?.id ??
           servers.firstOrNull?.id;
-      fresh = servers.isNotEmpty;
-      note = fresh ? null : 'No VPN servers are currently available.';
+      fresh = servers.any((s) => !s.saved);
+      recheck = servers.any((s) => s.saved);
+      note = fresh
+          ? null
+          : servers.isEmpty
+          ? 'No VPN servers are currently available.'
+          : 'No current gateways in this group.';
       if (fresh) scheduleExpiry(0);
     } on DirectoryRestricted {
       if (request == epoch) note = 'Restricted directory';
@@ -248,7 +289,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         setState(() {
           if (note != null) {
             if (servers.isNotEmpty) note = '$note · Saved list';
-            recheck = fresh = false;
+            fresh = false;
+            recheck = servers.any((n) => n.saved);
             clientIp = null;
             expiry?.cancel();
           }
@@ -260,43 +302,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
 
   // Each heartbeat has its own deadline. One stale node must not disable the others.
   void scheduleExpiry(int elapsed) {
-    final next = servers
-        .expand(
-          (s) => [
-            s.lifetime - s.age,
-            if (s.cpuPercent != null && s.age + elapsed < 30) 30 - s.age,
-          ],
-        )
-        .reduce((a, b) => a < b ? a : b);
+    final next = nextDirectoryExpiry(servers, elapsed);
+    if (next == null) return;
     expiry = Timer(Duration(seconds: next - elapsed), () {
       if (!mounted) return;
       setState(() {
-        final remaining = servers
-            .where((s) => s.lifetime - s.age > next)
-            .toList();
-        if (remaining.isEmpty) {
-          fresh = false;
-          clientIp = null;
-          recheck = true;
-          note = 'Saved list · Connect checks availability';
-        } else {
-          servers = [
-            for (final s in remaining)
-              if (s.age + next >= 30 && s.cpuPercent != null)
-                RegisteredNode(
-                  s.id,
-                  s.location,
-                  s.ip,
-                  s.age,
-                  s.vpnReady,
-                  s.probeEnabled,
-                )
-              else
-                s,
-          ];
-          if (!servers.any((s) => s.id == selected)) {
-            selected = servers.first.id;
+        servers = expireDirectory(servers, next);
+        recheck = servers.any((n) => n.saved);
+        fresh = servers.any((n) => !n.saved);
+        if (!fresh) {
+          if (vpn?.active != true) {
+            note = 'Saved list · Connect checks availability';
           }
+        } else {
           scheduleExpiry(next);
         }
       });
@@ -320,6 +338,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         clientIp: AccountGate.hideIp(context) ? null : clientIp,
         note: loading && servers.isEmpty ? 'Fetching servers…' : note,
         fresh: fresh,
+        expandCountry: (c) => unawaited(refresh(background: true, country: c)),
         refresh: loading ? null : refresh,
       );
     }
@@ -407,13 +426,13 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 if (!collapsed.add(group.key)) collapsed.remove(group.key);
               });
               if (!collapsed.contains(group.key)) {
-                unawaited(refresh(background: true));
+                unawaited(refresh(background: true, country: group.key));
               }
             },
             onConnect:
                 !loading &&
                     (fresh || recheck) &&
-                    group.value.any((s) => s.vpnReady) &&
+                    group.value.any((s) => s.canRecheck) &&
                     vpn?.active == false &&
                     vpn?.busy == false
                 ? () => connectCountry(group.key)
@@ -452,7 +471,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                     trailing:
                         vpn != null &&
                             !vpn!.active &&
-                            s.vpnReady &&
+                            s.canRecheck &&
                             (fresh || recheck)
                         ? TextButton(
                             onPressed: loading || vpn!.busy
@@ -469,7 +488,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                             child: const Text('Switch'),
                           )
                         : Text(
-                            !fresh
+                            !fresh || s.saved
                                 ? 'Saved'
                                 : s.vpnReady
                                 ? 'Listed'

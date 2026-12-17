@@ -319,6 +319,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => MobileDashboard(
     tablet: TabletVpn(
+      degraded: history.degraded,
       connect: (ip) => run('connect', gateway: ip),
       gateway: gatewayIP,
       switching: switching,

@@ -13,12 +13,17 @@ class TrafficHistory {
   double? cpuPercent;
   String packetLoss = '—', jitter = '—';
 
+  bool degraded = false;
   void _quality(String? tag) {
+    degraded = false;
     packetLoss = jitter = '—';
     final values = tag?.split(':');
     if (values == null || values.length != 3) return;
     final loss = int.tryParse(values[1]);
     final ms = int.tryParse(values[2]);
+    degraded =
+        (loss != null && loss >= 50 && loss <= 1000) ||
+        (ms != null && ms >= 80 && ms <= 5000);
     if (loss != null && loss >= 0 && loss <= 1000) {
       packetLoss = '${(loss / 10).toStringAsFixed(1)}%';
     }

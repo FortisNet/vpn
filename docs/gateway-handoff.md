@@ -229,7 +229,7 @@ The test selects a packet channel in the harness. It does not change OS routes, 
 
 * [Packet benchmark](packet-benchmark.md) covers 240 timed samples. Four remains the production cap. The Apple packet reader now reuses a serial-queue scratch buffer and copies accepted packets before handing them to the OS.
 * Android managed sessions on API 29 and later use the local non-VPN link MTU at startup where available. The client reserves 80 bytes and clamps the inner value to 1280–1420. Unknown links keep 1420. This is a local hint only. Full path probing, black-hole recovery and authenticated size negotiation remain open.
-* Native status events trigger reconciliation. The Android managed foreground timer falls back to 15 seconds when idle and two seconds when active. The instrumented lab keeps 500 ms. Mac status normally reconciles every 30 seconds disconnected and five seconds connected. The node directory still refreshes every two minutes and on explicit selection.
+* Native status events trigger reconciliation. The Android managed foreground timer falls back to 15 seconds when idle and two seconds when active. The instrumented lab keeps 500 ms. Mac status normally reconciles every 30 seconds disconnected and five seconds connected. The foreground directory refreshes every five minutes while disconnected. Connected clients recheck only relevant groups on demand.
 * The directory flags sustained CPU pressure after three consecutive signed readings of 85% or higher. Two at 70% or lower clear it. A missing reading or a gap of at least 30 seconds resets history. Selection favors unflagged peers with fresh CPU samples. Healthy tunnels stay in place. Available slots and monitor measurements contribute to the ranking below. Client-specific RTT and loss remain separate measurements.
 
 ## Weighted selection
@@ -608,3 +608,114 @@ logs appeared 1.072–1.252 s after the pre-cut device timestamps. Network
 handle 103 persisted. DNS passed, the standby rearmed and both gateways
 acknowledged revocation. The six final cuts did not inject the simulated
 delays. Physical mobile performance under those delays remains unverified.
+
+## Location-scoped directory and exit verification, 17 December 2026
+
+The [shared Flutter cache](../lib/Service/directory_cache.dart) stores
+a gateway ID, location and public gateway IPv4 for up to 24 hours in
+the application cache directory. The OS may evict the file. The list
+is bounded to 256 entries and 64 KiB. Cached rows have no live load,
+availability, client IP or access grant. Connect rechecks a saved row
+against the live directory and native device profile. A successful
+empty global response replaces the saved list.
+
+| Event | Network work |
+| --- | --- |
+| Cold start while disconnected | Show saved hints and request the current list |
+| Disconnected in foreground | Refresh every five minutes and on resume |
+| Healthy connected session | No periodic global listing. Verify public IP independently via GET /api/ip |
+| First report of ≥5% control loss or ≥80 ms jitter | Refresh the active location, with a 30-second cooldown and no repeats while continuously degraded |
+| Country expansion or selection | Recheck that country. Other groups remain saved |
+| Preparing a replacement or recovering without a spare | Native Android and Apple clients look up the configured primary location via /api/nodes/near/{ipv4} |
+| Promoting a verified spare | No directory fetch required to promote |
+| Disconnect completes | Refresh the whole list. macOS allows a transient DNS retry |
+
+The signed profile still constrains automatic recovery to the same
+location, which can be narrower than a country. A Warsaw user can
+browse Germany explicitly. A healthy Warsaw tunnel never needs a
+periodic German listing. No geography was fabricated for these tests.
+Only London was available for live failover. Other groups were covered
+by automated fixtures.
+
+The directory recomputes eligibility on every request. A background
+pass also reconciles every 20 seconds. London monitors already collect
+health more frequently. Conditional responses include current server
+time and source IP. The in-memory validators cover each listing
+including signed heartbeat times. A 304 saves the response body only
+while the representation stays unchanged. In a live sample the
+two-entry directory body was 437 bytes, one health record was 256
+bytes, the IP response was 64 bytes and the 304 body was empty.
+These sizes exclude HTTP, TLS and packet overhead.
+
+### London regression test
+
+The Android Flutter debug APK used an enrolled temporary device, a
+verified standby and the updated directory. The fault injector dropped
+only the test slot's UDP traffic on the active gateway. Before each cut
+the second app checked HTTPS exit and DNS. The clock starts before rule
+installation and ends when the host reads the independent HTTPS result
+containing the new public IPv4. This includes Android launch, retries,
+TLS and instrumentation overhead. The final exit and DNS were checked
+again after the sixth cut.
+
+| Direction | Trial 1 | Trial 2 | Trial 3 |
+| --- | ---: | ---: | ---: |
+| 138.68.172.190 → 157.245.44.97 | 1.577 s | 1.817 s | 1.586 s |
+| 157.245.44.97 → 138.68.172.190 | 1.548 s | 1.612 s | 1.542 s |
+
+The median was 1.582 s versus 1.515 s in the earlier six-cut run.
+The maximum rose from 1.582 s to 1.817 s. All six trials finished
+below two seconds. Promotion log timestamps fell 1.140–1.253 s after
+the corresponding pre-cut device timestamps. The VPN network handle
+remained 103 and the standby rearmed. Six natural-network trials cannot
+establish a tail latency guarantee or attribute the difference to caching.
+
+### Android resource comparison
+
+The previous APK came from ac15913. Both builds used the same ARM64
+Flutter debug emulator, service identity, London 01 owner, London 02
+standby and updated API. Each foreground window began a few seconds
+after standby verification. We left the connected dashboard open,
+without a user download or forced outage. Android still transmitted
+tunnel controls and performed exit checks. This measures connected
+overhead, not maximum tunnel throughput.
+
+Read process user and system ticks from /proc/PID/stat at 100 Hz.
+Divide CPU seconds by elapsed seconds for average use of one core.
+Force a netstats poll at both boundaries and subtract the VPN UID's
+foreground tag-zero receive plus transmit bytes. Keep the Wi-Fi and
+virtual VPN accounting separate because they overlap. Android's
+attribution may include forwarded system traffic. Two short pairs
+cannot isolate the effect of caching from scheduling, retries and
+other network variation.
+
+The independent probe retained foreground focus after the final cut.
+We excluded that subsequent background window from the comparison.
+Android activity logs confirmed the focus change. Both measured pairs
+use the original build first and a fresh launch of the new build second.
+The extra overlapping samples used to align standby start times are
+not independent observations.
+
+| Foreground run | Seconds | Wi-Fi bytes | VPN interface bytes | Process CPU seconds | BatteryStats UID delta (modelled mAh) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous 1 | 125 | 103,294 | 35,445 | 3.59 | 0.00102 |
+| Scoped 1 | 125 | 88,025 | 25,451 | 3.06 | 0.00153 |
+| Previous 2 | 125 | 94,992 | 35,143 | 4.32 | 0.02136 |
+| Scoped 2 | 125 | 72,124 | 25,235 | 3.47 | 0.00680 |
+
+Across 250 seconds per build, Wi-Fi traffic fell from 198,286 to
+160,149 bytes (19.2%). VPN interface traffic fell from 70,588 to
+50,686 bytes (28.2%). Process CPU time fell from 7.91 to 6.53 seconds
+(17.4%), or 3.16% to 2.61% of a single core.
+
+Battery savings remain unknown. The first pair's modelled value rose
+and the second pair's fell. The emulator assigns zero current to Wi-Fi
+transmit and receive. Its screen attribution advanced by 0.0199 mAh
+during one 125-second window and zero during another. The simulated
+charge counter provides no physical discharge measurement. Repeat on an
+unplugged handset with a fixed screen brightness, controlled traffic,
+alternating build order and longer windows before making a battery claim.
+
+An offline Android cold launch with no default network showed both
+London addresses and marked CPU unavailable. Both gateways acknowledged
+the temporary credential revocation. No test firewall rules remained.
