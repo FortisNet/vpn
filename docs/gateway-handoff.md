@@ -1,5 +1,7 @@
 # FortisWire gateway switching and recovery
 
+Start with the [connection walkthrough and diagrams](connection-flow.md). The dated experiments below include earlier timing policies.
+
 **Decision for the first release.** Use one OS tunnel with one active packet owner. Managed Android, iOS and macOS devices with exactly two gateways can keep one verified standby. Other clients open a candidate on demand. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
 
 ## Adaptive standby on Android, iOS and macOS
@@ -79,7 +81,7 @@ If the receipt clock is unavailable during activity the fallback is 1,450 ms
 plus that grace period. Add jitter in ms and loss in parts per thousand,
 each clipped to 0–160, subtract 30 and clamp to 0–160 ms.
 
-Apple adjusts the challenge frequency within the same response window.
+Apple adjusts both challenge frequency and the response window according to path quality.
 Neither policy relaxes the standby freshness check.
 
 ## Android warm standby
@@ -88,7 +90,8 @@ The Android service starts with the requested exit. After 750 ms it checks the
 weighted directory for another ready member of the same location and signed
 two-gateway profile. The account service must approve both addresses in a
 device-signed lease v2. A failed standby admission leaves the active exit
-running and retries after 15 seconds. Ordinary single-gateway clients continue
+running. Retry normally takes 15 seconds. The first failed rebuild after
+a promotion gets one earlier retry after 3.5 seconds. Ordinary single-gateway clients continue
 to use v1. The primary choice is not a command to switch whenever costs change.
 
 The standby proves its pin, assignment and public exit through an isolated
@@ -99,7 +102,7 @@ promotion fails the controller must join the failed reader before resuming
 the original one. A lost gateway cannot guarantee continuity of existing
 TCP flows across the change of public IP.
 
-During the fast window, the Android owner sends controls every 125 ms. The gateway still sends
+During the fast window, the Android owner normally sends controls every 125 ms, with the adaptive exceptions described above. The gateway still sends
 about one heartbeat per second. The client tracks the monotonic send time
 of the most recently acknowledged control. Hearing a heartbeat with an
 unchanged acknowledgement does not prove the outbound path works. The

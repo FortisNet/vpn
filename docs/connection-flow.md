@@ -1,0 +1,170 @@
+# Fortis VPN connection and recovery guide
+
+This guide follows a managed Flutter connection from the server list to real internet traffic. It describes the client at `4d8a66a`. Start with the diagram, then follow the platform path you are changing. The [measurement log](gateway-handoff.md) includes earlier experiments with different timers.
+
+**One OS tunnel has one packet owner.** The owner reads the device's outbound packets and returns decrypted traffic. A standby has an authenticated connection and a private test socket. Keeping it ready costs an extra association, but avoids starting authentication from scratch when the owner fails.
+
+## From Connect to verified internet access
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Flutter
+    participant D as VPN directory
+    participant A as Account and issuer
+    participant N as Native service or extension
+    participant G as Gateway A
+    participant B as Gateway B
+    User->>UI: Browse saved locations
+    UI->>D: Refresh public listings
+    User->>UI: Connect to a country or node
+    opt Sign-in or activation required
+        UI->>A: Browser pairing and access check
+        N->>A: Device public key and signed challenge
+        A-->>N: Certificate and signed gateway profile
+    end
+    UI->>D: Recheck requested group
+    UI->>N: Request eligible gateway A
+    N->>A: Signed lease request for A
+    N->>G: Authenticate and verify assignment
+    N->>N: Activate OS tunnel and packet owner
+    UI->>UI: Check internet reachability and observed exit
+    opt Eligible two-gateway profile
+        N->>D: Look up peers near A
+        N->>A: Sign lease request covering A and B
+        N->>B: Authenticate on isolated socket
+        B-->>N: Prove expected exit through B
+        N->>N: Park B and monitor A
+    end
+```
+
+This is the logical flow. Pairing and activation can happen before Connect. Internet checks and standby preparation can overlap. The account and issuer are separate services grouped in the diagram. Flutter can close while native recovery continues.
+
+### 1. Discover and select
+
+The globe can load before the network replies. The [disk cache](../lib/Service/directory_cache.dart) stores public node IDs, locations and IPv4 addresses with a version and timestamp. It rejects files over 64 KiB, future timestamps and entries aged 24 hours or more. Restored entries start with readiness disabled. A saved location is useful for browsing and requires a live recheck before connecting.
+
+| Event | Directory work |
+| --- | --- |
+| Disconnected launch, resume or disconnect | Refresh the full list at `GET /api/nodes` on vpn.fortisnet.io. The idle foreground refresh interval is five minutes. |
+| Expand or choose a country | Request `/api/nodes/{code}` when the group is known. Explicit selection can refresh another country. |
+| Active gateway changes or a healthy path becomes degraded | Request `/api/nodes/near/{gatewayIPv4}` for the location. The degradation trigger has a 30-second cooldown and requires a new transition. |
+| Healthy connected session | Suspend periodic full-list refreshes. Native health monitoring, lease work and exit checks continue. |
+
+[Scoped refreshes](../lib/Service/node_load.dart) replace that group and retain unrelated entries as saved. The [mobile dashboard](../lib/mobile_dashboard.dart) uses a request generation to ignore responses that arrive after the connection changes. The [Mac dashboard](../lib/discovery_dashboard.dart) schedules a separate 60-second exit check when connected.
+
+**Country selection and failover use different boundaries.** For example, a country button can compare London and Manchester. A device enrolled for London can recover only to another address pinned for the exact signed London location. Adding a directory entry alone never authorizes a gateway.
+
+1. Flutter filters for ready, unexpired entries. Capacity-aware entries expire after 20 seconds. Legacy Flutter entries have a 90-second lifetime. CPU values expire at 30 seconds.
+2. A sole eligible entry needs no CPU comparison. With several options, country selection considers measured nodes, prefers those without sustained load, then lower cost, younger readings, IP and ID. If none has a usable measurement, select an individual eligible server. Native authorization still applies.
+3. Native recovery checks readiness, signed addresses, location and freshness again. It prefers untried candidates and can reconsider the pool after exhaustion. Native recovery rejects legacy readings aged 30 seconds or more. A reserved device may still use its slot when public capacity is exhausted.
+
+The directory computes `gatewayCost` from verified observations. Lower is better. The [scoring implementation](https://github.com/FortisNet/vpn-page/blob/main/directory/quality.go) assigns up to 3,500 points for probe RTT, 1,500 for probe loss, 2,500 for CPU, 2,000 for occupied slots and 500 for gaps in readiness coverage. Network samples cover the last minute and reliability uses up to ten minutes. These probes describe the monitor's path. The connected device measures its own jitter and loss separately.
+
+When the score is absent, [Flutter](../lib/Service/directory.dart) uses the following conservative estimate for a 32-slot profile. Unknown CPU defaults to 100 and missing free capacity to zero.
+
+```text
+cost = 5500 + 25 × CPU_percent + floor(2000 × (32 − free_slots) / 32)
+```
+
+### 2. Establish identity and access
+
+- **Account** — [Sign in](account.md) through the browser and check the VPN entitlement. A payment restores access through the account service. Payment details stay outside the tunnel handshake.
+- **Device** — The platform signs a one-use challenge. The client verifies the issuer and the binding to its own key before using the enrolled profile. See [Android ManagedDevice](../android/app/src/main/kotlin/io/fortisnet/vpn/ManagedDevice.kt) and [Apple Identity](../ios/Shared/Identity.swift). Never paste a private key, pairing code or session token into a ticket.
+- **Lease** — For account-managed access the device signs a timestamp and nonce with the gateway address for v1. For v2 it binds both primary and standby, in order. The request goes to `/api/lease`. Both gateways must be authorized for the same reservation. A standby does not consume another personal device allowance.
+- **Session** — The native worker authenticates the pinned gateway and checks its slot assignment. A fresh directory response cannot override a pin, revoked key, rejected lease or expired credential.
+
+### 3. Follow a packet
+
+On Android, [FortisService](../android/app/src/main/kotlin/io/fortisnet/vpn/FortisService.kt) owns the VPN lifecycle and grants a worker access to the TUN interface. On Apple, the [shared packet tunnel provider](../ios/PacketTunnel/PacketTunnelProvider.swift) bridges Network Extension packetFlow to the current session's socket. The same provider is built for iOS and macOS.
+
+The [FortisWire worker](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/point_worker.hpp) protects the inner IP packet and sends it over the outer transport. The gateway authenticates and decrypts the record, forwards the inner packet and applies the configured exit routing and NAT. Return traffic follows the reverse path. The Linux gateway can use the [Node OS kernel integration](../README.md#fortisnet-node-os-and-the-linux-kernel). Client status alone cannot establish which gateway data path ran.
+
+Record four separate observations when debugging. A native ready event confirms local setup. The isolated DNS TXT probe asks `whoami.cloudflare` at `1.1.1.1` for the candidate exit. An independent HTTPS request checks the public address seen by an internet service. A separate DNS lookup checks name resolution. A successful DNS lookup alone cannot rule out DNS leaks.
+
+## Switching without two packet readers
+
+```mermaid
+stateDiagram-v2
+    [*] --> ActiveA: A admitted
+    ActiveA --> PreparingB: Eligible spare
+    PreparingB --> ActiveA: Admission fails
+    PreparingB --> ParkedB: B proves its exit
+    ParkedB --> CheckingB: Suspected A failure
+    CheckingB --> ParkedB: A recovers before cutover
+    CheckingB --> ActiveB: Fresh B proof and ownership transfer
+    ActiveB --> PreparingA: Rebuild standby
+    ActiveA --> Recovering: A lost without a usable spare
+    Recovering --> ActiveA: Fresh admission on A
+    Recovering --> ActiveB: Fresh admission on B
+    Recovering --> Blocked: Access denied or retries exhausted
+```
+
+The diagram shows automatic recovery. A healthy owner stays in place when another gateway gets cheaper. A manual switch can start immediately. A standby is available only for an eligible two-gateway profile. A larger signed pool can supply recovery candidates without maintaining an association to every peer.
+
+### Android
+
+1. [StandbyAdmission](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyAdmission.kt) verifies the candidate through a separate socket. The incumbent keeps the TUN. Cancellation, renewal or loss of the incumbent can interrupt admission.
+2. [StandbyPolicy](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyPolicy.kt) compares the ages of the last acknowledged send and the corresponding reply. A delayed reply can acknowledge an old send. Checking both avoids granting a full timeout for that old traffic.
+3. Automatic promotion requires an available underlying network and spare progress at most 1,200 ms old and newer than the owner's progress. The service challenges the spare again and rechecks the owner before proceeding. A manual selection can reuse a verified, fresh spare without that extra automatic challenge.
+4. The service asks A to park with `M`, waits for acknowledgement, then asks B to take the TUN with `T`. It publishes B after acknowledgement. If B fails to take over, the service must stop and join B before sending `U` to resume A. Uncertain ownership requires recovery. These commands are local to the adapter.
+5. Initial preparation waits 750 ms. After promotion the first rebuild waits 250 ms. Its 1,250 ms owner observation window starts when accelerated sampling begins, after directory lookup. It overlaps admission. Initial and subsequent attempts start the guard at verification. The first failed rebuild gets one retry after 3.5 seconds. Further failures use 15 seconds.
+
+### iOS and macOS
+
+1. [ExitHandoff](../ios/Shared/TunnelPolicy.swift) moves through preparing, checking and parked for a reserve. The candidate cannot inject packets into packetFlow. The original session owns both traffic directions and the displayed gateway throughout confirmation.
+2. During active traffic, 1,400 ms of stalled owner progress starts challenges. Five consecutive regular intervals, zero loss and smoothed jitter at most 10 ms qualify for a 300 ms reply window. The usual window is 500 ms. A recent successful owner challenge extends it to 900 ms. See the [exact rules](gateway-handoff.md#apple-warm-standby).
+3. Promotion sends a new exit probe. A prior response cannot satisfy the new challenge. If the owner recovers during automatic confirmation, the reserve can park again. A manual request still requires the final proof.
+4. On success the provider commits the session change on its serial queue and retires A. The existing packetFlow read, routes and DNS stay in place. Standby preparation starts after 750 ms with the same 3.5-second early retry and 15-second backoff.
+
+### Renewal, interruption and disconnect
+
+| Event | Expected behavior |
+| --- | --- |
+| Scheduled session renewal | Prepare a replacement for the same peer. Device certificate replacement is a separate operation. |
+| Both paths offline | Suppress automatic promotion. Keep installed routes during recovery. A restored path can consume a pending retry once. |
+| No eligible spare | Use authenticated recovery. Android transport retry delays grow to 30 seconds. Apple allows four retries after authentication, normally at 1, 2, 4 and 8 seconds. |
+| Credential or access rejection | Investigate entitlement, key binding and issuer trust. Repeating transport retries cannot repair rejected credentials. |
+| User disconnects | Stop recovery and release the OS tunnel. The device reservation can outlive the local connection. See [account controls](account.md). |
+
+Changing public IP can interrupt existing TCP sessions. Preserving the OS interface prevents an intentional route gap during a normal switch. Process death, device sleep, IPv6 and DNS leak behavior require independent testing.
+
+## Diagnose a failed connection
+
+Start with the app's Logs drawer and the exact time of the symptom. Redact identifiers and addresses before sharing exports. Correlate the gateway, device and directory events by timestamp.
+
+| Symptom | First distinction to check |
+| --- | --- |
+| Globe shows a saved node but Connect fails | Check whether a scoped refresh succeeded, whether the entry is fresh and whether the signed profile covers the address. |
+| Build reports no trusted issuer | Check the public issuer pin in the build configuration against the intended environment. Never bypass verification. |
+| Account has access but admission fails | Separate device activation, certificate expiry, slot availability, lease response and pinned handshake. Record the first failing stage. |
+| Connected but exit unverified | Test HTTPS and DNS independently. Compare observed IPv4 with the intended gateway. Check forwarding and NAT if the handshake succeeded. |
+| Gateway lost and traffic blocked | Check the underlying network first. Determine whether a spare was parked, rebuilding or stale. Preserve the installed tunnel during recovery. |
+| Second failure is slower | Measure time from promotion to the next standby verification. A second cut during admission includes the unfinished setup. |
+| Calls reset after a successful switch | Compare public IPs before and after. A working replacement tunnel cannot preserve every existing remote TCP connection. |
+
+## How to verify a change
+
+Run from the Flutter checkout. Keep the sibling FortisWire checkout available for native builds. Use [development setup](../DEVELOPMENT.md) for platform prerequisites.
+
+```sh
+flutter test
+(cd android && ./gradlew :app:testDebugUnitTest)
+# On a Mac with Xcode
+FW_TEST_AEGIS=yes FW_AEGIS_FIRST=yes sh tool/test-ios-wire.sh
+mkdir -p build
+swiftc -O ios/Shared/*.swift tool/ios/StandbySimulation.swift -o build/standby-sim
+build/standby-sim 1101 --adaptive
+build/standby-sim 1101 --mixed
+```
+
+| Change | Check first |
+| --- | --- |
+| Cache, ranking or saved rows | [Cache tests](../test/directory_cache_test.dart), [ranking tests](../test/node_load_test.dart), [mobile dashboard](../test/mobile_dashboard_test.dart) |
+| Android timing or ownership | [Policy tests](../android/app/src/testDebug/kotlin/io/fortisnet/vpn/StandbyPolicyTest.kt), [service](../android/app/src/main/kotlin/io/fortisnet/vpn/FortisService.kt), [transport gate](../android/app/src/main/kotlin/io/fortisnet/vpn/TransportGate.kt) |
+| Apple confirmation or retry | [Runner tests](../ios/RunnerTests/RunnerTests.swift), [simulation](../tool/ios/StandbySimulation.swift), [measurement method](apple-standby-measurements.md) |
+| Worker health or cadence | [Path quality](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/path_quality.hpp), [cadence](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/standby_cadence.hpp). Rebuild native artifacts before retesting. |
+
+For an authorized staging run, use a disposable identity and emulator. Confirm the slot belongs exclusively to the test device. Leave the host's routes and DNS alone. Verify each direction separately, then repeat with a second interruption **before** standby verification. Include a shared outage and a renewal. Record the build, network ID, direction, initial readiness, time to verified HTTPS, DNS result and time to rebuild standby. Remove temporary faults, revoke the identity and verify lease withdrawal and capacity on both gateways.
+
+The [London paired tests](gateway-handoff.md#consecutive-london-failures-17-december-2026) measured 12 successful recoveries with a median of 1.516 seconds. Nine completed within two seconds and the maximum was 2.217 seconds. The Apple steady-path simulation measures the decision alone. Neither result establishes a physical-device battery or recovery guarantee.

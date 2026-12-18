@@ -135,6 +135,14 @@ Phone, Mac and public internet speeds require separate tests.
 [All seven workloads and methodology](https://github.com/FortisNet/node/blob/3c6df6e3ea6bc28f76af4a1ec0c22fe0cfa335fa/docs/benchmarks/aegis-memory/README.md) ·
 [42 raw observations](https://github.com/FortisNet/node/blob/3c6df6e3ea6bc28f76af4a1ec0c22fe0cfa335fa/docs/benchmarks/aegis-memory/raw.csv)
 
+## Connection and failover
+
+[Follow a connection from the Flutter dashboard to the gateway](docs/connection-flow.md).
+The guide includes sequence and state diagrams, the rules for choosing a
+server, Android and Apple packet ownership, and tests for consecutive
+failures. See the [London results](docs/gateway-handoff.md#consecutive-london-failures-17-december-2026)
+for measured recovery times and limits.
+
 ## What you can try today
 
 **Development release.** Use disposable credentials and an isolated test
