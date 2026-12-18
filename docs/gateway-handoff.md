@@ -4,6 +4,28 @@ Start with the [connection walkthrough and diagrams](connection-flow.md). The da
 
 **Decision for the first release.** Use one OS tunnel with one active packet owner. Managed Android, iOS and macOS devices with exactly two gateways can keep one verified standby. Other clients open a candidate on demand. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
 
+## Switching back immediately
+
+Returning to the foreground can start a directory refresh just before the
+user taps **Switch**. The phone and tablet dashboards join that refresh,
+show **Checking…** on the selected row and suppress duplicate taps. The
+app cancels the selection if it goes into the background or the current
+gateway changes. A switch requires a fresh, ready listing with the same
+node ID, IP and location. A saved row alone cannot authorize a switch.
+
+On Android, a request for the gateway already undergoing standby verification
+lets that verification finish. The control loop then handles the queued
+request, checks the session and standby health, and transfers ownership.
+The active gateway continues carrying traffic during verification. Wait for
+**Switch** to appear on the former gateway before tapping it again.
+
+To reproduce, run `flutter test test/rapid_switch_test.dart` and the Android
+`StandbyPolicyTest`. On a disposable managed Android device, alternate
+between two exits at the same location. Check each public IP from a separate
+app, then immediately return to the dashboard and switch back. Repeat
+without leaving the dashboard and check that Android retains the same VPN
+network ID. Measure planned switches separately from automatic failover.
+
 ## Adaptive standby on Android, iOS and macOS
 
 The C++ worker keeps one spare authenticated. Arming the spare starts an

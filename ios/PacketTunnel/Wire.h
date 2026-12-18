@@ -16,6 +16,8 @@ bool FWHealthSteady(FWHealth *state);
 bool FWHealthFast(FWHealth *state);
 int64_t FWHealthAge(FWHealth *state);
 // Synchronous. The caller retains the key and owns both descriptors.
+void FWTransferAuthorized(int packets, int control, const char *directory, const char *gateway,
+                int port, bool dual, SecKeyRef signer, FWHealth *health, const char *ticket);
 void FWTransfer(int packets, int control, const char *directory, const char *gateway,
                 int port, bool dual, SecKeyRef signer, FWHealth *health);
 #ifdef __cplusplus

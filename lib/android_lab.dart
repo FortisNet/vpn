@@ -315,7 +315,17 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   Future<void> refresh(String action, {String? gateway}) async {
-    if (action == 'connect' && !AccountGate.allowConnection(context)) return;
+    if (action == 'connect' &&
+        !AccountGate.allowConnection(
+          context,
+          resume: () {
+            if (mounted && foreground && state == RouteState.down) {
+              refresh('connect', gateway: gateway);
+            }
+          },
+        )) {
+      return;
+    }
     if (action == 'disconnect' || action == 'connect') resetSwitch();
     if (action == 'connect') enrollmentMessage = null;
     if (pending) {
@@ -472,6 +482,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           peer == gatewayIP &&
           foreground &&
           !switching) {
+        if (evidence == ExitEvidence.matched) AccountGate.verifiedExit(context);
         setState(() {
           proofAge
             ..reset()
@@ -539,7 +550,6 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.failed => 'Tunnel unavailable',
     };
     return MobileDashboard(
-      key: ValueKey(managed),
       tablet: TabletVpn(
         degraded: history.degraded,
         connect: (ip) => refresh('connect', gateway: ip),
@@ -548,7 +558,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         switching: switching,
         disconnect: () => refresh('disconnect'),
         active: running,
-        busy: updating || (!managed && !AccountGate.signedOut(context)),
+        busy: updating,
         message: error ?? message,
       ),
       controls: [

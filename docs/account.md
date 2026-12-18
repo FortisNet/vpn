@@ -1,11 +1,13 @@
 # FortisNet Account in Fortis VPN
 
+[Free week, checkout and renewal diagram](subscription-journey.md)
+
 The account interface is enabled by default on Android, iOS and macOS. Use `--dart-define=FORTIS_ACCOUNT=false` only for standalone test harnesses. Supply the trusted public issuer using FORTISWIRE_ISSUER_SPKI on Android and iOS and the existing Issuer.spki resource on macOS. A build without a trusted issuer can check UI behavior only.
 
 1. Browse the public server directory. Choose **Sign in** in the top bar or press **Connect** and confirm the login prompt. Read the disclosure and continue. Open the account portal in the system browser. Approve only the code shown on your device within five minutes.
 2. Finish sign-in in the app. Use the same FortisNet account on every device. A VPN session is scoped to this service.
-3. Purchase or restore a store subscription, or refresh an existing entitlement. Web payment methods are managed separately on the account website.
-4. Activate the device while disconnected. The platform signs a one-use challenge with its VPN key. Only the public key and proof leave the device.
+3. Start the free week if eligible, purchase or restore access, or refresh your existing entitlement. Direct builds can open the account checkout.
+4. A pending Connect request can activate this device automatically. For manual setup activate the device while disconnected. The platform signs a one-use challenge with its VPN key. Only the public key and proof leave the device.
 5. Open VPN controls, choose a gateway and connect. The gateway requires both a valid certificate and current lease. Controls remain reachable for offline disconnect.
 6. Three devices can reserve access simultaneously. A local disconnect can leave a reservation for up to 15 minutes. Release a connection from the account screen to free it earlier. Activate again before reuse. For a lost device, revoke its key and sign out other sessions in the portal. Follow the issuer retirement procedure as well.
 
@@ -45,7 +47,7 @@ The paired VPN session can only request VPN purchases. Use **Manage FortisNet ac
 
 ## Claim a voucher
 
-Sign in and open **My Account → Claim voucher**. Enter the code and choose **Redeem voucher**. Your access starts immediately or after existing VPN coverage. The receipt shows a week, calendar month or calendar year of service and the exact start and end dates. A zero total means nothing was charged when you redeemed the code. Open **View VPN payments** to see the receipt again.
+On direct builds sign in and open **My Account → Claim voucher**. Enter the code and choose **Redeem voucher**. Your access starts immediately or after existing VPN coverage. The receipt shows a week, calendar month or calendar year of service and the exact start and end dates. A zero total means nothing was charged when you redeemed the code. Open **View VPN payments** to see the receipt again.
 
 If the connection drops, retry the same code on the same account. A retry returns the existing receipt. A voucher does not cancel an existing store subscription. Check the renewal settings separately. Activate this device while disconnected before starting a new tunnel.
 
@@ -55,3 +57,32 @@ If the connection drops, retry the same code on the same account. A retry return
 Open the `vpn` folder, choose **Fortis VPN (macOS)** in Run and Debug and press **F5**. Quit previous copies with **⌘Q** first. The red window button only hides the dashboard. The launch configuration enables account mode and builds the native extension. Keep the approved public issuer in `build/macos-wire/issuer.spki`. Restart the debug session after native Swift changes.
 
 An active subscription and the device certificate expire independently. London device certificates last 24 hours. Normal renewal starts after 18 hours while the tunnel is running or reconnecting. A Mac that was offline through renewal can show **Discovery only**. Keep the existing device key. With operator approval for the expired certificate, use **My Account → Activate this device** while disconnected. Verify London shows **FortisWire** and **Connect** is enabled. Actual routing requires a separate connection and exit IP check.
+
+## Approve a second device
+
+On the new device choose **Continue and sign in** and **Show QR code instead**.
+Scan with a trusted device, compare the visible codes and confirm with your
+FortisNet passkey. On the new device choose **Finish sign-in** within five
+minutes. The QR code contains only a request identifier. Never approve an
+unsolicited code. An expired request requires a new code.
+
+The platform signs the redemption challenge with the same P-256 key used
+at enrollment. A VPN session does not authorize account administration.
+A valid subscription and an available slot are still required. Keep server
+selection, authorization and tunnel readiness as separate checks.
+
+## FortisAuth gateway tickets
+
+Android and the shared iOS and macOS packet tunnel request a lease for the
+selected exit before opening a managed association. An absent `admission`
+field preserves the existing lease flow. If present, the field must contain
+a compact token of at most 768 bytes. The native worker receives the ticket
+in memory and sends it inside encrypted control records until activation.
+Keep it out of Flutter preferences, profiles, crash reports and logs.
+
+Each standby association requests its own destination-specific ticket.
+A fresh connection needs a fresh lease request. Ticket expiry bounds
+admission, while the existing lease and revocation checks continue during
+the tunnel. A tunnel cannot start on a ticket-required gateway using only
+a legacy lease. This profile is for isolated pools until both failover directions
+pass on real devices and the upgraded monitors verify the exits.

@@ -33,6 +33,7 @@ class _TabletDashboard extends StatefulWidget {
     required this.vpn,
     required this.connectCountry,
     required this.canCheck,
+    required this.checkingSwitch,
     required this.connectNode,
     required this.chosen,
     required this.device,
@@ -47,6 +48,7 @@ class _TabletDashboard extends StatefulWidget {
   final TabletVpn vpn;
   final ValueChanged<String> connectCountry;
   final bool canCheck;
+  final String? checkingSwitch;
   final ValueChanged<RegisteredNode> connectNode;
   final String? chosen;
   final Widget device;
@@ -228,7 +230,11 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                       : null,
                   child: Text(
                     widget.vpn.active
-                        ? (widget.vpn.gateway == s.ip ? 'Current' : 'Switch')
+                        ? (widget.vpn.gateway == s.ip
+                              ? 'Current'
+                              : widget.checkingSwitch == s.id
+                              ? 'Checking…'
+                              : 'Switch')
                         : 'Connect',
                   ),
                 ),

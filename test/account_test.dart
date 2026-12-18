@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,10 +15,25 @@ class FakeAccount extends AccountClient {
     Map<String, dynamic>? body,
   ]) async {
     switch (path) {
+      case 'auth/delegate/request':
+        expect(body, {'device': 'pub'});
+        return {
+          'code': 'ABCDEF123456',
+          'secret': 'do-not-sharexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+          'service': 'vpn',
+        };
       case 'pair':
         expect(body, {'service': 'vpn'});
         return {'code': '123456ABCDEF', 'secret': 'private'};
       case 'redeem':
+        if (body?['secret'] == 'do-not-sharexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx') {
+          expect(body, {
+            'secret': 'do-not-sharexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+            'device': 'pub',
+            'signature': 'signature',
+          });
+          return {'pending': true};
+        }
         expect(body, {'secret': 'private'});
         return approved
             ? {'session': 'vpnonly', 'service': 'vpn'}
@@ -83,6 +101,7 @@ void main() {
       await tester.pumpWidget(
         AccountGate(
           client: client,
+          directDistribution: true,
           child: const MaterialApp(home: Text('Tunnel')),
         ),
       );
@@ -95,6 +114,12 @@ void main() {
 
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final method = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      messenger.setMockMethodCallHandler(method, (call) async {
+        expect(call.method, 'accountProof');
+        return {'device': 'pub', 'proof': 'signature'};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(method, null));
       String? copied;
       messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
@@ -119,6 +144,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(copied, 'https://account.fortisnet.io/?pair=vpn');
       expect(find.text('sign-in link copied'), findsOneWidget);
+      await click('Show QR code instead');
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(
+        delegationUrl("ABCDEF123456"),
+        'https://account.fortisnet.io/?pair=vpn#delegate=ABCDEF123456',
+      );
+      await click('Finish sign-in');
+      expect(find.textContaining('Approve the code'), findsOneWidget);
       await click('New code');
       expect(find.byType(EditableText), findsNothing);
       await click('Finish sign-in');

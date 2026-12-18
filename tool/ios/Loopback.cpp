@@ -239,6 +239,11 @@ void testHandoff(SecKeyRef key, const char* primary, const char* alternate) {
   for (bool duplex : {false, true})
     for (bool mixed : {false, true}) a.measure(duplex, mixed);
 #endif
+  // Ready confirms both grants. That frame can repeat the previous ACK,
+  // so wait for fresh control progress before testing handoff health.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (FWHealthAge(a.health.get()) < 0 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
   assert(FWHealthAge(a.health.get()) >= 0);
   LoopbackLink* active = &a;
   active->probe();

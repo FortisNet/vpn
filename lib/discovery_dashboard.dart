@@ -64,6 +64,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     final epoch = generation;
     final evidence = await widget.verify(gateway);
     if (!mounted || epoch != generation || snapshot == null || busy) return;
+    if (evidence == ExitEvidence.matched) AccountGate.verifiedExit(context);
     _update(
       () => snapshot = DirectorySnapshot(
         evidence == ExitEvidence.matched ? gateway! : '',
@@ -276,7 +277,15 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   }
 
   Future<void> connectCountry(String country) async {
-    if (!AccountGate.allowConnection(context)) return;
+    if (!AccountGate.allowConnection(
+      context,
+      resume: () async {
+        await directoryLoad;
+        if (mounted && foreground && !active) connectCountry(country);
+      },
+    )) {
+      return;
+    }
     if (changing || busy || state != 'disconnected') return;
     final before = generation;
     await load(country: country);
@@ -298,7 +307,25 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   }
 
   Future<void> change(bool start) async {
-    if (start && !AccountGate.allowConnection(context)) return;
+    final wanted = selected;
+    if (start &&
+        !AccountGate.allowConnection(
+          context,
+          resume: () async {
+            await directoryLoad;
+            if (!mounted || !foreground || active || wanted == null) return;
+            await load(country: wanted.country);
+            if (mounted &&
+                foreground &&
+                selected?.id == wanted.id &&
+                selected?.ip == wanted.ip &&
+                canConnect) {
+              await change(true);
+            }
+          },
+        )) {
+      return;
+    }
     if (changing || (start ? !canConnect : !active || stopping)) return;
     if (start &&
         (selected!.saved ||
@@ -375,8 +402,13 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     super.dispose();
   }
 
-  Future<void> load({bool afterDisconnect = false, String? country}) async {
-    if (busy || stopping) return;
+  Future<void>? directoryLoad;
+  Future<void> load({bool afterDisconnect = false, String? country}) {
+    if (busy || stopping) return Future.value();
+    return directoryLoad = fetchListing(afterDisconnect, country);
+  }
+
+  Future<void> fetchListing(bool afterDisconnect, String? country) async {
     final epoch = generation;
     _update(() => busy = true);
     DirectorySnapshot? next;
@@ -416,6 +448,12 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
           'Could not reach the node directory. Check your network and refresh.';
     }
     if (!mounted || epoch != generation) return;
+    if (active &&
+        state == 'connected' &&
+        next?.clientIp == gateway &&
+        foreground) {
+      AccountGate.verifiedExit(context);
+    }
     if (next != null) {
       warmup.observe(next, () {
         if (mounted && foreground && generation == epoch) {

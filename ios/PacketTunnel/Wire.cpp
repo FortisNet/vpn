@@ -64,7 +64,7 @@ struct DeviceSigner final : platform_key::Signer {
 }
 
 static void transferWithAdapter(int packets, int control, const char* directory, const char* gateway,
-                int port, bool dual, SecKeyRef signer, int promoted, FWHealth* health = nullptr) {
+                int port, bool dual, SecKeyRef signer, int promoted, FWHealth* health = nullptr, const char* ticket = "") {
   using namespace vpn::point;
   try {
     DeviceSigner device(signer);
@@ -73,11 +73,18 @@ static void transferWithAdapter(int packets, int control, const char* directory,
     auto peer = address(gateway, std::to_string(port).c_str());
     Socket socket;
     require(connect(socket.fd(), reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0, "gateway");
-    transfer(false, socket, packets, true, 0, nullptr, true,
-             {control, control, std::string(directory) + "/", true, true, health ? &health->traffic : nullptr, key.get(), dual, promoted});
+    Supervisor supervisor{control, control, std::string(directory) + "/", true, true,
+                          health ? &health->traffic : nullptr, key.get(), dual, promoted};
+    supervisor.admission = ticket;
+    transfer(false, socket, packets, true, 0, nullptr, true, supervisor);
   } catch (...) {
     // The controller observes EOF. Never cross the C boundary or log profile data.
   }
+}
+
+void FWTransferAuthorized(int packets, int control, const char* directory, const char* gateway,
+                int port, bool dual, SecKeyRef signer, FWHealth* health, const char* ticket) {
+  if (ticket) transferWithAdapter(packets, control, directory, gateway, port, dual, signer, -1, health, ticket);
 }
 
 void FWTransfer(int packets, int control, const char* directory, const char* gateway,

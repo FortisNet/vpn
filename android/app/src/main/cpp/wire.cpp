@@ -83,6 +83,13 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
     Meter meter(id);
     Supervisor supervisor{control, control, std::string(path.text) + "/", true, overlap == JNI_TRUE,
                           &meter.counters, key.get(), dual == JNI_TRUE, isolated >= 0 ? tun : -1};
+    auto getter = env->GetMethodID(env->GetObjectClass(material), "getAdmission", "()Ljava/lang/String;");
+    require(getter && !env->ExceptionCheck(), "admission method");
+    auto value = static_cast<jstring>(env->CallObjectMethod(material, getter));
+    require(value && !env->ExceptionCheck(), "admission value");
+    Utf admission(env, value);
+    require(admission.text, "admission encoding");
+    supervisor.admission = admission.text;
     supervisor.rapid_controls = true;
     vpn::point::transfer(false, socket, isolated >= 0 ? isolated : tun, true, 0, nullptr, true, supervisor);
     return JNI_TRUE;

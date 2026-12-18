@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StandbyPolicyTest {
+    @Test fun manualSwitchOnlyReusesAdmissionForTheSameGateway() {
+        val candidate = "192.0.2.1"
+        assertTrue(StandbyPolicy.keepAdmission(candidate, null))
+        assertTrue(StandbyPolicy.keepAdmission(candidate, candidate))
+        assertFalse(StandbyPolicy.keepAdmission(candidate, "192.0.2.2"))
+    }
+
     private fun due(sent: Long, received: Long, stable: Boolean = false) =
         StandbyPolicy.remaining(sent, true, 0, 10, received, stable)
 

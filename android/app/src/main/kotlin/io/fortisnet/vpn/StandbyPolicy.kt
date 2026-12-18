@@ -3,6 +3,11 @@ package io.fortisnet.vpn
 /** Both ages are monotonic milliseconds for the same advancing ACK.
  * A stale standby can never authorize a promotion. */
 internal object StandbyPolicy {
+    // A manual request for the spare being verified can use the same proof.
+    // The queued control signal still drives promotion after verification.
+    fun keepAdmission(candidate: String, requested: String?) =
+        requested == null || requested == candidate
+
     fun healthy(age: Long) = age in 0..1200
 
     // Positive values are time left to wait. A new ACK replaces the deadline.

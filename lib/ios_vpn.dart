@@ -44,6 +44,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         peer != gatewayIP) {
       return;
     }
+    if (evidence == ExitEvidence.matched) AccountGate.verifiedExit(context);
     setState(() {
       verifiedPeer = evidence == ExitEvidence.matched ? peer : null;
       proofAge
@@ -171,7 +172,17 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   }
 
   Future<void> run(String action, {String? gateway}) async {
-    if (action == 'connect' && !AccountGate.allowConnection(context)) return;
+    if (action == 'connect' &&
+        !AccountGate.allowConnection(
+          context,
+          resume: () {
+            if (mounted && foreground && !active) {
+              run('connect', gateway: gateway);
+            }
+          },
+        )) {
+      return;
+    }
     if (pending || !foreground || (switching && action != 'disconnect')) return;
     if (action != 'status') invalidateExit();
     if (action == 'disconnect') {
