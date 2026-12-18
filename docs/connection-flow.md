@@ -168,3 +168,14 @@ build/standby-sim 1101 --mixed
 For an authorized staging run, use a disposable identity and emulator. Confirm the slot belongs exclusively to the test device. Leave the host's routes and DNS alone. Verify each direction separately, then repeat with a second interruption **before** standby verification. Include a shared outage and a renewal. Record the build, network ID, direction, initial readiness, time to verified HTTPS, DNS result and time to rebuild standby. Remove temporary faults, revoke the identity and verify lease withdrawal and capacity on both gateways.
 
 The [London paired tests](gateway-handoff.md#consecutive-london-failures-17-december-2026) measured 12 successful recoveries with a median of 1.516 seconds. Nine completed within two seconds and the maximum was 2.217 seconds. The Apple steady-path simulation measures the decision alone. Neither result establishes a physical-device battery or recovery guarantee.
+
+### Directory replacement
+
+During the first 30 seconds a starting directory can return scoped
+`pending` IDs to clients requesting a listing. Flutter keeps matching
+previously seen rows as Saved, strips all readiness and measurements,
+and retries the same view every five seconds up to six times. A partial
+full response cannot replace the disk cache. Fresh IDs and addresses
+win collisions. A complete empty response still removes withdrawn rows.
+The native recovery path only consumes signed, currently ready entries.
+A first installation with no saved locations needs a live listing.

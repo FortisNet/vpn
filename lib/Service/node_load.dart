@@ -91,7 +91,13 @@ Future<DirectorySnapshot> directoryView(
   String? gateway,
 }) async {
   if (fetch != fetchDirectory || (country == null && gateway == null)) {
-    return fetch();
+    final result = await fetch();
+    if (result.pending.isEmpty) return result;
+    // The first network reply may beat disk restore on cold launch.
+    final hints = previous.isEmpty && fetch == fetchDirectory
+        ? await cachedDirectory()
+        : previous;
+    return mergeScope(hints, result);
   }
   final local = previous.where((n) => n.ip == gateway).firstOrNull;
   String path;
@@ -132,7 +138,10 @@ DirectorySnapshot mergeScope(
   final nodes = [
     ...result.nodes,
     for (final n in previous)
-      if ((country != null ? n.country != country : n.location != location) &&
+      if ((result.pending.contains(n.id) ||
+              (country != null
+                  ? n.country != country
+                  : location != null && n.location != location)) &&
           !ids.contains(n.id) &&
           !ips.contains(n.ip))
         n.savedCopy,
@@ -142,5 +151,6 @@ DirectorySnapshot mergeScope(
     result.clientIp,
     nodes,
     profileUnavailable: result.profileUnavailable,
+    pending: result.pending,
   );
 }

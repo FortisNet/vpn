@@ -39,6 +39,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   final gate = DirectoryRefreshGate();
   bool foreground = true;
   Timer? expiry;
+  final warmup = DirectoryWarmup();
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = state == AppLifecycleState.resumed;
@@ -364,6 +365,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   @override
   void dispose() {
+    warmup.cancel();
     refresh?.cancel();
     polling?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -414,6 +416,13 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
           'Could not reach the node directory. Check your network and refresh.';
     }
     if (!mounted || epoch != generation) return;
+    if (next != null) {
+      warmup.observe(next, () {
+        if (mounted && foreground && generation == epoch) {
+          unawaited(load(country: country));
+        }
+      });
+    }
     _update(() {
       final prior = selected;
       if (active) {

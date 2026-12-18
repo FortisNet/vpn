@@ -65,11 +65,13 @@ class DirectorySnapshot {
   final String clientIp;
   final List<RegisteredNode> nodes;
 
+  final Set<String> pending;
   final bool profileUnavailable;
   const DirectorySnapshot(
     this.clientIp,
     this.nodes, {
     this.profileUnavailable = false,
+    this.pending = const {},
   });
 
   DirectorySnapshot authorized(Set<String>? peers) => DirectorySnapshot(
@@ -87,24 +89,29 @@ class DirectorySnapshot {
   // for this device, including when its native profile cannot be read.
   DirectorySnapshot forBrowsing(Set<String>? peers) {
     final permitted = authorized(peers).nodes.toSet();
-    return DirectorySnapshot(clientIp, [
-      for (final n in nodes)
-        if (permitted.contains(n))
-          n
-        else
-          RegisteredNode(
-            n.id,
-            n.location,
-            n.ip,
-            n.age,
-            false,
-            false,
-            n.cpuPercent,
-            n.sustainedLoad,
-            n.availableSlots,
-            n.gatewayCost,
-          ),
-    ], profileUnavailable: peers?.isEmpty == true);
+    return DirectorySnapshot(
+      clientIp,
+      [
+        for (final n in nodes)
+          if (permitted.contains(n))
+            n
+          else
+            RegisteredNode(
+              n.id,
+              n.location,
+              n.ip,
+              n.age,
+              false,
+              false,
+              n.cpuPercent,
+              n.sustainedLoad,
+              n.availableSlots,
+              n.gatewayCost,
+            ),
+      ],
+      profileUnavailable: peers?.isEmpty == true,
+      pending: pending,
+    );
   }
 
   factory DirectorySnapshot.parse(String raw, {int? now}) {
@@ -175,7 +182,22 @@ class DirectorySnapshot {
       }
     }
     nodes.sort((a, b) => a.id.compareTo(b.id));
-    return DirectorySnapshot(address(payload['clientIp']), nodes);
+    final pending = (payload['pending'] ?? const []);
+    if (pending is! List ||
+        pending.length + items.length > 256 ||
+        pending.any(
+          (id) =>
+              id is! String ||
+              !RegExp(r'^[a-z][a-z0-9-]{1,31}$').hasMatch(id) ||
+              !ids.add(id),
+        )) {
+      throw const FormatException('Invalid pending gateway');
+    }
+    return DirectorySnapshot(
+      address(payload['clientIp']),
+      nodes,
+      pending: pending.cast<String>().toSet(),
+    );
   }
 }
 
@@ -223,7 +245,7 @@ Future<DirectorySnapshot> readDirectoryWithRetry(
 
 Future<DirectorySnapshot> fetchDirectory() async {
   final snapshot = await fetchScope('/api/nodes');
-  unawaited(_saveDirectory(snapshot.nodes));
+  if (snapshot.pending.isEmpty) unawaited(_saveDirectory(snapshot.nodes));
   return snapshot;
 }
 

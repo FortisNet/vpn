@@ -64,6 +64,74 @@ void main() {
     120,
   );
   test(
+    'partial startup keeps only pending hints and never stale authority',
+    () async {
+      final empty = DirectorySnapshot.parse(
+        jsonEncode({
+          'version': 1,
+          'clientIp': '192.0.2.10',
+          'nodes': [],
+          'serverTime': 1000,
+          'pending': ['uk1'],
+        }),
+      ).forBrowsing({'192.0.2.1'});
+      final view = await directoryView(() async => empty, [uk, pl]);
+      final hint = view.nodes.single;
+      expect(hint.id, uk.id);
+      expect(hint.saved, isTrue);
+      expect(hint.vpnReady, isFalse);
+      expect(hint.availableSlots, isNull);
+      expect(hint.cpuPercent, isNull);
+      expect(hint.gatewayCost, isNull);
+      expect(leastBusy(view.nodes, uk.country), isNull);
+      final fresh = await directoryView(
+        () async => DirectorySnapshot('', [uk]),
+        view.nodes,
+      );
+      expect(fresh.nodes.single.vpnReady, isTrue);
+      final cleared = await directoryView(
+        () async => const DirectorySnapshot('', []),
+        view.nodes,
+      );
+      expect(cleared.nodes, isEmpty);
+    },
+  );
+
+  test('warm scope preserves other countries and prefers fresh IP owners', () {
+    final warm = DirectorySnapshot('', [pl], pending: {'uk1'});
+    final view = mergeScope([uk, de], warm, country: uk.country);
+    expect(view.nodes.where((n) => n.saved).length, 2);
+    expect(view.nodes.where((n) => n.vpnReady).single.id, pl.id);
+    final changed = RegisteredNode('new', uk.location, uk.ip, 0, true, false);
+    final replaced = mergeScope([
+      uk,
+    ], DirectorySnapshot('', [changed], pending: {'uk1'}));
+    expect(replaced.nodes.single.id, 'new');
+  });
+
+  testWidgets('warm-up retries stop on completion and have a ceiling', (
+    tester,
+  ) async {
+    final retry = DirectoryWarmup();
+    var calls = 0;
+    void poll() {
+      calls++;
+      retry.observe(const DirectorySnapshot('', [], pending: {'uk1'}), poll);
+    }
+
+    poll();
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(seconds: 5));
+    }
+    expect(calls, 7);
+    retry.observe(const DirectorySnapshot('', []), poll);
+    poll();
+    retry.observe(const DirectorySnapshot('', []), poll);
+    await tester.pump(const Duration(seconds: 5));
+    expect(calls, 8);
+  });
+
+  test(
     'connected discovery never falls back to a global fetch on error',
     () async {
       final requests = <Uri>[];

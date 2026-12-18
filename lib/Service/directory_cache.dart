@@ -154,3 +154,22 @@ List<RegisteredNode> expireDirectory(List<RegisteredNode> nodes, int elapsed) =>
         else
           n,
     ];
+
+/// One bounded series per warm-up. A new deployment can start a new
+/// series after a complete listing. The view owns lifecycle checks.
+class DirectoryWarmup {
+  Timer? _timer;
+  int _attempts = 0;
+
+  void cancel() => _timer?.cancel();
+
+  void observe(DirectorySnapshot result, void Function() retry) {
+    cancel();
+    if (result.pending.isEmpty) {
+      _attempts = 0;
+    } else if (_attempts < 6) {
+      _attempts++;
+      _timer = Timer(const Duration(seconds: 5), retry);
+    }
+  }
+}
