@@ -150,11 +150,16 @@ internal class ManagedDevice(private val context: Context) {
             val body = JsonObject().apply {
                 addProperty("device", Base64.getEncoder().encodeToString(pair().public.encoded))
             }
-            AppInvite.parse(post(body.toString().toByteArray(), false, 1024)).also {
+            AppInvite.parse(EnrollmentRecovery.receive { post(body.toString().toByteArray(), false, 1024) }).also {
                 require(it.issuer == pin)
             }
         }
-        save(fetch(invite, false))
+        val keys = pair()
+        val request = invite.request(keys)
+        // Reuse the exact proof on a lost reply. Profile validation never
+        // asks the issuer for a second invitation or creates another key.
+        val envelope = EnrollmentRecovery.receive { post(request, false, 65536) }
+        save(EnrollmentRecovery.validate { ManagedProfile(invite, envelope, keys.public) })
     }
 
     fun forget() = synchronized(lock) {
