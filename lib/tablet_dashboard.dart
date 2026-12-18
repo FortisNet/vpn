@@ -9,6 +9,7 @@ class TabletVpn {
     this.message,
     this.gateway,
     this.switchTo,
+    this.degraded = false,
     this.switching = false,
   });
   final ValueChanged<String> connect;
@@ -16,7 +17,7 @@ class TabletVpn {
   final bool active, busy;
   final String? message, gateway;
   final ValueChanged<String>? switchTo;
-  final bool switching;
+  final bool switching, degraded;
 
   bool canSwitch(RegisteredNode node, List<RegisteredNode> servers) =>
       active &&
@@ -40,6 +41,7 @@ class _TabletDashboard extends StatefulWidget {
     required this.clientIp,
     required this.note,
     required this.fresh,
+    required this.expandCountry,
     required this.refresh,
   });
   final TabletVpn vpn;
@@ -52,6 +54,7 @@ class _TabletDashboard extends StatefulWidget {
   final List<VpnNode> points;
   final String? clientIp, note;
   final bool fresh;
+  final ValueChanged<String> expandCountry;
   final VoidCallback? refresh;
 
   @override
@@ -143,12 +146,12 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     expanded.add(key);
                   }
                 });
-                if (!open) widget.refresh?.call();
+                if (!open) widget.expandCountry(key);
               },
               onConnect:
                   widget.canCheck &&
                       widget.refresh != null &&
-                      servers.any((s) => s.vpnReady) &&
+                      servers.any((s) => s.canRecheck) &&
                       !widget.vpn.active &&
                       !widget.vpn.busy
                   ? () => widget.connectCountry(name)
@@ -166,7 +169,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
   Widget serverRow(RegisteredNode s, bool chosen) {
     final canStart =
         widget.canCheck &&
-        s.vpnReady &&
+        s.canRecheck &&
         !widget.vpn.busy &&
         (!widget.vpn.active || widget.vpn.canSwitch(s, widget.servers));
     return Padding(
@@ -206,7 +209,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                         ),
                       if (!widget.fresh || !s.vpnReady)
                         Text(
-                          widget.fresh ? 'Discovery only' : 'Saved',
+                          widget.fresh && !s.saved ? 'Discovery only' : 'Saved',
                           style: const TextStyle(color: Palette.muted),
                         ),
                     ],

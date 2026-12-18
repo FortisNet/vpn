@@ -62,9 +62,28 @@ internal class ManagedDevice(private val context: Context) {
         return ManagedProfile(invite, data["envelope"].asString, pair().public)
     }
 
-    fun authorizedGateways(): List<String> = synchronized(lock) {
-        val profile = read()
-        listOf(profile.gateway) + profile.backups.keys
+    fun authorizedGateways(checkPool: Boolean = false): List<String> {
+        val profile = synchronized(lock) {
+            val current = read()
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!checkPool || !accountMarker.exists() || current.backups.isNotEmpty() ||
+                now < retryPoolAt || System.currentTimeMillis() / 1000 >= current.renewAfter)
+                return listOf(current.gateway) + current.backups.keys
+            retryPoolAt = now + 600_000
+            current
+        }
+        // Keep the local profile usable during the network request. A
+        // concurrent renewal or sign-out always wins over this refresh.
+        try {
+            val candidate = fetch(profile.invite, false)
+            profile.checkExpansion(candidate)
+            synchronized(lock) {
+                if (accountMarker.exists() && read().envelope == profile.envelope) save(candidate)
+            }
+        } catch (_: Exception) {
+            // The issuer may still have a single gateway for this device.
+        }
+        return synchronized(lock) { read().let { listOf(it.gateway) + it.backups.keys } }
     }
 
     private fun ensureSigningKey() {
@@ -101,12 +120,15 @@ internal class ManagedDevice(private val context: Context) {
         accountMarker.writeText("1")
     }
 
-    private fun lease(peer: String) {
+    private fun lease(peer: String, primary: String?) {
         val nonce = java.util.UUID.randomUUID().toString().replace("-", "")
         val stamp = System.currentTimeMillis() / 1000
         val body = JsonObject().apply {
-            signed("FortisWire lease v1\n$peer\n$stamp\n$nonce").forEach { (k, v) -> addProperty(k, v) }
-            addProperty("gateway", peer)
+            val message = if (primary == null) "FortisWire lease v1\n$peer\n$stamp\n$nonce"
+                else "FortisWire lease v2\n$primary\n$peer\n$stamp\n$nonce"
+            signed(message).forEach { (k, v) -> addProperty(k, v) }
+            addProperty("gateway", primary ?: peer)
+            if (primary != null) addProperty("standby", peer)
             addProperty("stamp", stamp)
             addProperty("nonce", nonce)
         }
@@ -143,7 +165,7 @@ internal class ManagedDevice(private val context: Context) {
         check(!present())
     }
 
-    fun prepare(slot: Int, peer: String, allowRenewal: Boolean = true): Pair<File, SigningMaterial> = synchronized(lock) {
+    fun prepare(slot: Int, peer: String, allowRenewal: Boolean = true, primary: String? = null): Pair<File, SigningMaterial> = synchronized(lock) {
         var profile = read()
         require(profile.invite.slot == slot && (profile.gateway == peer || peer in profile.backups))
         if (System.currentTimeMillis() / 1000 >= profile.renewAfter) {
@@ -156,7 +178,9 @@ internal class ManagedDevice(private val context: Context) {
             }
         }
         val pair = pair()
-        if (accountMarker.exists()) lease(peer)
+        if (primary != null) require(accountMarker.exists() && primary != peer &&
+            (primary == profile.gateway || primary in profile.backups))
+        if (accountMarker.exists()) lease(peer, primary)
         val material = SigningMaterial(pair.public.encoded.copyOfRange(26, 91), pair.private)
         val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "fw-").toFile()
         try {
@@ -179,7 +203,7 @@ internal class ManagedDevice(private val context: Context) {
 
     fun best(profile: ManagedProfile, failed: Set<String>): String? {
         val location = profile.location ?: return null
-        val connection = open(URL("https://${AppInvite.host}/api/nodes"), true)
+        val connection = open(URL("https://${AppInvite.host}/api/nodes/near/${profile.gateway}"), true)
         try {
             connection.apply {
                 instanceFollowRedirects = false
@@ -269,5 +293,6 @@ internal class ManagedDevice(private val context: Context) {
         private const val SIGN = "fortiswire.managed.sign.v1"
         private const val MAC = "fortiswire.managed.mac.v1"
         private val lock = Any()
+        private var retryPoolAt = 0L
     }
 }

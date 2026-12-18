@@ -50,7 +50,7 @@ void main() {
     expect(find.text('Discovery'), findsOneWidget);
     await t.pump(const Duration(seconds: 100));
     expect(calls, 1);
-    await t.pump(const Duration(seconds: 20));
+    await t.pump(const Duration(seconds: 200));
     await t.pumpAndSettle();
     expect(find.text('Tokyo, Japan'), findsNothing);
     expect(find.textContaining('No VPN servers'), findsOneWidget);
@@ -78,7 +78,8 @@ void main() {
       );
       await t.pump(const Duration(seconds: 4));
       await t.pumpAndSettle();
-      expect(find.text('London, UK'), findsNothing);
+      expect(find.text('London, UK'), findsOneWidget);
+      expect(find.text('Saved'), findsOneWidget);
       expect(find.text('Listed'), findsOneWidget);
       await t.tap(find.text('Refresh'));
       await t.pumpAndSettle();

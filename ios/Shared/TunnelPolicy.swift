@@ -77,19 +77,43 @@ struct TunnelPolicy {
 struct TransportGate {
   private var observed = false
   private var offline = false
-  private var pending = false
+  private var revision: UInt64 = 0
+  private var pending: UInt64?
+
+  mutating func schedule() -> UInt64 {
+    revision &+= 1
+    pending = revision
+    return revision
+  }
+
+  mutating func cancel() { pending = nil }
 
   mutating func update(available: Bool) -> Bool {
+    let restored = offline && available
     if available { observed = true }
     offline = observed && !available
-    guard available && pending else { return false }
-    pending = false
+    guard restored, pending != nil else { return false }
+    pending = nil
     return true
   }
 
-  mutating func shouldRetryNow() -> Bool {
-    pending = offline
-    return !offline
+  mutating func due(_ ticket: UInt64) -> Bool {
+    guard pending == ticket, !offline else { return false }
+    pending = nil
+    return true
+  }
+}
+
+// Only the first failed rebuild after a promotion gets a short retry.
+// Persistent directory or admission failures keep the normal backoff.
+struct StandbySchedule {
+  static let initial: Double = 0.75
+  private var expedited = false
+  mutating func promoted() { expedited = true }
+  mutating func parked() { expedited = false }
+  mutating func retry() -> Double {
+    defer { expedited = false }
+    return expedited ? 3.5 : 15
   }
 }
 
@@ -193,6 +217,13 @@ struct GatewayDirectory: Decodable {
     let cpuPercent: Int?
     var sustainedLoad: Bool? = nil
     var availableSlots: Int? = nil
+    var gatewayCost: Int? = nil
+
+    var selectionCost: Int {
+      if let gatewayCost { return gatewayCost }
+      let occupied = 32 - (availableSlots ?? 0)
+      return 5500 + 25 * (cpuPercent ?? 100) + 2000 * occupied / 32
+    }
   }
 
   func recovery(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
@@ -203,6 +234,7 @@ struct GatewayDirectory: Decodable {
   func best(location: String, allowed: Set<String>, failed: Set<String>, now: Int64) -> String? {
     guard version == 1, nodes.count <= 256, (now-30...now+5).contains(serverTime) else { return nil }
     return nodes.filter { n in
+      if let cost = n.gatewayCost, n.availableSlots == nil || !(0...10000).contains(cost) { return false }
       let maxAge: Int64 = n.availableSlots == nil ? 29 : 19
       guard (0...32).contains(n.availableSlots ?? 0), n.location == location, allowed.contains(n.ipv4), !failed.contains(n.ipv4),
             n.vpnReady, (serverTime-maxAge...serverTime+5).contains(n.lastSeen),
@@ -211,14 +243,14 @@ struct GatewayDirectory: Decodable {
     }.min { a, b in
       if (a.cpuPercent == nil) != (b.cpuPercent == nil) { return a.cpuPercent != nil }
       if (a.sustainedLoad == true) != (b.sustainedLoad == true) { return b.sustainedLoad == true }
-      if a.cpuPercent != b.cpuPercent { return (a.cpuPercent ?? 101) < (b.cpuPercent ?? 101) }
+      if a.selectionCost != b.selectionCost { return a.selectionCost < b.selectionCost }
       if a.lastSeen != b.lastSeen { return a.lastSeen > b.lastSeen }
       return a.ipv4 < b.ipv4
     }?.ipv4
   }
 
-  static func read() async throws -> GatewayDirectory {
-    let url = URL(string: "https://vpn.fortisnet.io/api/nodes")!
+  static func read(near gateway: String) async throws -> GatewayDirectory {
+    guard gateway.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }), let url = URL(string: "https://vpn.fortisnet.io/api/nodes/near/\(gateway)") else { throw WireError.transport }
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.urlCache = nil
@@ -247,7 +279,7 @@ struct GatewayDirectory: Decodable {
 // One switch at a time. Only the forwarding owner can touch packetFlow.
 // A second fresh proof is required before releasing the old association.
 struct ExitHandoff {
-  enum Phase { case preparing, checking, confirming, complete }
+  enum Phase { case preparing, checking, parked, confirming, complete }
   private(set) var phase = Phase.preparing
   private(set) var probe: ExitProbe?
   let target: String
@@ -265,15 +297,83 @@ struct ExitHandoff {
     return next.packet
   }
 
-  mutating func accept(_ packet: Data) -> Bool {
+  mutating func promote() throws -> [UInt8] {
+    guard phase == .parked else { throw WireError.transport }
+    phase = .confirming
+    return nextProbe()
+  }
+
+  // Only a verified reserve can return to parked after a late owner reply.
+  mutating func withdrawPromotion() {
+    guard phase == .confirming else { return }
+    probe = nil
+    phase = .parked
+  }
+
+  mutating func accept(_ packet: Data, park: Bool = false) -> Bool {
     guard let probe, probe.matches(Array(packet), expected: target) else { return false }
     self.probe = nil
-    if phase == .checking {
+    if phase == .checking && park {
+      phase = .parked
+    } else if phase == .checking {
       phase = .confirming
       _ = nextProbe()
     } else {
       phase = .complete
     }
     return true
+  }
+}
+
+// Milliseconds on a monotonic clock. A late heartbeat alone is not enough
+// to move a healthy device. Give the active exit a chance to prove liveness.
+struct StandbyPolicy {
+  enum Action { case wait, challenge, promote }
+  private var challenged: Int64?
+  private var healthyUntil: Int64 = 0
+  private var attempts = 0
+  private var window: Int64 = 500
+  private(set) var interval = 100
+  private var guardedUntil: Int64 = 0
+  static let threshold: Int64 = 1400
+  static func nextCheck(_ age: Int64, fast: Bool = true) -> Int {
+    guard fast else { return 750 }
+    return max(100, min(1000, Int(threshold - age)))
+  }
+
+  func stillNeeded(now: Int64, active: Int64, online: Bool) -> Bool {
+    online && now >= healthyUntil && active >= Self.threshold
+  }
+
+  mutating func proved(at now: Int64) {
+    challenged = nil
+    healthyUntil = now + 1000
+    // A probe recently contradicted the control timeout. Give this noisy
+    // path one more reply window to avoid oscillating between healthy exits.
+    guardedUntil = now + 20000
+  }
+
+  mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool, fast: Bool = true,
+                       loss: Int = -1, jitter: Int = -1, steady: Bool = false) -> Action {
+    guard online, active >= (fast ? Self.threshold : 2800), now >= healthyUntil else {
+      challenged = nil
+      return .wait
+    }
+    guard let start = challenged else {
+      // Fit extra proofs inside the original deadline on a noisy path.
+      let stable = fast && steady && loss == 0 && (0...10).contains(jitter) && now >= guardedUntil
+      window = stable ? 300 : 500
+      interval = stable ? 75 : (loss >= 30 || jitter >= 80 ? 50 : 100)
+      challenged = now
+      attempts = 1
+      return .challenge
+    }
+    if Int64(attempts * interval) < window && now - start >= Int64(attempts * interval) {
+      attempts += 1
+      return .challenge
+    }
+    guard now - start >= (now < guardedUntil ? 900 : window), (0...1200).contains(spare) else { return .wait }
+    challenged = nil
+    return .promote
   }
 }

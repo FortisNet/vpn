@@ -217,7 +217,8 @@ void main() {
         27,
       );
       final tray = RecordingTray();
-      final fake = FakeWorker()..reply = 'connected ${london.ip} 0 0 0';
+      final fake = FakeWorker()
+        ..reply = 'connected ${london.ip} 0 0 0 0 1048576 0 2097152';
       await t.pumpWidget(
         MaterialApp(
           home: DiscoveryDashboard(
@@ -233,17 +234,26 @@ void main() {
         'lon',
       );
       expect(find.text('27%'), findsOneWidget);
-      fake.reply = 'connected ${london.ip} 5000000000 5000000 2500000';
+      fake.reply =
+          'connected ${london.ip} 5000000000 5000000 2500000 100000 1048576 200000 2097152 q:31:12';
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
       expect(find.text('8.00 Mbps'), findsOneWidget);
       expect(find.text('4.00 Mbps'), findsOneWidget);
+      expect(find.text('6.0%'), findsOneWidget);
+      expect(find.text('3.0 MiB'), findsOneWidget);
+      expect(find.text('3.1%'), findsOneWidget);
+      expect(find.text('12 ms'), findsOneWidget);
       expect(tray.snapshot.nodeLocation, london.location);
       expect(tray.snapshot.nodeIp, london.ip);
       expect(tray.snapshot.chartPayload, {
         'download': '8.00 Mbps',
         'upload': '4.00 Mbps',
         'cpu': '27%',
+        'appCpu': '6.0%',
+        'appMemory': '3.0 MiB',
+        'packetLoss': '3.1%',
+        'jitter': '12 ms',
         'points': [
           [1.0, 1.0, 0.5],
         ],
@@ -255,6 +265,8 @@ void main() {
       expect(tray.snapshot.nodeIp, two.ip);
       expect(tray.snapshot.chartPayload?['points'], isEmpty);
       expect(tray.snapshot.chartPayload?['cpu'], '—');
+      expect(tray.snapshot.chartPayload?['jitter'], '—');
+      expect(tray.snapshot.chartPayload?['packetLoss'], '—');
       expect(
         t.widget<TrafficChart>(find.byType(TrafficChart)).samples,
         isEmpty,
@@ -349,11 +361,17 @@ void main() {
       );
       final fake = FakeWorker()..reply = 'connected ${one.ip}';
       var exit = one.ip;
+      var reads = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: DiscoveryDashboard(
             tunnel: fake,
-            fetch: () async => DirectorySnapshot(exit, [one, backup]),
+            verify: (ip) async =>
+                ip == exit ? ExitEvidence.matched : ExitEvidence.mismatch,
+            fetch: () async {
+              reads++;
+              return DirectorySnapshot(exit, [one, backup]);
+            },
           ),
         ),
       );
@@ -371,7 +389,9 @@ void main() {
         findsOneWidget,
       );
       exit = backup.ip;
+      final before = reads;
       await tester.pump(const Duration(minutes: 2));
+      expect(reads, before);
       await tester.pumpAndSettle();
       expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
       expect(fake.peer, isNull);

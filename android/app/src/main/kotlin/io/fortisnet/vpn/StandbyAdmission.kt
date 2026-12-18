@@ -22,16 +22,18 @@ internal class StandbyAdmission(
         events = OsConstants.POLLIN.toShort()
     }
 
-    private fun awaitInput(socket: FileDescriptor) {
+    private fun awaitInput(socket: FileDescriptor, timeout: Int = 18000): Boolean {
         val left = deadline - SystemClock.elapsedRealtime()
         val events = mutableListOf(input(socket), input(incumbent.fileDescriptor))
         if (socket === isolated) events.add(input(candidate.fileDescriptor))
-        check(left > 0 && Os.poll(events.toTypedArray(), left.toInt()) > 0)
+        check(left > 0)
+        val ready = Os.poll(events.toTypedArray(), minOf(left.toInt(), timeout))
         check(events.drop(1).all { it.revents.toInt() == 0 } && current())
+        return ready > 0
     }
 
     private fun take(): Int {
-        awaitInput(candidate.fileDescriptor)
+        check(awaitInput(candidate.fileDescriptor))
         val byte = ByteArray(1)
         check(Os.read(candidate.fileDescriptor, byte, 0, 1) == 1)
         return byte[0].toInt()
@@ -48,15 +50,31 @@ internal class StandbyAdmission(
         }
         check(take() == 'R'.code)
         deadline = minOf(deadline, SystemClock.elapsedRealtime() + 4000)
-        val probe = ExitProbe(target.slot)
-        val packet = probe.query()
-        check(Os.write(isolated, packet, 0, packet.size) == packet.size)
+        checkExit(target, 4, 900)
+        return cipher
+    }
+
+    fun confirm(target: GatewaySession) = checkExit(target, 1, 300)
+
+    private fun checkExit(target: GatewaySession, attempts: Int, waitMs: Int) {
         val response = ByteArray(1421)
-        while (true) {
-            awaitInput(isolated)
-            val count = Os.read(isolated, response, 0, response.size)
-            check(count > 0)
-            if (probe.matches(response.copyOf(count), target.gateway)) return cipher
+        // A lost first query must not delay admission until the next arm cycle.
+        repeat(attempts) {
+            val probe = ExitProbe(target.slot)
+            val packet = probe.query()
+            check(Os.write(isolated, packet, 0, packet.size) == packet.size)
+            // An earlier attempt or other traffic can leave packets queued.
+            // Keep the same challenge until its deadline; unrelated replies
+            // must neither satisfy it nor cause a new transaction every read.
+            val until = SystemClock.elapsedRealtime() + waitMs
+            for (ignored in 0 until 32) {
+                val left = until - SystemClock.elapsedRealtime()
+                if (left <= 0 || !awaitInput(isolated, left.toInt())) break
+                val count = Os.read(isolated, response, 0, response.size)
+                check(count > 0)
+                if (probe.matches(response.copyOf(count), target.gateway)) return
+            }
         }
+        error("Standby exit not verified")
     }
 }

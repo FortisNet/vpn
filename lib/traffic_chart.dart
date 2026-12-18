@@ -9,16 +9,50 @@ typedef Rate = ({double down, double up, int time});
 /// One minute of inner IP throughput. Never bridge a gap or a counter reset.
 class TrafficHistory {
   final samples = <Rate>[];
-  int? _time;
+  List<TrafficPoint>? _points;
+  List<TrafficPoint> get _plot => _points ??= trafficPoints(samples);
+  int? _time, _cpuMicros, memoryBytes;
+  double? cpuPercent;
+  String packetLoss = '—', jitter = '—';
+
+  bool degraded = false;
+  void _quality(String? tag) {
+    degraded = false;
+    packetLoss = jitter = '—';
+    final values = tag?.split(':');
+    if (values == null || values.length != 3) return;
+    final loss = int.tryParse(values[1]);
+    final ms = int.tryParse(values[2]);
+    degraded =
+        (loss != null && loss >= 50 && loss <= 1000) ||
+        (ms != null && ms >= 80 && ms <= 5000);
+    if (loss != null && loss >= 0 && loss <= 1000) {
+      packetLoss = '${(loss / 10).toStringAsFixed(1)}%';
+    }
+    if (ms != null && ms >= 0 && ms <= 5000) jitter = '$ms ms';
+  }
+
+  String get appCpu =>
+      cpuPercent == null ? '—' : '${cpuPercent!.toStringAsFixed(1)}%';
+  String get appMemory => memoryBytes == null
+      ? '—'
+      : '${(memoryBytes! / 1048576).toStringAsFixed(1)} MiB';
   int _down = 0, _up = 0;
 
   void clear() {
+    _points = null;
     samples.clear();
-    _time = null;
+    _quality(null);
+    _time = _cpuMicros = memoryBytes = null;
+    cpuPercent = null;
   }
 
-  void update(List<String> fields) {
-    if (fields.length != 3) return clear();
+  void update(List<String> fields, {bool singleProcess = false}) {
+    final quality = fields.lastOrNull?.startsWith('q:') == true
+        ? fields.last
+        : null;
+    if (quality != null) fields = fields.sublist(0, fields.length - 1);
+    if (![3, 5, 7].contains(fields.length)) return clear();
     final time = int.tryParse(fields[0]);
     final down = int.tryParse(fields[1]);
     final up = int.tryParse(fields[2]);
@@ -30,12 +64,15 @@ class TrafficHistory {
         up < 0) {
       return clear();
     }
+    // A status event and the chart timer can read the same observation.
+    if (time == _time && down == _down && up == _up) return;
     final elapsed = time - (_time ?? time);
     if (elapsed <= 0 || elapsed > 15000000000 || down < _down || up < _up) {
       clear();
     } else {
       if (elapsed < 500000000) return;
       final scale = 8e9 / elapsed;
+      _points = null;
       samples.removeWhere((r) => time - r.time > 60000000000);
       samples.add((
         down: (down - _down) * scale,
@@ -43,6 +80,20 @@ class TrafficHistory {
         time: time,
       ));
     }
+    _quality(quality);
+    // CPU microseconds across all threads, measured against monotonic ns.
+    // 100% is one full core. Never claim partial Apple data as the total.
+    final extra = fields.skip(3).map(int.tryParse).toList();
+    final valid =
+        extra.length == (singleProcess ? 2 : 4) &&
+        extra.every((v) => v != null && v >= 0);
+    final cpu = valid ? extra[0]! + (singleProcess ? 0 : extra[2]!) : null;
+    memoryBytes = valid ? extra[1]! + (singleProcess ? 0 : extra[3]!) : null;
+    cpuPercent =
+        cpu != null && _cpuMicros != null && cpu >= _cpuMicros! && elapsed > 0
+        ? (cpu - _cpuMicros!) * 100000 / elapsed
+        : null;
+    _cpuMicros = cpu;
     _time = time;
     _up = up;
     _down = down;
@@ -59,8 +110,10 @@ String formatRate(double? n) {
 const _blue = Color(0xff94baff);
 
 class TrafficChart extends StatelessWidget {
-  const TrafficChart(this.samples, this.cpu, {super.key});
-  final List<Rate> samples;
+  const TrafficChart(this.history, this.cpu, {super.key, this.showNode = true});
+  final TrafficHistory history;
+  final bool showNode;
+  List<Rate> get samples => history.samples;
   final int? cpu;
   @override
   Widget build(BuildContext context) {
@@ -95,12 +148,30 @@ class TrafficChart extends StatelessWidget {
             children: [
               metric('↓ Download', formatRate(newest?.down), Palette.accent),
               metric('↑ Upload', formatRate(newest?.up), _blue),
-              metric(
-                'Node CPU',
-                cpu == null ? 'Unavailable' : '$cpu%',
-                Palette.secondary,
-              ),
+              if (showNode)
+                metric(
+                  'Node CPU',
+                  cpu == null ? 'Unavailable' : '$cpu%',
+                  Palette.secondary,
+                ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              metric('App CPU', history.appCpu, Palette.secondary),
+              metric('App memory', history.appMemory, Palette.secondary),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Tooltip(
+            message: 'Estimated from incoming VPN gateway heartbeats. Loss covers up to 32 heartbeats. Jitter measures variation in arrival time.',
+            child: Row(
+              children: [
+                metric('Packet loss', history.packetLoss, Palette.secondary),
+                metric('Network jitter', history.jitter, Palette.secondary),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           SizedBox(
@@ -113,7 +184,7 @@ class TrafficChart extends StatelessWidget {
                       style: TextStyle(color: Palette.secondary, fontSize: 12),
                     ),
                   )
-                : CustomPaint(painter: _Plot(List.of(samples))),
+                : CustomPaint(painter: _Plot(history._plot)),
           ),
           const Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -152,18 +223,14 @@ List<TrafficPoint> trafficPoints(List<Rate> data) {
 }
 
 class _Plot extends CustomPainter {
-  _Plot(this.data);
-  final List<Rate> data;
+  _Plot(this.points);
+  final List<TrafficPoint> points;
   @override
   void paint(Canvas canvas, Size size) {
-    final points = trafficPoints(data);
+    final grid = Paint()..color = Palette.line;
     for (var i = 0; i <= 2; i++) {
       final y = 2 + (size.height - 4) * i / 2;
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        Paint()..color = Palette.line,
-      );
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
     void draw(Color color, double Function(TrafficPoint) value) {
       final path = Path();
@@ -195,5 +262,5 @@ class _Plot extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Plot old) => true;
+  bool shouldRepaint(_Plot old) => points != old.points;
 }

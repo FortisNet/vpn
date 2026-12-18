@@ -22,9 +22,11 @@ class DiscoveryDashboard extends StatefulWidget {
     super.key,
     this.tray,
     this.fetch = fetchDirectory,
+    this.verify = verifyExit,
     this.tunnel = const MacTunnel(),
   });
   final DesktopTray? tray;
+  final Future<ExitEvidence> Function(String?) verify;
   final MacTunnel tunnel;
   final Future<DirectorySnapshot> Function() fetch;
 
@@ -32,7 +34,44 @@ class DiscoveryDashboard extends StatefulWidget {
   State<DiscoveryDashboard> createState() => _DiscoveryDashboardState();
 }
 
-class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
+class _DiscoveryDashboardState extends State<DiscoveryDashboard>
+    with WidgetsBindingObserver {
+  final gate = DirectoryRefreshGate();
+  bool foreground = true;
+  Timer? expiry;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    if (foreground && !changing) {
+      if (active) {
+        unawaited(checkExit());
+      } else {
+        unawaited(load());
+      }
+    }
+  }
+
+  Future<void> restore() async {
+    final saved = await cachedDirectory();
+    if (mounted && snapshot == null && saved.isNotEmpty) {
+      _update(() => snapshot = DirectorySnapshot('', saved));
+    }
+  }
+
+  Future<void> checkExit() async {
+    if (busy || !active || stopping) return;
+    final epoch = generation;
+    final evidence = await widget.verify(gateway);
+    if (!mounted || epoch != generation || snapshot == null || busy) return;
+    _update(
+      () => snapshot = DirectorySnapshot(
+        evidence == ExitEvidence.matched ? gateway! : '',
+        snapshot!.nodes,
+        profileUnavailable: snapshot!.profileUnavailable,
+      ),
+    );
+  }
+
   DirectorySnapshot? snapshot;
   int? _activation;
   @override
@@ -57,9 +96,15 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     refresh?.cancel();
     refresh = Timer.periodic(
       state == 'connected'
-          ? const Duration(seconds: 15)
+          ? const Duration(seconds: 60)
           : directoryRefreshInterval,
-      (_) => load(),
+      (_) {
+        if (state == 'connected') {
+          unawaited(checkExit());
+        } else if (foreground && !active && !changing) {
+          unawaited(load());
+        }
+      },
     );
   }
 
@@ -85,7 +130,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
       state == 'disconnected' &&
       !changing &&
       !busy &&
-      selected?.vpnReady == true &&
+      selected?.canRecheck == true &&
       snapshot?.nodes.contains(selected) == true;
 
   String get label => switch (state) {
@@ -128,7 +173,11 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
       gateway = ip;
       if (refreshIp) {
         generation++;
-        snapshot = null;
+        snapshot = snapshot == null
+            ? null
+            : DirectorySnapshot('', [
+                for (final n in snapshot!.nodes) n.savedCopy,
+              ]);
         message = null;
         updated = null;
         busy = false;
@@ -145,13 +194,16 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     if (querying || changing) return;
     querying = true;
     final epoch = generation;
-    final reply = await widget.tunnel.call('status');
+    final reply = await widget.tunnel
+        .call('status')
+        .timeout(const Duration(seconds: 3), onTimeout: () => 'unknown');
     querying = false;
     if (!mounted || changing || epoch != generation || reply == 'busy') return;
     final parts = reply.split(' ');
     if (parts.first == 'connected' && parts.length >= 2) {
       transition('connected', parts[1]);
       _update(() => history.update(parts.sublist(2)));
+      if (foreground && gate.update(history.degraded)) unawaited(load());
     } else if (parts.length == 2 &&
         const {
           'connected',
@@ -226,7 +278,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     if (!AccountGate.allowConnection(context)) return;
     if (changing || busy || state != 'disconnected') return;
     final before = generation;
-    await load();
+    await load(country: country);
     if (!mounted ||
         before != generation ||
         active ||
@@ -248,15 +300,20 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     if (start && !AccountGate.allowConnection(context)) return;
     if (changing || (start ? !canConnect : !active || stopping)) return;
     if (start &&
-        DateTime.now().difference(updated!).inSeconds + selected!.age >= 30) {
+        (selected!.saved ||
+            updated == null ||
+            DateTime.now().difference(updated!).inSeconds + selected!.age >=
+                selected!.lifetime)) {
       final node = selected!;
       final before = generation;
-      await load();
+      await load(country: node.country);
       if (!mounted ||
+          selected?.vpnReady != true ||
           before != generation ||
           !canConnect ||
           node.id != selected!.id ||
-          node.ip != selected!.ip) {
+          node.ip != selected!.ip ||
+          node.location != selected!.location) {
         return;
       }
     }
@@ -291,9 +348,15 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.fetch == fetchDirectory) unawaited(restore());
     unawaited(widget.tray?.start((_) => change(!active)));
-    unawaited(load());
-    unawaited(poll());
+    // Reopening a window on a live tunnel should only fetch its group.
+    unawaited(
+      poll().then((_) {
+        if (mounted && !active && !busy && !changing) unawaited(load());
+      }),
+    );
     widget.tunnel.listen(poll);
     scheduleStatus();
     scheduleRefresh();
@@ -303,12 +366,14 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
   void dispose() {
     refresh?.cancel();
     polling?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    expiry?.cancel();
     widget.tunnel.listen(null);
     widget.tray?.dispose();
     super.dispose();
   }
 
-  Future<void> load({bool afterDisconnect = false}) async {
+  Future<void> load({bool afterDisconnect = false, String? country}) async {
     if (busy || stopping) return;
     final epoch = generation;
     _update(() => busy = true);
@@ -317,7 +382,12 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
     final elapsed = Stopwatch()..start();
     try {
       try {
-        next = await widget.fetch();
+        next = await directoryView(
+          widget.fetch,
+          snapshot?.nodes ?? [],
+          country: country,
+          gateway: gateway,
+        );
       } catch (error) {
         // macOS may report disconnected before the normal DNS route is usable.
         // Only give a fast network failure one extra chance on the new path.
@@ -330,7 +400,12 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
         }
         await Future<void>.delayed(const Duration(seconds: 1));
         if (!mounted || epoch != generation) return;
-        next = await widget.fetch();
+        next = await directoryView(
+          widget.fetch,
+          snapshot?.nodes ?? [],
+          country: country,
+          gateway: gateway,
+        );
       }
     } on DirectoryRestricted {
       error = 'Directory access restricted by the server. Refresh to retry.';
@@ -353,12 +428,40 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
           selected = next.nodes.single;
         }
       }
-      snapshot = next;
+      expiry?.cancel();
+      snapshot =
+          next ??
+          (widget.fetch == fetchDirectory && snapshot != null
+              ? DirectorySnapshot('', [
+                  for (final n in snapshot!.nodes) n.savedCopy,
+                ])
+              : null);
+      if (next != null) scheduleExpiry(epoch, 0);
       message = next?.profileUnavailable == true
           ? 'Your device profile is unavailable or expired. Open My Account and choose Activate this device.'
           : error;
       updated = DateTime.now();
       busy = false;
+    });
+  }
+
+  void scheduleExpiry(int epoch, int elapsed) {
+    final next = nextDirectoryExpiry(snapshot!.nodes, elapsed);
+    if (next == null) return;
+    expiry = Timer(Duration(seconds: next - elapsed), () {
+      if (!mounted || generation != epoch || snapshot == null) return;
+      _update(() {
+        final data = snapshot!;
+        snapshot = DirectorySnapshot(
+          data.clientIp,
+          expireDirectory(data.nodes, next),
+          profileUnavailable: data.profileUnavailable,
+        );
+        selected = snapshot!.nodes
+            .where((n) => n.ip == selected?.ip)
+            .firstOrNull;
+        scheduleExpiry(epoch, next);
+      });
     });
   }
 
@@ -396,6 +499,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
               ? List.unmodifiable(history.samples)
               : null,
           cpu: cpu,
+          appCpu: history.appCpu,
+          appMemory: history.appMemory,
+          packetLoss: history.packetLoss,
+          jitter: history.jitter,
         ),
       ),
     );
@@ -506,14 +613,14 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                                 }
                               });
                               if (!collapsed.contains(group.key)) {
-                                unawaited(load());
+                                unawaited(load(country: group.key));
                               }
                             },
                             onConnect:
                                 !changing &&
                                     !busy &&
                                     state == 'disconnected' &&
-                                    group.value.any((s) => s.vpnReady)
+                                    group.value.any((s) => s.canRecheck)
                                 ? () => connectCountry(group.key)
                                 : null,
                           ),
@@ -535,7 +642,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                                   ),
                                   child: InkWell(
                                     borderRadius: BorderRadius.circular(14),
-                                    onTap: !n.vpnReady || active || changing
+                                    onTap: !n.canRecheck || active || changing
                                         ? null
                                         : () => _update(() {
                                             selected = n;
@@ -570,7 +677,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                                             ),
                                           ),
                                           if (state == 'connected' &&
-                                              n.vpnReady &&
+                                              n.canRecheck &&
                                               gateway != n.ip &&
                                               selected?.location == n.location)
                                             TextButton(
@@ -597,6 +704,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                                                   Text(
                                                     n.vpnReady
                                                         ? 'FortisWire'
+                                                        : n.saved
+                                                        ? 'Saved'
                                                         : 'Discovery only',
                                                     style: TextStyle(
                                                       color: n.vpnReady
@@ -722,7 +831,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                               const Text('••••••••')
                             else
                               CopyableValue(
-                                data?.clientIp,
+                                data?.clientIp == '' ? null : data?.clientIp,
                                 label: 'public IP',
                                 style: const TextStyle(
                                   fontSize: 17,
@@ -744,7 +853,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                             final node = nodes.firstWhere(
                               (n) => n.id == pin.id,
                             );
-                            if (active || changing || !node.vpnReady) return;
+                            if (active || changing || !node.canRecheck) return;
                             _update(() {
                               selected = node;
                               failure = null;
@@ -755,7 +864,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard> {
                       ),
                     ),
                     if (state == 'connected')
-                      TrafficChart(history.samples, cpu)
+                      TrafficChart(history, cpu)
                     else
                       Container(
                         width: double.infinity,

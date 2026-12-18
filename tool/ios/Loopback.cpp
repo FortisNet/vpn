@@ -5,7 +5,10 @@
 #include <vector>
 #include <cassert>
 #include <ctime>
+#include <libproc.h>
+#include <sys/resource.h>
 
+void testFixed(FWHealth*, bool);
 void testStandby(int, int, const char*, int, SecKeyRef, int);
 
 using namespace vpn;
@@ -71,21 +74,70 @@ struct Pipe {
     destination.receivePacket(packet);
   }
 };
+// Test-only encrypted datagram relay, bound to loopback at both ends.
+// Apply loss and delay only during the measurement, never at teardown.
+struct Radio {
+  Socket front, back;
+  std::atomic<bool> stopping{false}, impaired{false};
+  std::atomic<unsigned> dropped{0}, observed{0};
+  std::thread relay;
+  sockaddr_in start(sockaddr_in target) {
+    auto local = front.bind_local();
+    back.bind_local();
+    back.connect_local(target);
+    relay = std::thread([this] {
+      std::array<Byte, 65536> bytes{};
+      bool paired = false;
+      unsigned seq = 0;
+      while (!stopping) {
+        pollfd fds[]{{front.fd(), POLLIN, 0}, {back.fd(), POLLIN, 0}};
+        if (poll(fds, 2, 500) <= 0) continue;
+        for (int i = 0; i < 2; ++i) {
+          if (!(fds[i].revents & POLLIN)) continue;
+          sockaddr_in src{};
+          socklen_t len = sizeof(src);
+          auto n = recvfrom(fds[i].fd, bytes.data(), bytes.size(), 0,
+                            reinterpret_cast<sockaddr*>(&src), &len);
+          if (n <= 0) continue;
+          if (!paired) {
+            assert(i == 0);
+            front.connect_local(src);
+            paired = true;
+          }
+          if (impaired) {
+            ++observed;
+            if (++seq % 20 == 0) { ++dropped; continue; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10 + seq*37 % 71));
+          }
+          assert(write(fds[1-i].fd, bytes.data(), n) == n);
+        }
+      }
+    });
+    return local;
+  }
+  ~Radio() { stopping = true; if (relay.joinable()) relay.join(); }
+};
 // Each association has its own packet and control channels, just as on Apple.
 struct LoopbackLink {
+  std::unique_ptr<FWHealth, decltype(&FWHealthDestroy)> health{FWHealthCreate(), FWHealthDestroy};
   Socket server;
+  std::unique_ptr<Radio> radio;
   Pipe clientCtl{SOCK_STREAM}, serverCtl{SOCK_STREAM}, tx{SOCK_DGRAM}, rx{SOCK_DGRAM};
   std::thread client, gateway;
   char cipher = 0;
 
   LoopbackLink(SecKeyRef key, const char* directory, bool dual, std::string serverDir = "", int adapter = -1) {
     auto address = server.bind_local();
+    if (std::getenv("FW_POWER_RADIO")) {
+      radio = std::make_unique<Radio>();
+      address = radio->start(address);
+    }
     client = std::thread([this, key, directory, address, dual, adapter] {
       if (adapter >= 0) {
         testStandby(tx.fd[1], clientCtl.fd[1], directory, ntohs(address.sin_port), key, adapter);
         return;
       }
-      FWTransfer(tx.fd[1], clientCtl.fd[1], directory, "127.0.0.1", ntohs(address.sin_port), dual, key);
+      FWTransfer(tx.fd[1], clientCtl.fd[1], directory, "127.0.0.1", ntohs(address.sin_port), dual, key, health.get());
     });
     assert(server.readable(4000));
     sockaddr_in peer{};
@@ -187,8 +239,74 @@ void testHandoff(SecKeyRef key, const char* primary, const char* alternate) {
   for (bool duplex : {false, true})
     for (bool mixed : {false, true}) a.measure(duplex, mixed);
 #endif
+  assert(FWHealthAge(a.health.get()) >= 0);
   LoopbackLink* active = &a;
   active->probe();
+#ifdef FW_AEGIS_LOOPBACK
+  if (std::getenv("FW_POWER_SAMPLE")) {
+    auto usage = [] {
+      rusage_info_v6 u{};
+      assert(proc_pid_rusage(getpid(), RUSAGE_INFO_V6, reinterpret_cast<rusage_info_t*>(&u)) == 0);
+      return u;
+    };
+    // Includes both loopback endpoints. Compare ABBA to reduce order bias.
+    const bool compare = std::getenv("FW_POWER_COMPARE") != nullptr;
+    for (bool variant : {false, true, true, false}) {
+      const bool armed = compare || variant;
+      const bool fixed = compare ? !variant : armed;
+      std::unique_ptr<LoopbackLink> spare;
+      if (armed) {
+        spare = std::make_unique<LoopbackLink>(key, alternate, false, "second/");
+        spare->admit();
+        spare->probe();
+      }
+      testFixed(a.health.get(), fixed);
+      FWHealthArm(a.health.get(), armed);
+      std::this_thread::sleep_for(std::chrono::seconds(compare ? 10 : 2));
+      if (compare) assert(FWHealthFast(a.health.get()) == fixed);
+      unsigned before = 0, lost = 0;
+      if (a.radio) {
+        before = a.radio->observed;
+        lost = a.radio->dropped;
+        a.radio->impaired = true;
+        if (spare) spare->radio->impaired = true;
+      }
+      auto first = usage();
+      auto cpu = std::clock();
+      for (int i = 0; i < 40; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        assert(FWHealthAge(a.health.get()) >= 0);
+        if (spare) assert(FWHealthAge(spare->health.get()) >= 0);
+      }
+      double ms = double(std::clock()-cpu)*1000/CLOCKS_PER_SEC;
+      auto last = usage();
+      if (compare) {
+        assert(FWHealthFast(a.health.get()) == fixed);
+        printf("cadence=%s\n", fixed ? "fixed" : "adaptive");
+      }
+      if (a.radio) {
+        a.radio->impaired = false;
+        if (spare) spare->radio->impaired = false;
+        printf("radio packets=%u dropped=%u\n",
+               a.radio->observed-before + (spare ? spare->radio->observed.load() : 0),
+               a.radio->dropped-lost + (spare ? spare->radio->dropped.load() : 0));
+      }
+      printf("power armed=%d cpu_ms=%.3f energy_nj=%llu idle_wakeups=%llu resident=%llu\n",
+          armed, ms, last.ri_energy_nj-first.ri_energy_nj,
+          last.ri_pkg_idle_wkups-first.ri_pkg_idle_wkups, last.ri_resident_size);
+      fflush(stdout);
+      if (compare && !fixed) {
+        a.probe(256);
+        for (int i = 0; i < 100 && !FWHealthFast(a.health.get()); ++i)
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(FWHealthFast(a.health.get()));
+      }
+      if (spare) spare->retire();
+    }
+    testFixed(a.health.get(), false);
+    FWHealthArm(a.health.get(), false);
+  }
+#endif
 
   // Simulate a rejected health check after admission. A must survive.
   {

@@ -1,3 +1,4 @@
+import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
 
@@ -84,6 +85,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   RouteState state = RouteState.down;
   bool? verified;
   final proofAge = Stopwatch();
+  Duration get proofLifetime => Duration(seconds: verified == true ? 60 : 10);
+  bool quietTraffic = false;
   bool wrongExit = false;
   bool? device;
   bool publicTransport = false;
@@ -235,7 +238,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   String? cipher;
-  TunnelUsage? usage;
+  final history = TrafficHistory();
+  final usage = ValueNotifier<TunnelUsage?>(null);
   int lifecycle = 0;
 
   @override
@@ -243,7 +247,14 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'statusChanged' && mounted && foreground) {
+      if (call.method == 'profileChanged' && mounted) {
+        device = null;
+        lifecycle++;
+        lastSnapshot = null;
+      }
+      if ((call.method == 'statusChanged' || call.method == 'profileChanged') &&
+          mounted &&
+          foreground) {
         if (pending) {
           queued ??= 'status';
         } else {
@@ -251,24 +262,34 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         }
       }
     });
-    startPolling();
+    syncStatus();
   }
 
-  void startPolling() {
+  void syncStatus() {
     timer?.cancel();
     refresh('status');
   }
 
   void scheduleStatus() {
     timer?.cancel();
-    // Lab fixtures keep their rapid instrumentation loop.
-    final delay = managed || unconfigured
-        ? switch (state) {
-            RouteState.active => const Duration(seconds: 2),
-            RouteState.down || RouteState.denied => const Duration(seconds: 15),
-            _ => const Duration(seconds: 1),
-          }
-        : const Duration(milliseconds: 500);
+    // Native events report transitions. The timer samples visible charts
+    // and bounds recovery time if a status event was missed.
+    var delay = !managed && !unconfigured
+        ? const Duration(milliseconds: 500)
+        : error != null
+        ? const Duration(seconds: 2)
+        : switch (state) {
+            RouteState.active => Duration(seconds: quietTraffic ? 10 : 2),
+            RouteState.down || RouteState.denied => const Duration(minutes: 1),
+            _ => const Duration(seconds: 5),
+          };
+    if (managed &&
+        state == RouteState.active &&
+        !switching &&
+        verified != null) {
+      final remaining = proofLifetime - proofAge.elapsed;
+      if (remaining < delay) delay = remaining;
+    }
     timer = Timer(delay, () => refresh('status'));
   }
 
@@ -288,9 +309,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     setState(() {
       verified = null;
       cipher = null;
-      usage = null;
+      usage.value = null;
     });
-    if (resumed) startPolling();
+    if (resumed) syncStatus();
   }
 
   Future<void> refresh(String action, {String? gateway}) async {
@@ -332,6 +353,27 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       missingProfile = false;
       final parts = name?.split('/') ?? [];
       if (parts.isEmpty) throw const FormatException();
+      if (parts.last.startsWith('q:')) parts.removeLast();
+      final qualityIndex = parts.length - 5;
+      final quality = qualityIndex >= 6 && parts[qualityIndex].startsWith('q:')
+          ? parts.removeAt(qualityIndex)
+          : null;
+      final wasDegraded = history.degraded;
+      if (parts.first == 'active' &&
+          parts.length >= 10 &&
+          parts[parts.length - 4] == 'metrics') {
+        history.update([
+          parts[parts.length - 3],
+          parts[5],
+          parts[4],
+          parts[parts.length - 2],
+          parts.last,
+          ?quality,
+        ], singleProcess: true);
+        parts.removeRange(parts.length - 4, parts.length);
+      } else {
+        history.clear();
+      }
       String? peer;
       if (managed && parts.length == 7 && parts.first == 'active') {
         peer = parts.removeLast();
@@ -347,13 +389,26 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       }
       // New counters are not a new session. Never repeat HTTPS per poll.
       final identity = fields.join('/');
+      quietTraffic =
+          sample != null &&
+          lastSnapshot == identity &&
+          gatewayIP == peer &&
+          sample.upload == usage.value?.upload &&
+          sample.download == usage.value?.download &&
+          !history.degraded;
       final expired =
           managed &&
           !switching &&
           verified != null &&
-          proofAge.elapsed >= Duration(seconds: verified! ? 60 : 10);
-      if (lastSnapshot == identity && error == null && !expired) {
-        if (sample?.elapsed != usage?.elapsed) setState(() => usage = sample);
+          proofAge.elapsed >= proofLifetime;
+      if (lastSnapshot == identity &&
+          gatewayIP == peer &&
+          error == null &&
+          !expired) {
+        // Only quality transitions affect the server directory. Ordinary
+        // counters belong to the statistics panel, even within one second.
+        usage.value = sample;
+        if (wasDegraded != history.degraded) setState(() {});
         return;
       }
       final next = RouteState.values.byName(fields.first);
@@ -372,7 +427,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         gatewayIP = peer;
         state = next;
         cipher = suite;
-        usage = sample;
+        usage.value = sample;
         error = null;
         verified = null;
       });
@@ -386,7 +441,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       setState(() {
         verified = null;
         cipher = null;
-        usage = null;
+        usage.value = null;
         missingProfile = e is PlatformException && e.code == 'missing_profile';
         error = missingProfile
             ? (managed || unconfigured
@@ -439,6 +494,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   @override
   void dispose() {
     channel.setMethodCallHandler(null);
+    usage.dispose();
     invitation.dispose();
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
@@ -483,7 +539,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.failed => 'Tunnel unavailable',
     };
     return MobileDashboard(
+      key: ValueKey(managed),
       tablet: TabletVpn(
+        degraded: history.degraded,
         connect: (ip) => refresh('connect', gateway: ip),
         gateway: gatewayIP,
         switchTo: managed ? switchExit : null,
@@ -514,35 +572,45 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           const SizedBox(height: 12),
           Text(cipher!, style: const TextStyle(color: Colors.tealAccent)),
         ],
-        if (usage case final sample?) ...[
-          const SizedBox(height: 18),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 20,
-            runSpacing: 12,
-            children: [
-              for (final item in [
-                ('Session', sample.duration),
-                ('Uploaded', TunnelUsage.bytes(sample.upload)),
-                ('Downloaded', TunnelUsage.bytes(sample.download)),
-              ])
-                Column(
-                  mainAxisSize: MainAxisSize.min,
+        ValueListenableBuilder<TunnelUsage?>(
+          valueListenable: usage,
+          builder: (context, sample, _) {
+            if (sample == null) return const SizedBox.shrink();
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TrafficChart(history, null, showNode: false),
+                const SizedBox(height: 18),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 20,
+                  runSpacing: 12,
                   children: [
-                    Text(
-                      item.$1,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item.$2,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
+                    for (final item in [
+                      ('Session', sample.duration),
+                      ('Uploaded', TunnelUsage.bytes(sample.upload)),
+                      ('Downloaded', TunnelUsage.bytes(sample.download)),
+                    ])
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            item.$1,
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            item.$2,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
-            ],
-          ),
-        ],
+              ],
+            );
+          },
+        ),
         const SizedBox(height: 24),
         if (running || (!unconfigured && device != null))
           FilledButton(

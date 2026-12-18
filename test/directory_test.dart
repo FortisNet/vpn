@@ -1,9 +1,16 @@
 import 'dart:convert';
 
+import 'package:fortis_vpn/Service/mac_tunnel.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/Service/directory.dart';
 import 'package:fortis_vpn/discovery_dashboard.dart';
 import 'package:material_ui/material_ui.dart';
+
+class DisconnectedTunnel extends MacTunnel {
+  @override
+  Future<String> call(String method, [String? gateway]) async => 'disconnected';
+}
 
 void main() {
   const node = {
@@ -72,6 +79,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: DiscoveryDashboard(
+          tunnel: DisconnectedTunnel(),
           fetch: () async {
             if (++calls == 1) return read([node]);
             if (calls == 2) throw DirectoryRestricted();
@@ -90,7 +98,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('restricted'), findsOneWidget);
     expect(find.text('138.68.172.190'), findsNothing);
-    await tester.pump(const Duration(minutes: 2));
+    await tester.pump(const Duration(minutes: 5));
     await tester.pumpAndSettle();
     expect(find.textContaining('Could not reach'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

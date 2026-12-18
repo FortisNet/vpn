@@ -1,11 +1,11 @@
 package io.fortisnet.vpn
 
-/**
- * Main-thread gate for one TUN lifetime. Only defer a reconnect that
- * the retry policy has already authorized.
- */
+/** Main-thread gate for one TUN lifetime. A validated path returning
+ * after an outage may expedite one already authorised retry. */
 internal class TransportGate<T> {
     private val validated = mutableSetOf<T>()
+    @Volatile var offline = false
+        private set
     private var observed = false
     private var pending: (() -> Unit)? = null
     private var closed = false
@@ -14,24 +14,39 @@ internal class TransportGate<T> {
         if (closed) return
         if (!usable) {
             validated.remove(network)
+            offline = observed && validated.isEmpty()
             return
         }
+        val restored = observed && validated.isEmpty()
         observed = true
         validated.add(network)
-        val resume = pending
-        pending = null
-        resume?.invoke()
+        offline = false
+        if (restored) runPending()
     }
 
-    fun retry(action: () -> Unit) {
+    private fun runPending() {
+        val action = pending ?: return
+        pending = null
+        action()
+    }
+
+    fun retry(action: () -> Unit) = schedule({ it() }, action)
+
+    fun schedule(afterDelay: (() -> Unit) -> Unit, action: () -> Unit) {
         if (closed) return
         check(pending == null)
-        // With no evidence of a usable network yet, preserve the existing backoff.
-        if (observed && validated.isEmpty()) pending = action else action()
+        // Every deadline belongs to exactly one attempt. A callback left
+        // behind by an early recovery must not fire the following retry.
+        val ticket = { action() }
+        pending = ticket
+        afterDelay {
+            if (pending === ticket && (!observed || validated.isNotEmpty())) runPending()
+        }
     }
 
     fun close() {
         closed = true
+        offline = true
         pending = null
         validated.clear()
     }

@@ -47,6 +47,9 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread {
                                 updating.set(false)
                                 result.success(response)
+                                if (response == "ok" && call.method in setOf("enroll", "forget", "activateAccount")) {
+                                    channel.invokeMethod("profileChanged", null)
+                                }
                             }
                         }
                         return@setMethodCallHandler
@@ -59,8 +62,10 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     "gateways" -> {
+                        val checkPool = call.argument<Boolean>("checkPool") == true &&
+                            FortisService.state == "down"
                         kotlin.concurrent.thread {
-                            val addresses = try { if (managed.present()) managed.authorizedGateways() else null } catch (_: Exception) { emptyList() }
+                            val addresses = try { if (managed.present()) managed.authorizedGateways(checkPool) else null } catch (_: Exception) { emptyList() }
                             runOnUiThread { result.success(addresses) }
                         }
                         return@setMethodCallHandler
@@ -101,7 +106,16 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> { result.notImplemented(); return@setMethodCallHandler }
                 }
-                result.success(if (waiting) "permission" else FortisService.snapshot())
+                val snapshot = if (waiting) "permission" else FortisService.snapshot()
+                val metrics = if (snapshot.startsWith("active/")) runCatching {
+                    // The VPN service and UI share a process. Read current RSS
+                    // on the existing status cadence without walking the heap.
+                    val pages = java.io.File("/proc/self/statm").readText().split(' ')[1].toLong()
+                    val rss = pages * android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+                    val cpu = android.os.Process.getElapsedCpuTime() * 1000L
+                    "/metrics/${android.os.SystemClock.elapsedRealtimeNanos()}/$cpu/$rss"
+                }.getOrDefault("") else ""
+                result.success(snapshot + metrics)
             }
     }
 

@@ -170,11 +170,15 @@ final class TunnelManager {
               guard !answered else { return }
               answered = true
               if let data, let ip = String(data: data, encoding: .utf8), !ip.isEmpty {
+                var values = ip.split(separator: " ")
+                let quality = values.last?.hasPrefix("q:") == true ? " " + String(values.removeLast()) : ""
+                let base = values.joined(separator: " ")
                 #if os(macOS)
                 let metrics = (call.arguments as? [String: Any])?["traffic"] as? Bool == true
-                finish("connected " + (metrics ? ip : String(ip.prefix { $0 != " " })))
+                let summary = base + (values.count == 6 ? ProcessReading.fields() : "") + quality
+                finish("connected " + (metrics ? summary : String(ip.prefix { $0 != " " })))
                 #else
-                finish("connected " + ip)
+                finish("connected " + base + (values.count == 7 ? ProcessReading.fields() : "") + quality)
                 #endif
               } else { finish("recovering " + address) }
             }

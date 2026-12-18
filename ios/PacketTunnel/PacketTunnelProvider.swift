@@ -42,7 +42,33 @@ private final class Channel {
   }
 }
 
+// The detached worker holds this object through native shutdown, even if
+// the provider has already discarded its session on the control queue.
+private final class Health: @unchecked Sendable {
+  let pointer = FWHealthCreate()
+  var loss: Int { Int(FWLossPermille(pointer)) }
+  var jitter: Int { Int(FWJitterMs(pointer)) }
+  var fast: Bool { FWHealthFast(pointer) }
+  var age: Int64 { FWHealthAge(pointer) }
+  func arm(_ enabled: Bool) { FWHealthArm(pointer, enabled) }
+  deinit { FWHealthDestroy(pointer) }
+}
+
+// SecKey is immutable. Keep the key and health meter alive together until
+// the blocking native call returns, including cancellation during admission.
+private final class WorkerContext: @unchecked Sendable {
+  let key: SecKey
+  let health: Health
+  init(_ key: SecKey, _ health: Health) {
+    self.key = key
+    self.health = health
+  }
+}
+
 private final class Session {
+  let health = Health()
+  var reserve = false
+  var admission: Task<Void, Never>?
   let association = UUID().uuidString
   let control: Channel
   let packets: Channel
@@ -59,7 +85,7 @@ private final class Session {
       throw error
     }
   }
-  func cancel() { control.cancel(); packets.cancel() }
+  func cancel() { admission?.cancel(); control.cancel(); packets.cancel() }
 }
 
 // All mutable state is confined to queue. Network and worker callbacks dispatch
@@ -90,10 +116,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var handoff: ExitHandoff?
   private var switchReply: ((Data?) -> Void)?
 
-  private var forwarding: Session? {
-    handoff?.phase == .confirming ? candidate : session
-  }
-
   override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
     queue.async {
       guard self.session?.ready == true, let peer = self.peer else { completionHandler?(nil); return }
@@ -102,19 +124,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return
       }
       if messageData == Data([1]) {
-        let currentPeer = self.handoff?.phase == .confirming ? self.handoff?.target ?? peer : peer
-        #if os(iOS)
-        guard let id = self.forwarding?.association else { completionHandler?(nil); return }
-        completionHandler?(Data((currentPeer + " " + id).utf8))
-        #else
         let time = DispatchTime.now().uptimeNanoseconds
-        completionHandler?(Data("\(currentPeer) \(time) \(self.downloaded) \(self.uploaded)".utf8))
+        guard let health = self.session?.health else { completionHandler?(nil); return }
+        let fields = " \(time) \(self.downloaded) \(self.uploaded)" + ProcessReading.fields()
+          + " q:\(health.loss):\(health.jitter)"
+        #if os(iOS)
+        guard let id = self.session?.association else { completionHandler?(nil); return }
+        completionHandler?(Data((peer + " " + id + fields).utf8))
+        #else
+        completionHandler?(Data((peer + fields).utf8))
         #endif
         return
       }
       guard messageData.first == 2, (8...16).contains(messageData.count),
             let target = String(data: messageData.dropFirst(), encoding: .ascii),
-            self.candidate == nil, target != peer, self.refresh == nil, self.routesInstalled,
+            self.switchReply == nil, target != peer, self.refresh == nil, self.routesInstalled,
             let id = self.profileID, let reply = completionHandler else { completionHandler?(nil); return }
       do {
         guard try Identity.renewal(id) == nil else { throw WireError.busy }
@@ -122,6 +146,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         guard currentID == id, signed.location != nil else { throw WireError.profile }
         _ = try signed.forPeer(peer)
         let profile = try signed.forPeer(target)
+        if let spare = self.candidate {
+          guard spare.reserve, self.handoff?.target == target,
+                self.handoff?.phase != .confirming else { throw WireError.busy }
+          self.switchReply = reply
+          if self.handoff?.phase == .parked { try self.promote(spare) }
+          return
+        }
         self.switchReply = reply
         self.handoff = ExitHandoff(target: target, slot: profile.slot)
         try self.launch(profile, key, switching: true)
@@ -132,18 +163,116 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
   }
 
-  private func abortSwitch() {
+  private var standbySchedule = StandbySchedule()
+  private var standbyPolicy = StandbyPolicy()
+  private var challenges = [(sent: Int64, probe: ExitProbe)]()
+  private var armRevision = 0
+  private var nowMS: Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+
+  private func scheduleStandby(after delay: Double) {
+    guard let owner = session, owner.ready, let primary = peer, let id = profileID else { return }
+    armRevision += 1
+    let revision = armRevision
+    queue.asyncAfter(deadline: .now() + delay) { [weak self, weak owner] in
+      guard let self, let owner, self.session === owner, self.armRevision == revision,
+            self.candidate == nil, self.refresh == nil, self.profileID == id,
+            let (pool, key, currentID) = try? Identity.current(), currentID == id,
+            let location = pool.location, let backups = pool.backups, backups.count == 1,
+            (try? Identity.hasAccount(key)) == true else { return }
+      let allowed = Set(backups.keys).union([pool.gateway])
+      guard allowed.contains(primary) else { return }
+      let path = self.pathRevision
+      let association = owner.association
+      Task { [weak self] in
+        let listing = try? await GatewayDirectory.read(near: primary)
+        guard let self else { return }
+        self.queue.async {
+          guard self.session?.association == association, self.armRevision == revision,
+                self.candidate == nil, self.profileID == id, self.refresh == nil else { return }
+          guard self.pathRevision == path, self.monitor?.currentPath.status == .satisfied,
+                let target = listing?.best(location: location, allowed: allowed, failed: [primary],
+                                           now: Int64(Date().timeIntervalSince1970)) else {
+            self.scheduleStandby(after: self.standbySchedule.retry())
+            return
+          }
+          do {
+            guard try Identity.renewal(id) == nil else { return }
+            let (latest, signer, latestID) = try Identity.current()
+            guard latestID == id, latest.location == location, latest.backups?.count == 1 else { return }
+            _ = try latest.forPeer(primary)
+            let profile = try latest.forPeer(target)
+            self.handoff = ExitHandoff(target: target, slot: profile.slot)
+            self.session?.health.arm(true)
+            try self.launch(profile, signer, switching: true, primary: primary)
+          } catch { self.abortSwitch(rebuild: true) }
+        }
+      }
+    }
+  }
+
+  private func watchStandby(_ spare: Session, after delay: Int = 250) {
+    queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self, weak spare] in
+      guard let self, let spare, self.candidate === spare, self.handoff?.phase == .parked,
+            let owner = self.session else { return }
+      let fast = owner.health.fast
+      let age = owner.health.age
+      let now = self.nowMS
+      self.challenges.removeAll { now - $0.sent > 1500 }
+      let action = self.standbyPolicy.sample(now: now, active: age, spare: spare.health.age,
+                                            online: self.monitor?.currentPath.status == .satisfied, fast: fast,
+                                            loss: owner.health.loss, jitter: owner.health.jitter,
+                                            steady: FWHealthSteady(owner.health.pointer))
+      do {
+        switch action {
+        case .challenge:
+          let probe = ExitProbe(slot: owner.policy.slot)
+          if self.challenges.count >= 10 { self.challenges.removeFirst() }
+          self.challenges.append((self.nowMS, probe))
+          let packet = probe.packet
+          guard write(owner.packets.fd, packet, packet.count) == packet.count else { throw WireError.transport }
+          self.watchStandby(spare, after: self.standbyPolicy.interval)
+        case .promote:
+          try self.promote(spare)
+        case .wait:
+          self.watchStandby(spare, after: StandbyPolicy.nextCheck(age, fast: fast))
+        }
+      } catch { self.abortSwitch() }
+    }
+  }
+
+  private func promote(_ spare: Session) throws {
+    guard (0...1200).contains(spare.health.age), let bytes = try handoff?.promote(),
+          write(spare.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
+    queue.asyncAfter(deadline: .now() + 4) { [weak self, weak spare] in
+      guard let self, let spare, self.candidate === spare,
+            self.handoff?.probe?.packet == bytes else { return }
+      self.abortSwitch()
+    }
+  }
+
+  private func disarm() {
+    session?.health.arm(false)
+    standbyPolicy = StandbyPolicy()
+    challenges.removeAll()
+    armRevision += 1
+  }
+
+  private func abortSwitch(rebuild: Bool = false) {
+    let retrySpare = rebuild || candidate != nil || handoff != nil
+    disarm()
     candidate?.cancel()
     candidate = nil
     handoff = nil
     let reply = switchReply
     switchReply = nil
     reply?(nil)
+    if retrySpare { scheduleStandby(after: standbySchedule.retry()) }
   }
 
   private func checkCandidate(_ current: Session) throws {
     queue.asyncAfter(deadline: .now() + 4) { [weak self, weak current] in
-      guard let self, let current, self.candidate === current else { return }
+      guard let self, let current, self.candidate === current, self.handoff?.phase != .parked,
+            !(current.reserve && self.handoff?.phase == .confirming) else { return }
       self.abortSwitch()
     }
     guard let bytes = try handoff?.admitted() else { throw WireError.transport }
@@ -153,14 +282,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private func candidatePackets(_ current: Session, _ profile: Profile) {
     guard let phase = handoff?.phase else { return }
     do {
+      // During the final round trip the original owner can recover. A
+      // manual choice still takes precedence over automatic failover.
+      if phase == .confirming, current.reserve, switchReply == nil, let owner = session,
+         !standbyPolicy.stillNeeded(now: nowMS, active: owner.health.age,
+                                   online: monitor?.currentPath.status == .satisfied) {
+        handoff?.withdrawPromotion()
+        watchStandby(current)
+      }
       try PacketBridge.receive(from: current.packets.fd, dual: profile.dual, ready: current.ready, scratch: scratch,
                                consume: { packet in
-        let matched = self.handoff?.accept(packet) == true
-        return matched || phase != .confirming
-      }) { packets, families in
-        self.submit(packets, families)
-      }
-      if handoff?.phase == .complete {
+        // Drain only proofs here. The owner keeps both directions of
+        // packetFlow until the serial queue commits the verified switch.
+        _ = self.handoff?.accept(packet, park: current.reserve)
+        return true
+      }) { _, _ in false }
+      if phase == .checking && handoff?.phase == .parked {
+        if switchReply != nil { try promote(current) }
+        else {
+          standbySchedule.parked()
+          watchStandby(current)
+        }
+      } else if handoff?.phase == .complete {
+        disarm()
+        current.reserve = false
         let old = session
         session = current
         peer = profile.gateway
@@ -171,6 +316,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         let reply = switchReply
         switchReply = nil
         reply?(Data(profile.gateway.utf8))
+        standbySchedule.promoted()
+        scheduleStandby(after: StandbySchedule.initial)
       } else if phase == .checking, handoff?.phase == .confirming, let bytes = handoff?.probe?.packet {
         guard write(current.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
       }
@@ -193,6 +340,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       self.startReply = completionHandler
       self.retry = RetryBudget()
       self.transport = TransportGate()
+      self.standbySchedule = StandbySchedule()
       let epoch = self.generation
       let monitor = NWPathMonitor()
       self.monitor = monitor
@@ -206,6 +354,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
           provider.pathType = kind
           provider.pathRevision += 1
           let revision = provider.pathRevision
+          if changed && provider.candidate?.reserve == true { provider.abortSwitch() }
           if changed, let active = provider.session, active.ready {
             provider.queue.asyncAfter(deadline: .now() + 0.35) { [weak provider, weak active] in
               guard let provider, let active, provider.generation == epoch,
@@ -235,7 +384,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     let allowed = Set(backups.keys).union([profile.gateway])
     let epoch = generation
     refresh = Task { [weak self] in
-      let listing = try? await GatewayDirectory.read()
+      let listing = try? await GatewayDirectory.read(near: profile.gateway)
       guard let self else { return }
       self.queue.async {
         guard self.generation == epoch, self.profileID == id else { return }
@@ -299,11 +448,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     } catch { reject(error) }
   }
 
-  private func launch(_ profile: Profile, _ key: SecKey, switching: Bool) throws {
+  private func launch(_ profile: Profile, _ key: SecKey, switching: Bool, primary: String? = nil) throws {
     let dir = try profile.credentials()
     let current: Session
     do { current = try Session(slot: profile.slot, queue: queue) }
     catch { try? FileManager.default.removeItem(at: dir); throw error }
+    current.reserve = primary != nil
     if switching { candidate = current } else { session = current }
     current.control.source.setEventHandler { [weak self, weak current] in
       guard let self, let current, self.session === current || self.candidate === current else { return }
@@ -315,13 +465,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       else if self.session === current { self.deliver(current, profile.dual) }
     }
     let packets = current.packets.worker, control = current.control.worker
-    Task.detached(priority: .userInitiated) {
+    let context = WorkerContext(key, current.health)
+    current.admission = Task.detached(priority: .userInitiated) {
       @Sendable func cleanup() {
         close(control)
         close(packets)
         try? FileManager.default.removeItem(at: dir)
       }
-      do { try await Identity.lease(key, profile.gateway) }
+      do {
+        try Task.checkCancellation()
+        try await Identity.lease(context.key, profile.gateway, primary: primary)
+        try Task.checkCancellation()
+      }
       catch {
         // Distinguish an authorization request failure from worker EOF.
         var leaseFailure: UInt8 = 76
@@ -332,12 +487,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       // The blocking packet pump must not occupy Swift's cooperative executor.
       DispatchQueue.global(qos: .userInitiated).async {
         defer { cleanup() }
-        FWTransfer(packets, control, dir.path, profile.gateway, profile.port, profile.dual, key)
+        withExtendedLifetime(context) {
+          FWTransfer(packets, control, dir.path, profile.gateway, profile.port, profile.dual,
+                     context.key, context.health.pointer)
+        }
       }
     }
     queue.asyncAfter(deadline: .now() + 20) { [weak self, weak current] in
       guard let self, let current else { return }
-      if self.candidate === current { self.abortSwitch() }
+      if self.candidate === current && !current.ready { self.abortSwitch() }
       else if self.session === current && !current.ready { self.lost(reason: .setupTimeout) }
     }
   }
@@ -372,6 +530,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             candidate = nil
             retry.authenticated()
             previous.cancel()
+            scheduleStandby(after: StandbySchedule.initial)
             return
           }
           try checkCandidate(current)
@@ -404,6 +563,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     retry.authenticated()
     failed.removeAll()
     reasserting = false
+    scheduleStandby(after: StandbySchedule.initial)
     reads.activate(dual: profile.dual)
     readFlow()
     let reply = startReply
@@ -416,11 +576,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     packetFlow.readPackets { [weak self] packets, families in
       guard let self else { return }
       self.queue.async {
-        if let dual = self.reads.accept(token), let current = self.forwarding, current.ready {
+        if let dual = self.reads.accept(token), let current = self.session, current.ready {
           do { self.adapterDrops &+= try PacketBridge.send(packets, families: families, dual: dual, to: current.packets.fd, uploaded: &self.uploaded) }
           catch {
-            if self.candidate === current { self.abortSwitch(); self.readFlow() }
-            else { self.lost() }
+            self.lost()
             return
           }
         }
@@ -437,13 +596,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
   private func deliver(_ current: Session, _ dual: Bool) {
     do {
-      try PacketBridge.receive(from: current.packets.fd, dual: dual, ready: current.ready && forwarding === current, scratch: scratch) {
+      try PacketBridge.receive(from: current.packets.fd, dual: dual, ready: current.ready && session === current, scratch: scratch,
+          consume: { packet in
+            guard !self.challenges.isEmpty, let peer = self.peer,
+                  packet.count >= 40, packet[9] == 17, packet[20] == 0, packet[21] == 53 else { return false }
+            let bytes = Array(packet)
+            guard let index = self.challenges.firstIndex(where: { $0.probe.matches(bytes, expected: peer) })
+            else { return false }
+            let sent = self.challenges.remove(at: index).sent
+            let now = self.nowMS
+            if now - sent <= 1000 { self.standbyPolicy.proved(at: now) }
+            return true
+          }) {
         submit($0, $1)
       }
     } catch { lost() }
   }
 
   private func lost(renewing: Bool = false, reason: TunnelStartFailure = .handshakeFailed) {
+    transport.cancel()
     if !renewing, let peer { failed.insert(peer) }
     abortSwitch()
     reads.suspend()
@@ -458,13 +629,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
     reasserting = true
     let epoch = generation
+    let ticket = transport.schedule()
     queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-      guard let self, self.generation == epoch, self.transport.shouldRetryNow() else { return }
+      guard let self, self.generation == epoch, self.transport.due(ticket) else { return }
       self.connect()
     }
   }
 
   private func reject(_ error: Error) {
+    transport.cancel()
     guard routesInstalled else { terminate(error); return }
     abortSwitch()
     reads.suspend()

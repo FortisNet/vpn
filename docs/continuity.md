@@ -1,7 +1,7 @@
 # FortisWire continuity and rollout
 
 Implementation notes for the [end-user audit](end-user-audit.md), 15 December 2026.
-Changes are local. The public gateway and directory have not been updated.
+This is a historical rollout snapshot. See the [current client flow](connection-flow.md) and [gateway measurements](gateway-handoff.md) for subsequent changes.
 
 ## What changes for users
 

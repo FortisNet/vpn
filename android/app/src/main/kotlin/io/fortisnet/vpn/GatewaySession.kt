@@ -12,6 +12,7 @@ internal class GatewaySession(
     val temporary: Boolean = true,
     val failover: ((Set<String>) -> GatewaySession)? = null,
     val alternate: ((String) -> GatewaySession)? = null,
+    val reserve: (() -> GatewaySession?)? = null,
     val credentials: () -> Pair<File, SigningMaterial>
 )
 

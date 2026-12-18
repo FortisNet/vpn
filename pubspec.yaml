@@ -14,6 +14,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   in_app_purchase: ^3.3.0
   material_ui: ^1.1.0
+  path_provider: ^2.1.6
   tray_manager: ^0.5.3
   url_launcher: ^6.3.3
   window_manager: ^0.5.2

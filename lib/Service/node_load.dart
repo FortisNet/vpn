@@ -35,7 +35,7 @@ Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
 bool _measured(RegisteredNode n) =>
     n.vpnReady && n.age < 30 && n.cpuPercent != null;
 String countryLoad(List<RegisteredNode> nodes) {
-  final ready = nodes.where((n) => n.vpnReady && n.age < 90);
+  final ready = nodes.where((n) => n.vpnReady && n.age < n.lifetime);
   final measured = ready.where(_measured);
   if (measured.isEmpty) return 'CPU unavailable';
   final avg =
@@ -48,17 +48,19 @@ String countryLoad(List<RegisteredNode> nodes) {
 
 RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
   final ready = nodes
-      .where((n) => n.country == country && n.vpnReady && n.age < 90)
+      .where((n) => n.country == country && n.vpnReady && n.age < n.lifetime)
       .toList();
   // A sole endpoint needs no load comparison. Unknown is never treated as zero.
   if (ready.length == 1) return ready.single;
   final candidates = ready.where(_measured).toList()
     ..sort((a, b) {
       if (a.sustainedLoad != b.sustainedLoad) return a.sustainedLoad ? 1 : -1;
-      final cpu = a.cpuPercent!.compareTo(b.cpuPercent!);
-      if (cpu != 0) return cpu;
+      final cost = a.selectionCost.compareTo(b.selectionCost);
+      if (cost != 0) return cost;
       final age = a.age.compareTo(b.age);
-      return age != 0 ? age : a.id.compareTo(b.id);
+      if (age != 0) return age;
+      final ip = a.ip.compareTo(b.ip);
+      return ip != 0 ? ip : a.id.compareTo(b.id);
     });
   return candidates.firstOrNull;
 }
@@ -77,5 +79,68 @@ VpnNode? directoryMarker(RegisteredNode s) {
     latitude: geo.latitude,
     longitude: geo.longitude,
     latencyMs: 0,
+  );
+}
+
+/// Refresh just the requested group. Other groups remain browsable but
+/// must pass a new live profile check before a user can connect.
+Future<DirectorySnapshot> directoryView(
+  Future<DirectorySnapshot> Function() fetch,
+  List<RegisteredNode> previous, {
+  String? country,
+  String? gateway,
+}) async {
+  if (fetch != fetchDirectory || (country == null && gateway == null)) {
+    return fetch();
+  }
+  final local = previous.where((n) => n.ip == gateway).firstOrNull;
+  String path;
+  if (country != null) {
+    final region = previous
+        .where((n) => n.country == country)
+        .firstOrNull
+        ?.location
+        .split(',')
+        .last
+        .trim();
+    final code = region == 'UK' ? 'GB' : region;
+    if (code == null || !RegExp(r'^[A-Z]{2}$').hasMatch(code)) {
+      if (gateway == null) return fetch();
+      throw const FormatException('Unknown group');
+    }
+    path = '/api/nodes/$code';
+  } else {
+    path = '/api/nodes/near/$gateway';
+  }
+  final result = await fetchScope(path);
+  return mergeScope(
+    previous,
+    result,
+    country: country,
+    location: local?.location,
+  );
+}
+
+DirectorySnapshot mergeScope(
+  List<RegisteredNode> previous,
+  DirectorySnapshot result, {
+  String? country,
+  String? location,
+}) {
+  final ids = result.nodes.map((n) => n.id).toSet();
+  final ips = result.nodes.map((n) => n.ip).toSet();
+  final nodes = [
+    ...result.nodes,
+    for (final n in previous)
+      if ((country != null ? n.country != country : n.location != location) &&
+          !ids.contains(n.id) &&
+          !ips.contains(n.ip))
+        n.savedCopy,
+  ];
+  nodes.sort((a, b) => a.id.compareTo(b.id));
+  return DirectorySnapshot(
+    result.clientIp,
+    nodes,
+    profileUnavailable: result.profileUnavailable,
   );
 }

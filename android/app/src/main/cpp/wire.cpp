@@ -81,7 +81,10 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
     require(protect && env->CallBooleanMethod(service, protect, socket.fd()) && !env->ExceptionCheck(), "protect");
     require(connect(socket.fd(), reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0, "endpoint");
     Meter meter(id);
-    vpn::point::transfer(false, socket, isolated >= 0 ? isolated : tun, true, 0, nullptr, true, {control, control, std::string(path.text) + "/", true, overlap == JNI_TRUE, &meter.counters, key.get(), dual == JNI_TRUE, isolated >= 0 ? tun : -1});
+    Supervisor supervisor{control, control, std::string(path.text) + "/", true, overlap == JNI_TRUE,
+                          &meter.counters, key.get(), dual == JNI_TRUE, isolated >= 0 ? tun : -1};
+    supervisor.rapid_controls = true;
+    vpn::point::transfer(false, socket, isolated >= 0 ? isolated : tun, true, 0, nullptr, true, supervisor);
     return JNI_TRUE;
   } catch (const std::runtime_error& e) {
     // Only record the failing stage, never endpoints or certificate paths.
@@ -101,15 +104,33 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
 
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_io_fortisnet_vpn_FortisService_traffic(JNIEnv* env, jclass, jlong id) {
-  jlong bytes[2];
+  jlong bytes[9];
   {
     std::lock_guard lock(registry);
     auto it = live.find(id);
     if (it == live.end()) return nullptr;
     bytes[0] = jlong(it->second->sent.load(std::memory_order_relaxed));
     bytes[1] = jlong(it->second->received.load(std::memory_order_relaxed));
+    auto last = it->second->last_control_ms.load(std::memory_order_acquire);
+    auto received = it->second->ack_received_ms.load(std::memory_order_relaxed);
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    bytes[4] = it->second->loss_permille.load(std::memory_order_relaxed);
+    bytes[5] = it->second->jitter_ms.load(std::memory_order_relaxed);
+    bytes[3] = it->second->fast.load(std::memory_order_relaxed);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+    bytes[2] = last ? ms - last : -1;
+    bytes[8] = it->second->control_window.load(std::memory_order_relaxed);
+    bytes[7] = it->second->steady_path.load(std::memory_order_relaxed);
+    bytes[6] = received ? ms - received : -1;
   }
-  auto result = env->NewLongArray(2);
-  if (result) env->SetLongArrayRegion(result, 0, 2, bytes);
+  auto result = env->NewLongArray(9);
+  if (result) env->SetLongArrayRegion(result, 0, 9, bytes);
   return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_fortisnet_vpn_FortisService_arm(JNIEnv*, jclass, jlong id, jboolean enabled) {
+  std::lock_guard lock(registry);
+  auto it = live.find(id);
+  if (it != live.end()) it->second->armed.store(enabled == JNI_TRUE, std::memory_order_relaxed);
 }

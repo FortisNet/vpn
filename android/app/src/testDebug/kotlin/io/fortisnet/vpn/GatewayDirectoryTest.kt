@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GatewayDirectoryTest {
+    @Test fun weightedPoolExcludesUnpinnedAndFailedGateways() {
+        val raw = """{"clientIp":"192.0.2.1","version":1,"serverTime":100,"nodes":[{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-2","ipv4":"192.0.2.2","cpuPercent":10,"gatewayCost":5300},{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-3","ipv4":"192.0.2.3","cpuPercent":45,"gatewayCost":2600},{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-4","ipv4":"192.0.2.4","cpuPercent":1,"gatewayCost":200}]}"""
+        val peers = setOf("192.0.2.2","192.0.2.3")
+        fun pick(json: String, failed: Set<String>) = GatewayDirectory.recovery(json,"London, UK",peers,failed,100)
+        assertEquals("192.0.2.3",pick(raw,emptySet()))
+        assertEquals("192.0.2.2",pick(raw,setOf("192.0.2.3")))
+        assertEquals("192.0.2.2",pick(raw.replace("2600","10001"),emptySet()))
+        assertEquals("192.0.2.3",pick(raw,peers))
+    }
+
     @Test fun exhaustedPoolNeverFallsBackToAnUnhealthyPeer() {
         val json = """{"version":1,"serverTime":100,"nodes":[
             {"ipv4":"a","location":"London","vpnReady":false,"lastSeen":100},

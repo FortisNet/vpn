@@ -8,6 +8,35 @@ class TransportGateTest {
     private var starts = 0
     private fun retry() = gate.retry { starts++ }
 
+    @Test fun restorationExpeditesOnlyTheAuthorisedRetry() {
+        val deadlines = mutableListOf<() -> Unit>()
+        fun schedule() = gate.schedule({ deadlines.add(it) }) { starts++ }
+        gate.update(1, true)
+        schedule()
+        gate.update(1, true)
+        assertEquals(0, starts)
+        gate.update(1, false)
+        assertTrue(gate.offline)
+        gate.update(2, true)
+        assertFalse(gate.offline)
+        assertEquals(1, starts)
+        schedule()
+        deadlines.first()()
+        assertEquals(1, starts)
+        deadlines.last()()
+        assertEquals(2, starts)
+    }
+
+    @Test fun closingCancelsDeadlineAndRestoration() {
+        lateinit var expiry: () -> Unit
+        gate.update(1, true)
+        gate.schedule({ expiry = it }) { starts++ }
+        gate.close()
+        gate.update(2, true)
+        expiry()
+        assertEquals(0, starts)
+    }
+
     @Test fun unknownConnectivityPreservesBoundedRetry() {
         gate.update(1, false)
         retry()
@@ -35,6 +64,7 @@ class TransportGateTest {
         gate.update(2, true)
         gate.update(1, false)
         assertEquals(0, starts)
+        assertFalse(gate.offline)
         retry()
         assertEquals(1, starts)
     }
