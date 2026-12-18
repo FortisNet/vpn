@@ -25,7 +25,56 @@ import javax.net.ssl.HttpsURLConnection
 internal class ManagedDevice(private val context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "managed.v1"))
     private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
-    fun present() = file.baseFile.exists()
+    private val productFile = AtomicFile(File(context.noBackupFilesDir, "product.v1"))
+    fun hasProduct() = productFile.baseFile.exists()
+    fun present() = file.baseFile.exists() || hasProduct()
+
+    private fun product(): ProductProfile = synchronized(lock) {
+        require(productFile.baseFile.length() in 33L..131072L)
+        val bytes = productFile.readFully()
+        val record = bytes.copyOfRange(32, bytes.size)
+        check(MessageDigest.isEqual(bytes.copyOf(32), tag(record)))
+        ProductProfile(record.decodeToString(), pair())
+    }
+
+    fun productExpiry() = if (hasProduct()) product().expires else null
+
+    fun installProduct(text: String) = synchronized(lock) {
+        val bytes = text.toByteArray()
+        require(!file.baseFile.exists() && !Provisioning.hasFixture(context) && bytes.size in 1..131040)
+        ProductProfile(text, pair()).checkTime()
+        if (!store.containsAlias(MAC)) {
+            val spec = KeyGenParameterSpec.Builder(MAC, KeyProperties.PURPOSE_SIGN)
+                .setDigests(KeyProperties.DIGEST_SHA256).build()
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
+                .apply { init(spec) }.generateKey()
+        }
+        val out = productFile.startWrite()
+        try {
+            out.write(tag(bytes) + bytes)
+            productFile.finishWrite(out)
+        } catch (e: Exception) {
+            productFile.failWrite(out)
+            throw e
+        }
+    }
+
+    // A slot determines the TUN address. Keep it fixed through handover.
+    // If a cold start fails, the next Connect tries another candidate.
+    private val slotHint get() = context.getSharedPreferences("direct-route", Context.MODE_PRIVATE)
+    fun productSession(preferred: String?): GatewaySession {
+        val profile = product()
+        val slot = slotHint.getInt("slot", profile.initialSlot()).takeIf { it in 29..31 } ?: profile.initialSlot()
+        slotHint.edit().putInt("slot", if (slot == 31) 29 else slot + 1).apply()
+        return profile.session(preferred, slot) { peer ->
+            product().material(context.cacheDir, peer)
+        }
+    }
+
+    fun rememberSlot(slot: Int) {
+        if (slot in 29..31 && hasProduct()) slotHint.edit().putInt("slot", slot).apply()
+    }
+
     private fun pair() = KeyPair(store.getCertificate(SIGN).publicKey,
         (store.getKey(SIGN, null) as PrivateKey).also { check(it.encoded == null) })
 
@@ -63,6 +112,7 @@ internal class ManagedDevice(private val context: Context) {
     }
 
     fun authorizedGateways(checkPool: Boolean = false): List<String> {
+        if (hasProduct()) return product().servers.keys.toList()
         val profile = synchronized(lock) {
             val current = read()
             val now = android.os.SystemClock.elapsedRealtime()
@@ -166,6 +216,8 @@ internal class ManagedDevice(private val context: Context) {
         accountMarker.delete()
         store.deleteEntry(SIGN)
         store.deleteEntry(MAC)
+        slotHint.edit().clear().apply()
+        productFile.delete()
         file.delete()
         check(!present())
     }

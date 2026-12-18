@@ -30,6 +30,7 @@ const accountEnabled = bool.fromEnvironment(
 );
 const _host = 'account.fortisnet.io';
 const _key = 'fortis.vpn.session.v1';
+const _productMarker = 'fortis.vpn.product.v1';
 const _products = {'io.fortisnet.vpn.monthly', 'io.fortisnet.vpn.yearly'};
 
 class AccountFailure implements Exception {
@@ -120,7 +121,9 @@ class AccountGate extends StatefulWidget {
     if (account == null) {
       return true;
     } // Standalone preview and native test harnesses.
-    if (account.api.session != null &&
+    if (account.api.session != null && account.cachedProduct) return true;
+    if (!account.directProduct &&
+        account.api.session != null &&
         account.active &&
         !account.stale &&
         (account.plan?.actions != true ||
@@ -277,6 +280,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     cursor = null;
   });
 
+  bool get directProduct =>
+      Platform.isAndroid && const bool.fromEnvironment('FORTIS_DIRECT_PRODUCT');
+  int productExpiry = 0;
+  int get remaining =>
+      productExpiry - DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  bool get cachedProduct =>
+      directProduct &&
+      remaining > 0 &&
+      (stale || plan == null || (active && plan!.local));
   Timer? timer;
   int activationVersion = 0;
   bool stale = false;
@@ -450,7 +462,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       return;
     }
     final resume = resumeConnection!;
-    if (plan?.actions == true && !plan!.local) await activateDevice();
+    if ((directProduct && remaining <= 0) ||
+        (plan?.actions == true && !plan!.local)) {
+      await activateDevice();
+    }
     if (!mounted ||
         !foreground ||
         !active ||
@@ -519,6 +534,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       }
       if (api.session != null) {
         consent = true;
+        if (directProduct &&
+            await storage.read(key: _productMarker) == 'active') {
+          productExpiry = await native.invokeMethod<int>('productExpiry') ?? 0;
+        }
         await refresh();
       }
     });
@@ -558,7 +577,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    timer?.cancel();
+    if (!directProduct) timer?.cancel();
     foreground = state == AppLifecycleState.resumed;
     watchPayment();
     if (foreground) {
@@ -695,6 +714,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (response['service'] != 'vpn') {
       throw const AccountFailure('Unexpected service.');
     }
+    if (directProduct) {
+      await storage.delete(key: _productMarker);
+      productExpiry = 0;
+    }
     await storage.write(key: _key, value: response['session']);
     api.session = response['session'];
     offer = false;
@@ -703,12 +726,13 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   Future<void> activateDevice({bool trial = false}) async {
+    final useProduct = directProduct && !trial;
     final issuer = Platform.isMacOS
         ? macEnrollmentIssuer(
             await native.invokeMethod<String>('bundledIssuer'),
           )
         : enrollmentIssuer;
-    if (issuer == null || issuer.isEmpty) {
+    if (!useProduct && (issuer == null || issuer.isEmpty)) {
       throw const AccountFailure('This build has no trusted VPN issuer.');
     }
     final nonce = (await api.request('vpn/challenge', {}))['challenge'];
@@ -717,12 +741,31 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       nonce,
     );
     if (proof == null) throw const AccountFailure('Device key unavailable.');
-    await api.request('vpn/bind', {
+    final result = await api.request('vpn/bind', {
+      if (useProduct) 'product': 'vpn',
       ...proof,
       'challenge': nonce,
       'label': Platform.operatingSystem,
       if (trial) 'trial': true,
     });
+    if (useProduct) {
+      final product = result['product'];
+      if (product is! Map ||
+          product['expires'] is! int ||
+          await native.invokeMethod('installProduct', jsonEncode(product)) !=
+              'ok') {
+        throw const AccountFailure('Could not install the VPN credential.');
+      }
+      final initial = productExpiry == 0;
+      productExpiry = product['expires'] as int;
+      if (initial) {
+        await storage.write(key: _productMarker, value: 'active');
+        await loadPlan();
+        activationVersion++;
+        if (!requested) closeAccount();
+      }
+      return;
+    }
     if (await native.invokeMethod('activateAccount') != 'ok') {
       throw const AccountFailure('Device activation failed.');
     }
@@ -761,6 +804,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void clearAccount() {
     resumeConnection = null;
     api.session = null;
+    productExpiry = 0;
     checkoutChecks = 0;
     checkoutTimer?.cancel();
     plan = null;
@@ -803,6 +847,13 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
             : 'Your VPN subscription is active.';
       }
       stale = false;
+      if (directProduct &&
+          active &&
+          next.local &&
+          productExpiry > 0 &&
+          remaining <= 300) {
+        await activateDevice();
+      }
     } catch (_) {
       stale = true;
       rethrow;

@@ -137,7 +137,9 @@ class FortisService : VpnService() {
         try {
             check(provisioned(this) && prepare(this) == null)
             System.loadLibrary("fortis_client")
-            val target = if (managed.present()) {
+            val target = if (managed.hasProduct()) {
+                managed.productSession(intent?.getStringExtra("gateway"))
+            } else if (managed.present()) {
                 val profile = managed.read()
                 val preferred = intent?.getStringExtra("gateway") ?: profile.gateway
                 require(preferred == profile.gateway || preferred in profile.backups)
@@ -326,6 +328,8 @@ class FortisService : VpnService() {
                     owningID = id
                     mainExecutor.execute {
                         if (session == generation) {
+                            if (since == 0L && peer.slot in 29..31)
+                                ManagedDevice(this@FortisService).rememberSlot(peer.slot)
                             policy.ready()
                             suite = negotiated
                             currentIP = if (peer.temporary) peer.gateway else null

@@ -1,0 +1,71 @@
+package io.fortisnet.vpn
+
+import com.google.gson.JsonParser
+import java.io.File
+import java.security.KeyPair
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.Base64
+
+/** Account-delivered pins. Local checks never substitute for gateway JWT verification. */
+internal class ProductProfile(text: String, private val keys: KeyPair) {
+    private val json = JsonParser.parseString(text).asJsonObject
+    private fun cert(value: String) = CertificateFactory.getInstance("X.509")
+        .generateCertificate(Base64.getDecoder().decode(value).inputStream()) as X509Certificate
+    private val client = cert(json["client"].asString)
+    private val ca = cert(json["ca"].asString)
+    private val jwt = json["jwt"].asString
+    val expires = json["expires"].asLong
+    val servers = json["servers"].asJsonObject.entrySet().associate { (ip, value) ->
+        require(ip.split('.').let { parts -> parts.size == 4 && parts.all {
+            it.toInt() in 0..255 && it.toInt().toString() == it
+        } })
+        ip to cert(value.asString).apply { verify(ca.publicKey) }
+    }
+
+    init {
+        require(servers.size in 1..32 && ca.basicConstraints >= 0)
+        require(client.publicKey.encoded.contentEquals(keys.public.encoded))
+        require(jwt.length in 1..768 && jwt.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+")))
+    }
+
+    fun checkTime() {
+        val now = System.currentTimeMillis() / 1000
+        require(expires > now && expires <= now + 905)
+        client.checkValidity()
+        ca.checkValidity()
+    }
+
+    fun material(cache: File, peer: String): Pair<File, SigningMaterial> {
+        checkTime()
+        val server = servers.getValue(peer).apply { checkValidity() }
+        val dir = java.nio.file.Files.createTempDirectory(cache.toPath(), "fw-").toFile()
+        try {
+            for ((role, cert) in mapOf("ca" to ca, "client" to client, "server" to server)) {
+                val pem = Base64.getMimeEncoder(64, byteArrayOf(10)).encodeToString(cert.encoded)
+                File(dir, "$role.pem").writeText("-----BEGIN CERTIFICATE-----\n$pem\n-----END CERTIFICATE-----\n")
+            }
+            return dir to SigningMaterial(keys.public.encoded.copyOfRange(26, 91), keys.private, jwt)
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw e
+        }
+    }
+
+    fun initialSlot() = 29 + (MessageDigest.getInstance("SHA-256").digest(keys.public.encoded)[0].toInt() and 255) % 3
+
+    fun session(preferred: String?, slot: Int, credentials: (String) -> Pair<File, SigningMaterial>): GatewaySession {
+        checkTime()
+        require(slot in 29..31)
+        fun select(peer: String): GatewaySession {
+            require(peer in servers)
+            return GatewaySession(peer, slot, "192.0.2.${slot+1}", overlap = true,
+                failover = { failed -> select(servers.keys.firstOrNull { it !in failed } ?: peer) },
+                alternate = { select(it) },
+                reserve = { servers.keys.firstOrNull { it != peer }?.let { select(it) } }
+            ) { credentials(peer) }
+        }
+        return select(preferred ?: servers.keys.first())
+    }
+}

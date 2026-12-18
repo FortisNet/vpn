@@ -185,3 +185,16 @@ full response cannot replace the disk cache. Fresh IDs and addresses
 win collisions. A complete empty response still removes withdrawn rows.
 The native recovery path only consumes signed, currently ready entries.
 A first installation with no saved locations needs a live listing.
+
+## Direct product profile for Android staging
+
+Build with `--dart-define=FORTIS_ACCOUNT=true --dart-define=FORTIS_DIRECT_PRODUCT=true`.
+Use a fresh test installation and an eligible test account. The normal build
+keeps the existing enrollment path. Initial pairing requires the account
+service. A successful bind installs a device-bound proof and two pinned
+gateways through the Android method channel. The same key authenticates
+both paths. A directory result alone cannot authorize a new gateway.
+The account refresh timer renews the profile while the Flutter engine
+is running. An expired proof or stale gateway checkpoint blocks traffic.
+See the [gateway flow and London measurements](https://github.com/FortisNet/fortiswire/blob/main/docs/direct-product-access.md)
+when the corresponding gateway change lands.
