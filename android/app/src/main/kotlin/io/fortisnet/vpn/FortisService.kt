@@ -415,7 +415,9 @@ class FortisService : VpnService() {
                             val channel = openWorker(session, device, next, key, remote, finished)
                             opened = channel
                             val cipher = StandbyAdmission(owner, channel, local) {
-                                session == generation && pending === item
+                                val requested = pending
+                                session == generation && if (item != null) requested === item
+                                else StandbyPolicy.keepAdmission(next.gateway, requested?.ip)
                             }.verify(next)
                             android.util.Log.i("FortisWire", "Standby verified")
                             return WarmPath(next, key, channel, local, finished, cipher)

@@ -120,7 +120,7 @@ internal class ManagedDevice(private val context: Context) {
         accountMarker.writeText("1")
     }
 
-    private fun lease(peer: String, primary: String?) {
+    private fun lease(peer: String, primary: String?): String {
         val nonce = java.util.UUID.randomUUID().toString().replace("-", "")
         val stamp = System.currentTimeMillis() / 1000
         val body = JsonObject().apply {
@@ -132,7 +132,7 @@ internal class ManagedDevice(private val context: Context) {
             addProperty("stamp", stamp)
             addProperty("nonce", nonce)
         }
-        post(body.toString().toByteArray(), true, 1024, "lease")
+        return leaseTicket(post(body.toString().toByteArray(), true, 1024, "lease"))
     }
 
     fun enroll(input: Any?) = synchronized(lock) {
@@ -185,8 +185,8 @@ internal class ManagedDevice(private val context: Context) {
         val pair = pair()
         if (primary != null) require(accountMarker.exists() && primary != peer &&
             (primary == profile.gateway || primary in profile.backups))
-        if (accountMarker.exists()) lease(peer, primary)
-        val material = SigningMaterial(pair.public.encoded.copyOfRange(26, 91), pair.private)
+        val ticket = if (accountMarker.exists()) lease(peer, primary) else ""
+        val material = SigningMaterial(pair.public.encoded.copyOfRange(26, 91), pair.private, ticket)
         val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "fw-").toFile()
         try {
             for ((role, original) in profile.certificates) {
@@ -300,4 +300,13 @@ internal class ManagedDevice(private val context: Context) {
         private val lock = Any()
         private var retryPoolAt = 0L
     }
+}
+
+// Only an absent field selects the existing snapshot-only profile.
+internal fun leaseTicket(body: String): String {
+    val field = JsonParser.parseString(body).asJsonObject.get("admission") ?: return ""
+    require(field.isJsonPrimitive && field.asJsonPrimitive.isString)
+    val value = field.asString
+    require(value.length in 1..768 && value.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+")))
+    return value
 }

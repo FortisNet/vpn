@@ -26,6 +26,9 @@ class AccountPlan {
   AccountPlan.fromJson(Map<String, dynamic> data)
     : id = data['account'] as String?,
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
+      billing = data['billing'] as String?,
+      trial = data['trial'] as String?,
+      webCheckout = data['webCheckout'] == true,
       london = data['londonTest'] == true,
       portalOnly = data['portalOnly'] == true,
       limit = data['limit'] as int? ?? 3,
@@ -35,7 +38,20 @@ class AccountPlan {
       devices = (data['devices'] as List)
           .map((d) => AccountDevice.parse(d))
           .toList();
-  final String? id;
+  final String? id, trial, billing;
+  bool get paymentIssue => billing == 'grace' || billing == 'past_due';
+  String? get billingLabel => switch (billing) {
+    'grace' => 'Payment failed. Update your card before access ends.',
+    'past_due' => 'Payment overdue. Update your card to restore access.',
+    'ending' => 'Automatic renewal is off.',
+    'renewing' => 'Automatic renewal is on.',
+    'scheduled' => 'Your card subscription is scheduled.',
+    _ => null,
+  };
+  final bool webCheckout;
+  bool get free => trial == 'active' || trial == 'setup';
+  bool get eligible => trial == 'eligible';
+  bool get local => devices.any((d) => d.local);
   final DateTime? expires;
   final int limit, registrationLimit;
   final bool london, portalOnly, actions;
@@ -45,9 +61,27 @@ class AccountPlan {
   bool active(DateTime now) => expires?.isAfter(now) ?? false;
   int reserved(DateTime now) => devices.where((d) => d.reserved(now)).length;
   String? reminder(DateTime now) {
+    if (paymentIssue) return billingLabel;
+    if (eligible) return 'Try 7 days free';
+    if (trial == 'expired') return 'Your free week has ended';
+    if (trial == 'exhausted') return 'Setup limit reached · Contact support';
+    if (trial == 'setup') {
+      return active(now)
+          ? 'Connect to start your free week'
+          : 'Refresh to retry setup';
+    }
     final remaining = expires?.difference(now);
     if (remaining == null || remaining > const Duration(days: 7)) return null;
     if (remaining <= Duration.zero) return 'VPN access expired';
+    if (billing == 'renewing' || billing == 'scheduled') return null;
+    if (trial == 'active') {
+      if (remaining <= const Duration(hours: 24)) {
+        return 'Under 24 hours free · View plans';
+      }
+      final days = (remaining.inMicroseconds / Duration.microsecondsPerDay)
+          .ceil();
+      return 'Free access · $days days left · View plans';
+    }
     if (remaining <= const Duration(hours: 24)) {
       return 'VPN access expires within 24 hours';
     }

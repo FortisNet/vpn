@@ -472,9 +472,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         close(packets)
         try? FileManager.default.removeItem(at: dir)
       }
+      let ticket: String
       do {
         try Task.checkCancellation()
-        try await Identity.lease(context.key, profile.gateway, primary: primary)
+        ticket = try await Identity.lease(context.key, profile.gateway, primary: primary)
         try Task.checkCancellation()
       }
       catch {
@@ -488,8 +489,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       DispatchQueue.global(qos: .userInitiated).async {
         defer { cleanup() }
         withExtendedLifetime(context) {
-          FWTransfer(packets, control, dir.path, profile.gateway, profile.port, profile.dual,
-                     context.key, context.health.pointer)
+          FWTransferAuthorized(packets, control, dir.path, profile.gateway, profile.port, profile.dual,
+                               context.key, context.health.pointer, ticket)
         }
       }
     }

@@ -1,3 +1,7 @@
+import 'dart:math' show Random;
+
+import 'package:qr_flutter/qr_flutter.dart';
+
 import 'log_drawer.dart';
 import 'diagnostics.dart';
 
@@ -86,6 +90,10 @@ class AccountClient {
             'This device key was retired or belongs to another account.',
           'registration_limit' =>
             'Remove an unused device in your FortisNet account.',
+          'trial_unavailable' =>
+            'Free access is unavailable. Refresh your account.',
+          'exit_required' =>
+            'Connect through your registered gateway and try again.',
           'subscription_required' => 'An active VPN plan is required.',
           _ => 'Request declined. Check your account and try again.',
         });
@@ -103,7 +111,11 @@ class AccountClient {
 }
 
 class AccountGate extends StatefulWidget {
-  static bool allowConnection(BuildContext context) {
+  static void verifiedExit(BuildContext context) {
+    context.findAncestorStateOfType<_AccountGateState>()?.confirmTrial();
+  }
+
+  static bool allowConnection(BuildContext context, {VoidCallback? resume}) {
     final account = context.findAncestorStateOfType<_AccountGateState>();
     if (account == null) {
       return true;
@@ -114,6 +126,10 @@ class AccountGate extends StatefulWidget {
         (account.plan?.actions != true ||
             account.plan!.devices.any((device) => device.local))) {
       return true;
+    }
+    if (!account.prompting && resume != null) {
+      account.resumeConnection = resume;
+      account.intentAge = Stopwatch()..start();
     }
     account.prompt();
     return false;
@@ -136,10 +152,14 @@ class AccountGate extends StatefulWidget {
     super.key,
     required this.child,
     this.client,
+    this.directDistribution = const bool.fromEnvironment(
+      'FORTIS_DIRECT_DISTRIBUTION',
+    ),
     this.openExternal,
   });
   final Future<bool> Function(Uri)? openExternal;
   final AccountClient? client;
+  final bool directDistribution;
   final Widget child;
   @override
   State<AccountGate> createState() => _AccountGateState();
@@ -282,6 +302,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (prompting || context == null) return;
     prompting = true;
     final login = api.session == null;
+    if (!login && !stale && !active) {
+      prompting = false;
+      openAccount();
+      return;
+    }
     try {
       final proceed = await showDialog<bool>(
         context: context,
@@ -289,7 +314,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           title: Text(login ? 'Sign in to connect' : 'Check VPN access'),
           content: Text(
             login
-                ? 'Browse servers without an account. Sign in with FortisNet to connect to a VPN server.'
+                ? 'Sign in or create a FortisNet account. We will connect to your selected server once access is active.'
                 : stale
                 ? 'Refresh your account before connecting.'
                 : active
@@ -308,7 +333,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           ],
         ),
       );
-      if (mounted && proceed == true) openAccount();
+      if (mounted && proceed == true) {
+        openAccount();
+      } else {
+        resumeConnection = null;
+      }
     } finally {
       prompting = false;
     }
@@ -363,7 +392,83 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       (plan != null && !active ? 'No active VPN access' : null);
   String message = '';
   bool busy = false, consent = false, purchaseArrived = false;
-  bool get store => Platform.isIOS || Platform.isAndroid || Platform.isMacOS;
+  // Direct distribution must be explicitly selected at build time.
+  bool get direct => !Platform.isIOS && widget.directDistribution;
+  bool get store =>
+      !direct && (Platform.isIOS || Platform.isAndroid || Platform.isMacOS);
+  VoidCallback? resumeConnection;
+  Stopwatch? intentAge;
+  bool foreground = true;
+  bool get requested =>
+      resumeConnection != null &&
+      intentAge!.elapsed < const Duration(minutes: 10);
+  bool confirming = false, offer = false;
+  static const welcomeKey = 'fortis.vpn.welcome.v1';
+  Future<void> confirmTrial() async {
+    if (plan?.trial != 'setup' ||
+        confirming ||
+        api.session == null ||
+        !foreground) {
+      return;
+    }
+    confirming = true;
+    final session = api.session;
+    try {
+      await api.request('vpn/trial/confirm', {});
+      if (mounted && session == api.session) sync();
+    } catch (_) {
+      // A matching exit will be checked again on the next verification.
+    } finally {
+      confirming = false;
+    }
+  }
+
+  Future<void> checkout() async {
+    if (!direct || plan?.webCheckout != true) return;
+    final data = await api.request('vpn/checkout', {});
+    final ticket = data['ticket'] as String;
+    if (!RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(ticket)) {
+      throw const AccountFailure('Checkout unavailable.');
+    }
+    await external(
+      Uri.https(_host, '/').replace(fragment: 'checkout=vpn.$ticket'),
+    );
+    checkoutChecks = 10;
+    watchPayment();
+    message =
+        'Return here after checkout. Access updates once payment is verified.';
+  }
+
+  Future<void> continueRequest() async {
+    if (!mounted ||
+        !foreground ||
+        !requested ||
+        !active ||
+        stale ||
+        api.session == null ||
+        !shell.currentState!.isEndDrawerOpen) {
+      return;
+    }
+    final resume = resumeConnection!;
+    if (plan?.actions == true && !plan!.local) await activateDevice();
+    if (!mounted ||
+        !foreground ||
+        !active ||
+        stale ||
+        resume != resumeConnection ||
+        !requested ||
+        (plan?.actions == true && !plan!.local)) {
+      return;
+    }
+    resumeConnection = null;
+    closeAccount();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // Let the profile-change listeners refresh the native gateway list first.
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && foreground && active && !stale) resume();
+    });
+  }
+
   bool get london => plan?.london == true;
   bool get active => plan?.active(DateTime.now()) == true;
   @override
@@ -407,10 +512,38 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     run(() async {
       api.session = await storage.read(key: _key);
       hidden = await storage.read(key: privacyKey) == 'true';
+      if (api.session == null &&
+          widget.client == null &&
+          await storage.read(key: welcomeKey) == null) {
+        unawaited(checkOffer());
+      }
       if (api.session != null) {
         consent = true;
         await refresh();
       }
+    });
+  }
+
+  Future<void> checkOffer() async {
+    try {
+      final result = await AccountClient().request('vpn/offer');
+      if (mounted && api.session == null && result['freeDays'] == 7) {
+        setState(() => offer = true);
+      }
+    } catch (_) {
+      // Browsing and sign-in work when the offer endpoint is offline.
+    }
+  }
+
+  Timer? checkoutTimer;
+  int checkoutChecks = 0;
+  void watchPayment() {
+    checkoutTimer?.cancel();
+    if (!foreground || checkoutChecks <= 0 || api.session == null) return;
+    checkoutTimer = Timer(const Duration(seconds: 3), () {
+      checkoutChecks--;
+      sync();
+      watchPayment();
     });
   }
 
@@ -426,7 +559,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     timer?.cancel();
-    if (state == AppLifecycleState.resumed) {
+    foreground = state == AppLifecycleState.resumed;
+    watchPayment();
+    if (foreground) {
       schedule();
       sync();
     }
@@ -436,6 +571,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
+    checkoutTimer?.cancel();
     listener?.cancel();
     super.dispose();
   }
@@ -455,7 +591,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         purchaseArrived = false;
         await refresh();
       }
+      await continueRequest();
     } on AccountFailure catch (e) {
+      if (!automatic) resumeConnection = null;
       message = e.message;
       if (api.session == null) {
         clearAccount();
@@ -463,6 +601,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       }
     } catch (_) {
       if (!automatic) {
+        resumeConnection = null;
         message = 'Could not complete this step. Check connectivity and retry.';
       }
     } finally {
@@ -486,7 +625,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (purchases.isNotEmpty) {
       await loadPlan();
     }
-    if (!active && store) {
+    if ((!active || plan?.free == true) &&
+        store &&
+        plan?.billing != 'scheduled') {
+      if (!await InAppPurchase.instance.isAvailable()) {
+        offers = [];
+        message = 'Store unavailable. Retry later.';
+        return;
+      }
       final result = await InAppPurchase.instance.queryProductDetails(
         _products,
       );
@@ -501,8 +647,46 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  Future<void> requestQr() async {
+    final rng = Random.secure();
+    final local = base64Url
+        .encode(List.generate(32, (_) => rng.nextInt(256)))
+        .replaceAll('=', '');
+    final key = await native.invokeMapMethod<String, String>(
+      'accountProof',
+      local,
+    );
+    if (key?['device'] == null) {
+      throw const AccountFailure('Device key unavailable.');
+    }
+    final request = await api.request('auth/delegate/request', {
+      'device': key!['device'],
+    });
+    if (request['service'] != 'vpn' ||
+        request['secret'] is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(request['secret']) ||
+        request['code'] is! String ||
+        !RegExp(r'^[A-F0-9]{12}$').hasMatch(request['code'])) {
+      throw const AccountFailure('Invalid pairing request.');
+    }
+    pair = {...request, 'qr': true};
+    if (mounted) setState(() {});
+  }
+
   Future<void> redeem() async {
-    final response = await api.request('redeem', {'secret': pair!['secret']});
+    final payload = <String, dynamic>{'secret': pair!['secret']};
+    if (pair!['qr'] == true) {
+      final signed = await native.invokeMapMethod<String, String>(
+        'accountProof',
+        payload['secret'],
+      );
+      if (signed == null) throw const AccountFailure('Device key unavailable.');
+      payload.addAll({
+        'device': signed['device'],
+        'signature': signed['proof'],
+      });
+    }
+    final response = await api.request('redeem', payload);
     if (response['pending'] == true) {
       throw const AccountFailure(
         'Approve the code first. If it expired, request a new one.',
@@ -513,11 +697,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     await storage.write(key: _key, value: response['session']);
     api.session = response['session'];
+    offer = false;
     pair = null;
     await refresh();
   }
 
-  Future<void> activateDevice() async {
+  Future<void> activateDevice({bool trial = false}) async {
     final issuer = Platform.isMacOS
         ? macEnrollmentIssuer(
             await native.invokeMethod<String>('bundledIssuer'),
@@ -536,6 +721,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       ...proof,
       'challenge': nonce,
       'label': Platform.operatingSystem,
+      if (trial) 'trial': true,
     });
     if (await native.invokeMethod('activateAccount') != 'ok') {
       throw const AccountFailure('Device activation failed.');
@@ -563,7 +749,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     await loadPlan();
     activationVersion++;
-    closeAccount();
+    if (!requested) closeAccount();
   }
 
   Future<void> logout() async {
@@ -573,7 +759,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void clearAccount() {
+    resumeConnection = null;
     api.session = null;
+    checkoutChecks = 0;
+    checkoutTimer?.cancel();
     plan = null;
     payments = null;
     cursor = null;
@@ -592,7 +781,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     ),
   );
 
-  void closeAccount() => shell.currentState?.closeEndDrawer();
+  void closeAccount() {
+    resumeConnection = null;
+    shell.currentState?.closeEndDrawer();
+  }
 
   void cancelApproval() => setState(() => approval = null);
 
@@ -601,6 +793,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       final next = AccountPlan.fromJson(await api.request('vpn'));
       if (!next.devices.any((d) => d.id == approval?.id)) approval = null;
       plan = next;
+      if (checkoutChecks > 0 &&
+          active &&
+          (!next.free || next.billing == 'scheduled')) {
+        checkoutTimer?.cancel();
+        checkoutChecks = 0;
+        message = next.billing == 'scheduled'
+            ? 'Subscription scheduled.'
+            : 'Your VPN subscription is active.';
+      }
       stale = false;
     } catch (_) {
       stale = true;

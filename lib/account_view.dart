@@ -1,5 +1,14 @@
 part of 'account.dart';
 
+String delegationUrl(String code) {
+  if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(code)) {
+    throw const FormatException('Invalid pairing code');
+  }
+  return Uri.https(_host, '/', {
+    'pair': 'vpn',
+  }).replace(fragment: 'delegate=$code').toString();
+}
+
 extension _View on _AccountGateState {
   Widget accountApp() => MaterialApp(
     navigatorKey: navigator,
@@ -18,6 +27,9 @@ extension _View on _AccountGateState {
       builder: (context) => Scaffold(
         key: shell,
         endDrawerEnableOpenDragGesture: false,
+        onEndDrawerChanged: (open) {
+          if (!open) resumeConnection = null;
+        },
         endDrawer: showingLogs ? const LogDrawer() : accountDrawer(context),
         body: Column(
           children: [
@@ -93,10 +105,37 @@ extension _View on _AccountGateState {
                 ),
               ),
             ),
+            if (api.session == null && offer && !busy)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: openAccount,
+                      child: const Text(
+                        'Get started · 7 days free without a card',
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss welcome',
+                    onPressed: () => run(() async {
+                      offer = false;
+                      await _AccountGateState.storage.write(
+                        key: _AccountGateState.welcomeKey,
+                        value: 'done',
+                      );
+                    }),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
             if (api.session != null && (stale || reminder != null))
-              Text(
-                stale ? 'Account sync failed' : reminder!,
-                style: const TextStyle(color: Palette.muted),
+              TextButton(
+                onPressed: openAccount,
+                child: Text(
+                  stale ? 'Account sync failed' : reminder!,
+                  style: const TextStyle(color: Palette.muted),
+                ),
               ),
             Expanded(
               child: MediaQuery.removePadding(
@@ -228,6 +267,19 @@ extension _View on _AccountGateState {
   }
 
   List<Widget> signInPanel() => [
+    if (pair == null) ...[
+      const Text(
+        'Protect your connection',
+        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        offer
+            ? 'Eligible accounts get 7 days free after the first verified connection. No card or automatic charge.'
+            : 'Create your account or sign in to use your existing plan.',
+      ),
+      const SizedBox(height: 12),
+    ],
     const Text(
       'FortisNet processes your account ID, purchase verification, device public key, IP address and gateway lease to grant VPN access. Your device private key stays on this device.',
     ),
@@ -239,10 +291,25 @@ extension _View on _AccountGateState {
         label: 'pairing code',
         style: const TextStyle(fontSize: 26, letterSpacing: 3),
       ),
-      const Text(
-        'Enter this code at account.fortisnet.io within five minutes. Never share it.',
-      ),
-      signInLink(),
+      if (pair!['qr'] == true) ...[
+        Center(
+          child: QrImageView(
+            data: delegationUrl(pair!['code']),
+            size: 192,
+            backgroundColor: Colors.white,
+            semanticsLabel: 'Scan to approve this device',
+          ),
+        ),
+        const Text(
+          'Scan with your other device. Compare both codes and approve with your FortisNet passkey within five minutes.',
+        ),
+      ] else ...[
+        const Text(
+          'Enter this code at account.fortisnet.io within five minutes. Never share it.',
+        ),
+        signInLink(),
+        button('Show QR code instead', requestQr),
+      ],
       button('Finish sign-in', redeem),
       button('New code', signIn),
     ],
@@ -250,36 +317,59 @@ extension _View on _AccountGateState {
 
   List<Widget> subscription(BuildContext context, AccountPlan data) => [
     summary(context, data),
-    TextButton.icon(
-      onPressed: busy ? null : () => claimVoucher(context),
-      icon: const Icon(Icons.redeem),
-      label: const Text('Claim voucher'),
-    ),
+    if (data.eligible && !active && !stale) ...[
+      const Text(
+        'Try all locations on up to three devices. Allow VPN access when asked. Your week begins after we verify your connection.',
+      ),
+      button(
+        requested ? 'Start free week and connect' : 'Set up 7 free days',
+        () => activateDevice(trial: true),
+      ),
+      const Text('No payment required. No automatic renewal.'),
+    ],
     if (active) ...[
       const SizedBox(height: 12),
-      const Text('Disconnect before activating this device.'),
-      if (!stale) button('Activate this device', activateDevice),
-    ] else if (data.portalOnly) ...[
-      const Text('Claim a voucher to activate VPN access.'),
-    ] else ...[
-      const Text(
-        'Fortis VPN · 3 simultaneous devices. Subscriptions renew automatically until cancelled in your store settings.',
-      ),
-      for (final p in offers)
-        button(
-          '${p.title} · ${p.price} / ${p.id.endsWith('yearly') ? 'year' : 'month'}',
-          () async {
-            final started = await InAppPurchase.instance.buyNonConsumable(
-              purchaseParam: PurchaseParam(
-                productDetails: p,
-                applicationUserName: data.id,
-              ),
-            );
-            if (!started) {
-              throw const AccountFailure('Purchase unavailable.');
-            }
-          },
+      if (!data.local) const Text('Disconnect before activating this device.'),
+      if (!stale && !data.local) button('Activate this device', activateDevice),
+      if (!stale && data.local && data.actions)
+        TextButton(
+          onPressed: busy ? null : () => run(activateDevice),
+          child: const Text('Retry device activation'),
         ),
+    ],
+    if (!store)
+      TextButton.icon(
+        onPressed: busy ? null : () => claimVoucher(context),
+        icon: const Icon(Icons.redeem),
+        label: const Text('Claim voucher'),
+      ),
+    if ((!active || data.free) &&
+        data.billing != 'scheduled' &&
+        !data.paymentIssue) ...[
+      if (direct && data.webCheckout)
+        button('View plans on FortisNet', checkout),
+      if (data.portalOnly && !data.webCheckout && !active && !data.eligible)
+        const Text('Sign in with an account that has VPN access.'),
+      if (store && !data.portalOnly) ...[
+        const Text(
+          'Fortis VPN · 3 simultaneous devices. Payment starts at purchase. Subscriptions renew automatically until cancelled in your store settings.',
+        ),
+        for (final p in offers)
+          button(
+            '${p.title} · ${p.price} / ${p.id.endsWith('yearly') ? 'year' : 'month'}',
+            () async {
+              final started = await InAppPurchase.instance.buyNonConsumable(
+                purchaseParam: PurchaseParam(
+                  productDetails: p,
+                  applicationUserName: data.id,
+                ),
+              );
+              if (!started) {
+                throw const AccountFailure('Purchase unavailable.');
+              }
+            },
+          ),
+      ],
     ],
     if (store && !data.portalOnly)
       button('Restore purchases', () async {
@@ -344,7 +434,11 @@ extension _View on _AccountGateState {
         ),
     TextButton(
       onPressed: busy ? null : () => run(() => external(Uri.https(_host, '/'))),
-      child: const Text('Manage FortisNet account'),
+      child: Text(
+        data.paymentIssue && direct
+            ? 'Update payment method'
+            : 'Manage FortisNet account',
+      ),
     ),
   ];
 
@@ -370,6 +464,9 @@ extension _View on _AccountGateState {
   Widget summary(BuildContext context, AccountPlan data) {
     final count = data.reserved(DateTime.now());
     const labels = {
+      'trial': '7 days free',
+      'setup': 'Setup in progress',
+      'stablecoin': 'Stablecoin',
       'card': 'Card',
       'voucher': 'Voucher',
       'bitcoin': 'Bitcoin',
@@ -380,6 +477,10 @@ extension _View on _AccountGateState {
       Text(
         active
             ? (london ? 'London test · 138.68.172.190' : 'Fortis VPN · Active')
+            : data.eligible
+            ? 'Your free week is ready'
+            : data.trial == 'expired'
+            ? 'Your free week has ended'
             : 'No active VPN access',
         style: TextStyle(
           color: active ? Palette.accent : Palette.muted,
@@ -387,6 +488,8 @@ extension _View on _AccountGateState {
           fontWeight: FontWeight.bold,
         ),
       ),
+      if (data.billingLabel != null && !data.paymentIssue)
+        Text(data.billingLabel!),
       if (data.sources.any(labels.containsKey))
         Text(
           data.sources
@@ -394,8 +497,13 @@ extension _View on _AccountGateState {
               .map((s) => labels[s]!)
               .join(' · '),
         ),
-      if (active) Text('Access until ${date(context, data.expires!)}'),
-      if (active && reminder != null)
+      if (active)
+        Text(
+          data.trial == 'setup'
+              ? 'Finish setup by ${date(context, data.expires!)}'
+              : 'Access until ${date(context, data.expires!)}',
+        ),
+      if ((active || data.paymentIssue) && reminder != null)
         Text(reminder!, style: const TextStyle(color: Palette.muted)),
       const SizedBox(height: 16),
       Text('$count / ${data.limit} connections reserved'),

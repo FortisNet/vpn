@@ -246,10 +246,10 @@ enum Identity {
     return registered == (try point(key))
   }
 
-  static func lease(_ key: SecKey, _ gateway: String, primary: String? = nil) async throws {
+  static func lease(_ key: SecKey, _ gateway: String, primary: String? = nil) async throws -> String {
     guard try hasAccount(key) else {
       if primary != nil { throw WireError.profile }
-      return
+      return ""
     }
     let nonce = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
     let stamp = Int(Date().timeIntervalSince1970)
@@ -260,8 +260,18 @@ enum Identity {
     if primary != nil { body["standby"] = gateway }
     body["nonce"] = nonce
     body["stamp"] = stamp
-    _ = try await DeviceExchange.post(JSONSerialization.data(withJSONObject: body), limit: 1024,
+    let response = try await DeviceExchange.post(JSONSerialization.data(withJSONObject: body), limit: 1024,
                                        url: URL(string: "https://vpn.fortisnet.io/api/lease")!)
+    return try leaseTicket(response)
+  }
+
+  static func leaseTicket(_ response: Data) throws -> String {
+    guard let body = try JSONSerialization.jsonObject(with: response) as? [String: Any] else { throw WireError.profile }
+    guard let field = body["admission"] else { return "" }
+    guard let token = field as? String, token.utf8.count <= 768,
+          token.range(of: "^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+\\z",
+                      options: .regularExpression) != nil else { throw WireError.profile }
+    return token
   }
 
   static func matchesIssuer(_ pin: String) throws -> Bool {

@@ -122,7 +122,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   }
 
   Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
-    if (!AccountGate.allowConnection(context)) return;
+    if (!AccountGate.allowConnection(
+      context,
+      resume: vpn?.active == true
+          ? null
+          : () async {
+              if (loading) await inFlight;
+              if (mounted && foreground && vpn?.active == false) {
+                connectCountry(country, exact);
+              }
+            },
+    )) {
+      return;
+    }
     final origin = vpn?.gateway;
     final switching = vpn?.active == true;
     bool eligible() =>
@@ -131,23 +143,21 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             (exact != null &&
                 vpn?.gateway == origin &&
                 vpn?.canSwitch(exact, servers) == true));
-    if (loading ||
-        (!fresh && !recheck) ||
+    if (checkingSwitch != null ||
+        (loading ? !switching : (!fresh && !recheck)) ||
         !foreground ||
         vpn?.busy != false ||
         !eligible()) {
       return;
     }
-    final before = epoch;
+    // A foreground refresh often starts just before a return switch. Join
+    // that check instead of dropping the tap or trusting a cached address.
+    final request = loading ? epoch : epoch + 1;
+    if (switching) setState(() => checkingSwitch = exact!.id);
     await refresh(background: true, country: country);
-    if (!mounted ||
-        !foreground ||
-        epoch != before + 1 ||
-        !fresh ||
-        vpn?.busy != false ||
-        !eligible()) {
-      return;
-    }
+    if (!mounted || epoch != request) return;
+    if (switching) setState(() => checkingSwitch = null);
+    if (!foreground || !fresh || vpn?.busy != false || !eligible()) return;
     final best = exact == null
         ? leastBusy(servers, country)
         : servers
@@ -179,6 +189,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     }
   }
 
+  String? checkingSwitch;
+  Future<void>? inFlight;
   bool loading = false, fresh = false;
   String? note, clientIp;
   Timer? expiry, polling;
@@ -212,6 +224,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     }
     gate.update(false);
     epoch++;
+    checkingSwitch = null;
     loading = fresh = recheck = false;
     expiry?.cancel();
     clientIp = null;
@@ -228,6 +241,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       expiry?.cancel();
       setState(() {
         clientIp = null;
+        checkingSwitch = null;
         recheck = fresh = loading = false;
       });
     }
@@ -242,8 +256,13 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> refresh({bool background = false, String? country}) async {
-    if (loading || !foreground) return;
+  Future<void> refresh({bool background = false, String? country}) {
+    if (!foreground) return Future.value();
+    if (loading) return inFlight!;
+    return inFlight = fetchView(background, country);
+  }
+
+  Future<void> fetchView(bool background, String? country) async {
     final request = ++epoch;
     setState(() {
       recheck = false;
@@ -338,7 +357,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       return _TabletDashboard(
         vpn: vpn,
         connectCountry: connectCountry,
-        canCheck: (fresh || recheck) && !loading,
+        canCheck:
+            checkingSwitch == null && (loading ? vpn.active : fresh || recheck),
+        checkingSwitch: checkingSwitch,
         connectNode: (s) => connectCountry(s.country, s),
         chosen: selected,
         device: widget.devicePanel!,
@@ -491,10 +512,14 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                         : vpn?.canSwitch(s, servers) == true
                         ? TextButton(
                             onPressed:
-                                loading || (!fresh && !recheck) || vpn!.busy
+                                checkingSwitch != null ||
+                                    (!loading && !fresh && !recheck) ||
+                                    vpn!.busy
                                 ? null
                                 : () => connectCountry(s.country, s),
-                            child: const Text('Switch'),
+                            child: Text(
+                              checkingSwitch == s.id ? 'Checking…' : 'Switch',
+                            ),
                           )
                         : Text(
                             !fresh || s.saved

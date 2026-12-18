@@ -1,5 +1,7 @@
 # Fortis VPN connection and recovery guide
 
+[From first launch to renewal](subscription-journey.md)
+
 This guide follows a managed Flutter connection from the server list to real internet traffic. It describes the client at `4d8a66a`. Start with the diagram, then follow the platform path you are changing. The [measurement log](gateway-handoff.md) includes earlier experiments with different timers.
 
 **One OS tunnel has one packet owner.** The owner reads the device's outbound packets and returns decrypted traffic. A standby has an authenticated connection and a private test socket. Keeping it ready costs an extra association, but avoids starting authentication from scratch when the owner fails.
@@ -29,6 +31,10 @@ sequenceDiagram
     N->>G: Authenticate and verify assignment
     N->>N: Activate OS tunnel and packet owner
     UI->>UI: Check internet reachability and observed exit
+    opt Free setup and verified exit
+        UI->>A: Confirm trial through the active gateway
+        A-->>UI: Seven-day access after server verification
+    end
     opt Eligible two-gateway profile
         N->>D: Look up peers near A
         N->>A: Sign lease request covering A and B

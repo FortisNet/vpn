@@ -16,6 +16,13 @@ func rejected(_ body: () throws -> Void) {
   do { try body(); fatalError("invalid profile accepted") } catch {}
 }
 func test() throws {
+  let legacy = try Identity.leaseTicket(Data("{}".utf8))
+  let ticket = try Identity.leaseTicket(Data(#"{"admission":"abc.e_f.g-h"}"#.utf8))
+  precondition(legacy.isEmpty && ticket == "abc.e_f.g-h")
+  for value in ["", "a.b", "a.b.c.d", "a.b.c\n", String(repeating: "a", count: 768) + ".b.c"] {
+    rejected { _ = try Identity.leaseTicket(JSONSerialization.data(withJSONObject: ["admission": value])) }
+  }
+  rejected { _ = try Identity.leaseTicket(Data(#"{"admission":null}"#.utf8)) }
   let log = ExchangeLog()
   for code in 200...240 { log.record(1, code, DispatchTime.now().uptimeNanoseconds, true) }
   let recorded = log.drain()

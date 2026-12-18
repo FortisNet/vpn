@@ -27,13 +27,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/fortiswire
-          ref: a9a5108a5938038c3e9782ed2e8231d41d504b55
+          ref: 1ffe7428f04683b778e618da5428a9ce3efcc1de
           path: fortiswire
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/node-os
-          ref: 4975dbf19aa4b910bded8ebb57e64c9a0bc4be15
+          ref: 342feb61550791c2d9a0d7493a67654acf433887
           path: node-os
           sparse-checkout: tools/fortiswire
           persist-credentials: false
