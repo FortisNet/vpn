@@ -185,3 +185,38 @@ full response cannot replace the disk cache. Fresh IDs and addresses
 win collisions. A complete empty response still removes withdrawn rows.
 The native recovery path only consumes signed, currently ready entries.
 A first installation with no saved locations needs a live listing.
+
+## Direct product profile for Android staging
+
+Build with `--dart-define=FORTIS_ACCOUNT=true --dart-define=FORTIS_DIRECT_PRODUCT=true`.
+Use a fresh test installation and an eligible test account. The normal build
+keeps the existing enrollment path. Initial pairing requires the account
+service. A successful bind installs a device-bound proof and two pinned
+gateways through the Android method channel. The same key authenticates
+both paths. A directory result alone cannot authorize a new gateway.
+The account refresh timer renews the profile while the Flutter engine
+is running. An expired proof or stale gateway checkpoint blocks traffic.
+See the [gateway flow and London measurements](https://github.com/FortisNet/fortiswire/blob/main/docs/direct-product-access.md)
+when the corresponding gateway change lands.
+
+## Native direct renewal on Apple and Android
+
+The FORTIS_DIRECT_PRODUCT build flag now also applies to iOS and macOS.
+Both Apple targets share Identity.swift and PacketTunnelProvider.swift.
+The app stores the direct credential in the shared device-only Keychain
+after checking the Secure Enclave public key. Only the configuration ID
+and selected address go into the tunnel configuration. The two pinned
+servers can be used for standby and recovery when the directory is down.
+An explicit cached selection can start a handshake. A directory entry
+alone can never add a pin.
+
+The account service now reserves the same slot on two gateways. Keep
+this assignment fixed for the lifetime of the interface. Android's
+foreground VPN service schedules renewal independently of the Flutter
+activity. On Apple a cancellable task in the running packet tunnel does
+the same. At 290 seconds remaining they sign a renewal request with the
+device key. An unsuccessful attempt retains the unexpired proof and can
+retry after 30 seconds. Check the prior proof ID, route and expiry before
+replacing it. Subsequent handshakes read the new proof. The next signed-in
+bind is required if the device was offline through expiry. The operating
+system may suspend timers and a stopped tunnel does not run this task.

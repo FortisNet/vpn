@@ -28,8 +28,10 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
                 val managed = ManagedDevice(applicationContext)
                 when (call.method) {
-                    "accountProof", "activateAccount", "enroll", "forget", "revocationID" -> {
-                        if (waiting || FortisService.state !in listOf("down", "denied", "failed") ||
+                    "productExpiry", "installProduct", "accountProof", "activateAccount", "enroll", "forget", "revocationID" -> {
+                        val renewal = call.method == "productExpiry" || (managed.hasProduct() &&
+                            call.method in setOf("installProduct", "accountProof"))
+                        if ((!renewal && (waiting || FortisService.state !in listOf("down", "denied", "failed"))) ||
                             !updating.compareAndSet(false, true)) {
                             result.error("busy", "Disconnect first", null)
                             return@setMethodCallHandler
@@ -37,6 +39,8 @@ class MainActivity : FlutterActivity() {
                         kotlin.concurrent.thread {
                             val response = try {
                                 when (call.method) {
+                                    "productExpiry" -> managed.productExpiry()
+                                    "installProduct" -> { managed.installProduct(call.arguments as String); "ok" }
                                     "accountProof" -> managed.accountProof(call.arguments as String)
                                     "activateAccount" -> { managed.activateAccount(); "ok" }
                                     "enroll" -> { managed.enroll(call.arguments); "ok" }
@@ -47,7 +51,7 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread {
                                 updating.set(false)
                                 result.success(response)
-                                if (response == "ok" && call.method in setOf("enroll", "forget", "activateAccount")) {
+                                if (response == "ok" && call.method in setOf("enroll", "forget", "activateAccount", "installProduct")) {
                                     channel.invokeMethod("profileChanged", null)
                                 }
                             }

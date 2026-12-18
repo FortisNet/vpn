@@ -69,7 +69,17 @@ func test() throws {
     deleted.append("key")
     return errSecSuccess
   }
-  precondition(deleted == ["current", "pending", "key"])
+  precondition(deleted == ["current", "pending", "product", "account", "key"])
+  let direct = ProductProfile(id: String(repeating:"a",count:32), expires: 1800000900,
+    jwt: "abc.def.ghi", slot: 29, client: profile.client, ca: profile.ca,
+    servers: ["192.0.2.1":profile.server, "192.0.2.2":profile.server])
+  let route = try direct.profile(device,now:1800000000)
+  precondition(route.port == 41230 && route.address == "192.0.2.30")
+  let standby = try route.forPeer("192.0.2.2")
+  precondition(standby.slot == route.slot && standby.gateway != route.gateway)
+  rejected { _ = try route.forPeer("192.0.2.3") }
+  rejected { _ = try direct.profile(device,now:1800000900) }
+  rejected { _ = try direct.profile(Data(),now:1800000000) }
   rejected { try Identity.forget { _ in errSecInteractionNotAllowed } }
   var current = profile
   if invite.host != nil {

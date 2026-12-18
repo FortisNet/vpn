@@ -137,7 +137,9 @@ class FortisService : VpnService() {
         try {
             check(provisioned(this) && prepare(this) == null)
             System.loadLibrary("fortis_client")
-            val target = if (managed.present()) {
+            val target = if (managed.hasProduct()) {
+                managed.productSession(intent?.getStringExtra("gateway"))
+            } else if (managed.present()) {
                 val profile = managed.read()
                 val preferred = intent?.getStringExtra("gateway") ?: profile.gateway
                 require(preferred == profile.gateway || preferred in profile.backups)
@@ -204,6 +206,7 @@ class FortisService : VpnService() {
                 }
             }
             startWorker(device, target, RetryPolicy())
+            if (managed.hasProduct()) scheduleProduct(managed, device, 1)
         } catch (_: Exception) {
             releaseTunnel()
             state = "failed"
@@ -605,6 +608,17 @@ class FortisService : VpnService() {
                 }
             }
         }
+    }
+
+    private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor, seconds: Long) {
+        handler.postDelayed({
+            if (tun === owner) thread(name = "FortisRenew") {
+                val delay = try { managed.renewProduct() } catch (_: Exception) { 30L }
+                handler.post {
+                    if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay)
+                }
+            }
+        }, seconds * 1000)
     }
 
     private fun releaseTunnel() {

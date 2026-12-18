@@ -1327,3 +1327,42 @@ drawing conclusions about retention.
 For each run, CPU is the change in process user plus system ticks divided
 by 100 ticks per second and wall seconds, expressed as a percentage.
 RSS uses 4,096-byte resident pages sampled every 15 seconds.
+
+## Direct paired allocation rerun on 18 December 2026
+
+Android ARM64 release emulator, two London kernel gateways, seven-second
+per-path UDP drops. The emulator HTTPS proxy denied access to the account
+and directory hosts before VPN permission. During the faults, forwarding
+rules denied the two web addresses on the test tunnel only. The signed
+withdrawal feed continued. A second app measured the HTTPS public exit.
+
+| Round | London 01 to 02 | London 02 to 01 |
+| --- | ---: | ---: |
+| 1 | 1,793 ms | First probe timed out, later exit confirmed |
+| 2 | 1,184 ms | 3,528 ms |
+| 3 | 1,450 ms | 1,570 ms |
+
+Times are upper bounds from fault injection through HTTPS verification,
+including probe startup and 650 ms of intentional wait. Round 1's return
+probe timed out in TLS and ended 5,553 ms after injection. A follow-up
+after the drop confirmed London 01. There was no logged warm promotion
+for that return. In round 2 the reverse promotion occurred about 1.27 s
+after the spare was verified. Do not discard the slow or failed trial.
+
+In round 3 both standbys were verified before the fault. Emulator log
+timestamps put promotion about 751 ms and 559 ms after host fault
+injection respectively, subject to host/emulator clock alignment.
+This includes detection and path confirmation. Detector time alone
+was not instrumented in the release build. Replacement standby admission
+initially failed while the old path was blocked. Standby verification
+followed promotion by 11.002 s and 10.995 s. These runs do not establish
+a sub-two-second guarantee during a second failure or a full service outage.
+
+For the same run the account API was at eb6293c. The initial entitlement
+was four minutes and was extended before the foreground service retried.
+The renewed proof was issued to the same device and slot while the app
+was backgrounded. The independent exit check succeeded three seconds
+after the first proof expired. Revoking the session retired both test
+paths with 696 seconds remaining on the replacement. No live Apple routing
+was performed. Apple builds and software-key loopback checks are separate
+evidence and cannot qualify Secure Enclave operation on a physical device.

@@ -25,7 +25,69 @@ import javax.net.ssl.HttpsURLConnection
 internal class ManagedDevice(private val context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "managed.v1"))
     private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
-    fun present() = file.baseFile.exists()
+    private val productFile = AtomicFile(File(context.noBackupFilesDir, "product.v1"))
+    fun hasProduct() = productFile.baseFile.exists()
+    fun present() = file.baseFile.exists() || hasProduct()
+
+    private fun product(): ProductProfile = synchronized(lock) {
+        require(productFile.baseFile.length() in 33L..131072L)
+        val bytes = productFile.readFully()
+        val record = bytes.copyOfRange(32, bytes.size)
+        check(MessageDigest.isEqual(bytes.copyOf(32), tag(record)))
+        ProductProfile(record.decodeToString(), pair())
+    }
+
+    fun productExpiry() = if (hasProduct()) product().expires else null
+
+    fun installProduct(text: String) = synchronized(lock) {
+        val bytes = text.toByteArray()
+        require(!file.baseFile.exists() && !Provisioning.hasFixture(context) && bytes.size in 1..131040)
+        ProductProfile(text, pair()).checkTime()
+        if (!store.containsAlias(MAC)) {
+            val spec = KeyGenParameterSpec.Builder(MAC, KeyProperties.PURPOSE_SIGN)
+                .setDigests(KeyProperties.DIGEST_SHA256).build()
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
+                .apply { init(spec) }.generateKey()
+        }
+        val out = productFile.startWrite()
+        try {
+            out.write(tag(bytes) + bytes)
+            productFile.finishWrite(out)
+        } catch (e: Exception) {
+            productFile.failWrite(out)
+            throw e
+        }
+    }
+
+    fun productSession(preferred: String?) : GatewaySession {
+        val route = product()
+        return route.session(preferred) { peer ->
+            val current = product()
+            require(current.slot == route.slot && current.servers.keys == route.servers.keys)
+            current.material(context.cacheDir, peer)
+        }
+    }
+
+    // No account bearer, passkey or Flutter engine is needed by the service.
+    fun renewProduct(): Long {
+        val old = product()
+        val left = old.expires - System.currentTimeMillis() / 1000
+        if (left <= 0) return 0
+        if (left > 290) return left - 290
+        val body = JsonObject().apply {
+            addProperty("id", old.id)
+            signed("FortisNet renewal v1\n" + old.id).forEach { (name,value) -> addProperty(name,value) }
+        }
+        val reply = post(body.toString().toByteArray(), true, 65536, "renew")
+        val text = JsonParser.parseString(reply).asJsonObject["product"].toString()
+        synchronized(lock) {
+            val next = ProductProfile(text, pair())
+            if (product().id == old.id && next.expires > old.expires && next.slot == old.slot &&
+                next.servers.keys == old.servers.keys) installProduct(text)
+        }
+        return 30
+    }
+
     private fun pair() = KeyPair(store.getCertificate(SIGN).publicKey,
         (store.getKey(SIGN, null) as PrivateKey).also { check(it.encoded == null) })
 
@@ -63,6 +125,7 @@ internal class ManagedDevice(private val context: Context) {
     }
 
     fun authorizedGateways(checkPool: Boolean = false): List<String> {
+        if (hasProduct()) return product().servers.keys.toList()
         val profile = synchronized(lock) {
             val current = read()
             val now = android.os.SystemClock.elapsedRealtime()
@@ -166,6 +229,7 @@ internal class ManagedDevice(private val context: Context) {
         accountMarker.delete()
         store.deleteEntry(SIGN)
         store.deleteEntry(MAC)
+        productFile.delete()
         file.delete()
         check(!present())
     }
@@ -257,6 +321,7 @@ internal class ManagedDevice(private val context: Context) {
     private fun post(body: ByteArray, renewing: Boolean, limit: Int, path: String = "enroll"): String {
         val url = when (path) {
             "enroll" -> URL("https://${AppInvite.host}/api/enroll")
+            "renew" -> URL("https://account.fortisnet.io/v1/vpn/renew")
             "lease" -> URL("https://${AppInvite.host}/api/lease")
             else -> error("Unsupported device endpoint")
         }
@@ -268,7 +333,7 @@ internal class ManagedDevice(private val context: Context) {
                 instanceFollowRedirects = false
                 useCaches = false
                 connectTimeout = 8000
-                readTimeout = if (path == "lease") 10000 else 50000
+                readTimeout = if (path != "enroll") 12000 else 50000
                 setRequestProperty("Content-Type", "application/json")
                 setFixedLengthStreamingMode(body.size)
             }
