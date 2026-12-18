@@ -70,7 +70,17 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           java -version
           flutter config --jdk-dir="$JAVA_HOME"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'cmake;3.22.1'
+          # Retry incomplete SDK downloads through sdkmanager so its package
+          # validation still applies. Never fall back to a different NDK.
+          for attempt in 1 2 3; do
+            if "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'cmake;3.22.1'; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 10))"
+          done
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/28.2.13676358"
+          test -x "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           sh tool/build-android-wire.sh
           flutter build appbundle --release --no-pub --target-platform android-arm64
           python3 -B tool/check-android-release.py
