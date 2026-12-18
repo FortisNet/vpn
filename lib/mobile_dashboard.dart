@@ -107,6 +107,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
 
   bool recheck = false;
   final gate = DirectoryRefreshGate();
+  final warmup = DirectoryWarmup();
   bool received = false;
   Future<void> restore() async {
     final saved = await cachedDirectory();
@@ -235,6 +236,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    warmup.cancel();
     polling?.cancel();
     expiry?.cancel();
     super.dispose();
@@ -268,6 +270,11 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (!mounted || request != epoch) return;
       expiry?.cancel();
       if (widget.tablet != null) clientIp = result.clientIp;
+      warmup.observe(result, () {
+        if (mounted && foreground && request == epoch) {
+          unawaited(refresh(background: true, country: country));
+        }
+      });
       received = true;
       servers = result.nodes;
       selected =
