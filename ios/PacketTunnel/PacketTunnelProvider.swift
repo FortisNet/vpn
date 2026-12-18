@@ -95,6 +95,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var session: Session?
   private var startReply: ((Error?) -> Void)?
   private var refresh: Task<Void, Never>?
+  private var productTask: Task<Void,Never>?
   private var profileID: String?
   private var monitor: NWPathMonitor?
   private var pathType: NWInterface.InterfaceType?
@@ -184,13 +185,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       let path = self.pathRevision
       let association = owner.association
       Task { [weak self] in
-        let listing = try? await GatewayDirectory.read(near: primary)
+        let listing = id.hasPrefix("direct-") ? nil : try? await GatewayDirectory.read(near: primary)
         guard let self else { return }
         self.queue.async {
           guard self.session?.association == association, self.armRevision == revision,
                 self.candidate == nil, self.profileID == id, self.refresh == nil else { return }
           guard self.pathRevision == path, self.monitor?.currentPath.status == .satisfied,
-                let target = listing?.best(location: location, allowed: allowed, failed: [primary],
+                let target = id.hasPrefix("direct-") ? allowed.first(where: { $0 != primary }) : listing?.best(location: location, allowed: allowed, failed: [primary],
                                            now: Int64(Date().timeIntervalSince1970)) else {
             self.scheduleStandby(after: self.standbySchedule.retry())
             return
@@ -333,6 +334,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return
       }
       self.profileID = id
+      if id.hasPrefix("direct-") { self.productTask = Task { await Identity.renewProducts() } }
       self.uploaded = 0
       self.downloaded = 0
       self.peer = config.serverAddress
@@ -382,6 +384,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       return
     }
     let allowed = Set(backups.keys).union([profile.gateway])
+    if id.hasPrefix("direct-") {
+      peer = allowed.sorted().first(where: { !failed.contains($0) }) ?? peer
+      prepareSession()
+      return
+    }
     let epoch = generation
     refresh = Task { [weak self] in
       let listing = try? await GatewayDirectory.read(near: profile.gateway)
@@ -449,6 +456,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   }
 
   private func launch(_ profile: Profile, _ key: SecKey, switching: Bool, primary: String? = nil) throws {
+    let direct = profileID?.hasPrefix("direct-") == true
     let dir = try profile.credentials()
     let current: Session
     do { current = try Session(slot: profile.slot, queue: queue) }
@@ -475,7 +483,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       let ticket: String
       do {
         try Task.checkCancellation()
-        ticket = try await Identity.lease(context.key, profile.gateway, primary: primary)
+        if direct { ticket = try Identity.productTicket(context.key, profile) }
+        else { ticket = try await Identity.lease(context.key, profile.gateway, primary: primary) }
         try Task.checkCancellation()
       }
       catch {
@@ -658,6 +667,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     reads.suspend()
     session?.cancel()
     session = nil
+    productTask?.cancel()
+    productTask = nil
     profileID = nil
     routesInstalled = false
     reasserting = false

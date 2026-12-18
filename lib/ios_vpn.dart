@@ -175,6 +175,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     if (action == 'connect' &&
         !AccountGate.allowConnection(
           context,
+          preferred: gateway,
           resume: () {
             if (mounted && foreground && !active) {
               run('connect', gateway: gateway);

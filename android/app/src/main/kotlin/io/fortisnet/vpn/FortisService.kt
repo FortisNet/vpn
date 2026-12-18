@@ -206,6 +206,7 @@ class FortisService : VpnService() {
                 }
             }
             startWorker(device, target, RetryPolicy())
+            if (managed.hasProduct()) scheduleProduct(managed, device, 1)
         } catch (_: Exception) {
             releaseTunnel()
             state = "failed"
@@ -328,8 +329,6 @@ class FortisService : VpnService() {
                     owningID = id
                     mainExecutor.execute {
                         if (session == generation) {
-                            if (since == 0L && peer.slot in 29..31)
-                                ManagedDevice(this@FortisService).rememberSlot(peer.slot)
                             policy.ready()
                             suite = negotiated
                             currentIP = if (peer.temporary) peer.gateway else null
@@ -609,6 +608,17 @@ class FortisService : VpnService() {
                 }
             }
         }
+    }
+
+    private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor, seconds: Long) {
+        handler.postDelayed({
+            if (tun === owner) thread(name = "FortisRenew") {
+                val delay = try { managed.renewProduct() } catch (_: Exception) { 30L }
+                handler.post {
+                    if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay)
+                }
+            }
+        }, seconds * 1000)
     }
 
     private fun releaseTunnel() {

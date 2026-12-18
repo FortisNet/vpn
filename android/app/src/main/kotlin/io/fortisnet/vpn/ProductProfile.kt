@@ -3,7 +3,6 @@ package io.fortisnet.vpn
 import com.google.gson.JsonParser
 import java.io.File
 import java.security.KeyPair
-import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
@@ -16,6 +15,8 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
     private val client = cert(json["client"].asString)
     private val ca = cert(json["ca"].asString)
     private val jwt = json["jwt"].asString
+    val id = json["id"].asString
+    val slot = json["slot"].asInt
     val expires = json["expires"].asLong
     val servers = json["servers"].asJsonObject.entrySet().associate { (ip, value) ->
         require(ip.split('.').let { parts -> parts.size == 4 && parts.all {
@@ -25,6 +26,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
     }
 
     init {
+        require(slot in 29..31 && id.matches(Regex("[a-f0-9]{32}")))
         require(servers.size in 1..32 && ca.basicConstraints >= 0)
         require(client.publicKey.encoded.contentEquals(keys.public.encoded))
         require(jwt.length in 1..768 && jwt.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+")))
@@ -53,9 +55,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
         }
     }
 
-    fun initialSlot() = 29 + (MessageDigest.getInstance("SHA-256").digest(keys.public.encoded)[0].toInt() and 255) % 3
-
-    fun session(preferred: String?, slot: Int, credentials: (String) -> Pair<File, SigningMaterial>): GatewaySession {
+    fun session(preferred: String?, credentials: (String) -> Pair<File, SigningMaterial>): GatewaySession {
         checkTime()
         require(slot in 29..31)
         fun select(peer: String): GatewaySession {

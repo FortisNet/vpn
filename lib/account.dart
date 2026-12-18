@@ -116,7 +116,11 @@ class AccountGate extends StatefulWidget {
     context.findAncestorStateOfType<_AccountGateState>()?.confirmTrial();
   }
 
-  static bool allowConnection(BuildContext context, {VoidCallback? resume}) {
+  static bool allowConnection(
+    BuildContext context, {
+    VoidCallback? resume,
+    String? preferred,
+  }) {
     final account = context.findAncestorStateOfType<_AccountGateState>();
     if (account == null) {
       return true;
@@ -131,11 +135,17 @@ class AccountGate extends StatefulWidget {
       return true;
     }
     if (!account.prompting && resume != null) {
+      account.preferred = preferred;
       account.resumeConnection = resume;
       account.intentAge = Stopwatch()..start();
     }
     account.prompt();
     return false;
+  }
+
+  static bool hasDirectAccess(BuildContext context) {
+    final gate = context.findAncestorStateOfType<_AccountGateState>();
+    return gate != null && gate.api.session != null && gate.cachedProduct;
   }
 
   static bool signedOut(BuildContext context) =>
@@ -281,7 +291,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   });
 
   bool get directProduct =>
-      Platform.isAndroid && const bool.fromEnvironment('FORTIS_DIRECT_PRODUCT');
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
+      const bool.fromEnvironment('FORTIS_DIRECT_PRODUCT');
+  String? preferred;
   int productExpiry = 0;
   int get remaining =>
       productExpiry - DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -577,7 +589,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!directProduct) timer?.cancel();
+    timer?.cancel();
     foreground = state == AppLifecycleState.resumed;
     watchPayment();
     if (foreground) {
@@ -743,6 +755,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (proof == null) throw const AccountFailure('Device key unavailable.');
     final result = await api.request('vpn/bind', {
       if (useProduct) 'product': 'vpn',
+      if (useProduct && preferred != null) 'preferred': preferred,
       ...proof,
       'challenge': nonce,
       'label': Platform.operatingSystem,
@@ -852,7 +865,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           next.local &&
           productExpiry > 0 &&
           remaining <= 300) {
-        await activateDevice();
+        productExpiry = await native.invokeMethod<int>('productExpiry') ?? 0;
+        if (remaining <= 0) await activateDevice();
       }
     } catch (_) {
       stale = true;

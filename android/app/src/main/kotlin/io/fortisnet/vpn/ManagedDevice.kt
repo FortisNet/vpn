@@ -59,20 +59,33 @@ internal class ManagedDevice(private val context: Context) {
         }
     }
 
-    // A slot determines the TUN address. Keep it fixed through handover.
-    // If a cold start fails, the next Connect tries another candidate.
-    private val slotHint get() = context.getSharedPreferences("direct-route", Context.MODE_PRIVATE)
-    fun productSession(preferred: String?): GatewaySession {
-        val profile = product()
-        val slot = slotHint.getInt("slot", profile.initialSlot()).takeIf { it in 29..31 } ?: profile.initialSlot()
-        slotHint.edit().putInt("slot", if (slot == 31) 29 else slot + 1).apply()
-        return profile.session(preferred, slot) { peer ->
-            product().material(context.cacheDir, peer)
+    fun productSession(preferred: String?) : GatewaySession {
+        val route = product()
+        return route.session(preferred) { peer ->
+            val current = product()
+            require(current.slot == route.slot && current.servers.keys == route.servers.keys)
+            current.material(context.cacheDir, peer)
         }
     }
 
-    fun rememberSlot(slot: Int) {
-        if (slot in 29..31 && hasProduct()) slotHint.edit().putInt("slot", slot).apply()
+    // No account bearer, passkey or Flutter engine is needed by the service.
+    fun renewProduct(): Long {
+        val old = product()
+        val left = old.expires - System.currentTimeMillis() / 1000
+        if (left <= 0) return 0
+        if (left > 290) return left - 290
+        val body = JsonObject().apply {
+            addProperty("id", old.id)
+            signed("FortisNet renewal v1\n" + old.id).forEach { (name,value) -> addProperty(name,value) }
+        }
+        val reply = post(body.toString().toByteArray(), true, 65536, "renew")
+        val text = JsonParser.parseString(reply).asJsonObject["product"].toString()
+        synchronized(lock) {
+            val next = ProductProfile(text, pair())
+            if (product().id == old.id && next.expires > old.expires && next.slot == old.slot &&
+                next.servers.keys == old.servers.keys) installProduct(text)
+        }
+        return 30
     }
 
     private fun pair() = KeyPair(store.getCertificate(SIGN).publicKey,
@@ -216,7 +229,6 @@ internal class ManagedDevice(private val context: Context) {
         accountMarker.delete()
         store.deleteEntry(SIGN)
         store.deleteEntry(MAC)
-        slotHint.edit().clear().apply()
         productFile.delete()
         file.delete()
         check(!present())
@@ -309,6 +321,7 @@ internal class ManagedDevice(private val context: Context) {
     private fun post(body: ByteArray, renewing: Boolean, limit: Int, path: String = "enroll"): String {
         val url = when (path) {
             "enroll" -> URL("https://${AppInvite.host}/api/enroll")
+            "renew" -> URL("https://account.fortisnet.io/v1/vpn/renew")
             "lease" -> URL("https://${AppInvite.host}/api/lease")
             else -> error("Unsupported device endpoint")
         }
@@ -320,7 +333,7 @@ internal class ManagedDevice(private val context: Context) {
                 instanceFollowRedirects = false
                 useCaches = false
                 connectTimeout = 8000
-                readTimeout = if (path == "lease") 10000 else 50000
+                readTimeout = if (path != "enroll") 12000 else 50000
                 setRequestProperty("Content-Type", "application/json")
                 setFixedLengthStreamingMode(body.size)
             }

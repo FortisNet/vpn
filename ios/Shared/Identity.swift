@@ -148,7 +148,84 @@ struct Installed: Codable {
   var configurationID: String { originalID ?? signed.id }
 }
 
+struct ProductProfile: Codable {
+  let id: String
+  let expires: Int64
+  let jwt: String
+  let slot: Int
+  let client: Data
+  let ca: Data
+  let servers: [String:Data]
+
+  func profile(_ device: Data, now: Int64) throws -> Profile {
+    guard expires > now, expires <= now + 905, (29...31).contains(slot),
+          id.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
+          !jwt.isEmpty, jwt.utf8.count <= 768,
+          jwt.range(of: "^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+\\z",options:.regularExpression) != nil,
+          servers.count == 2, let gateway = servers.keys.sorted().first, let server = servers[gateway],
+          let cert = SecCertificateCreateWithData(nil, client as CFData), let pub = SecCertificateCopyKey(cert),
+          let point = SecKeyCopyExternalRepresentation(pub,nil) as Data?, point == device,
+          SecCertificateCreateWithData(nil,ca as CFData) != nil else { throw WireError.profile }
+    for (ip, der) in servers {
+      var addr = in_addr()
+      guard !ip.utf8.contains(0), inet_pton(AF_INET, ip, &addr) == 1,
+            SecCertificateCreateWithData(nil,der as CFData) != nil else { throw WireError.profile }
+    }
+    // DTLS checks the pinned server certificate and its chain. Only the
+    // gateway verifies the JWT. Neither secret enters providerConfiguration.
+    return Profile(challenge: Data(SHA256.hash(data: device)), gateway: gateway,
+      slot: slot, dual: false, ca: ca, client: client, server: server,
+      location: "direct", backups: servers.filter { $0.key != gateway })
+  }
+}
+
 enum Identity {
+  static func product() throws -> ProductProfile? {
+    if SecItemCopyMatching(record("product") as CFDictionary, nil) == errSecItemNotFound { return nil }
+    let value: ProductProfile = try load("product")
+    return value
+  }
+
+  static func installProduct(_ item: ProductProfile) throws {
+    guard SecItemCopyMatching(record("current") as CFDictionary, nil) == errSecItemNotFound else { throw WireError.busy }
+    _ = try item.profile(point(key()), now: Int64(Date().timeIntervalSince1970))
+    try save(item, as: "product")
+  }
+
+  static func productTicket(_ key: SecKey, _ peer: Profile) throws -> String {
+    guard let item = try product() else { throw WireError.profile }
+    let latest = try item.profile(point(key),now:Int64(Date().timeIntervalSince1970)).forPeer(peer.gateway)
+    guard latest.slot == peer.slot, latest.ca == peer.ca, latest.server == peer.server else { throw WireError.profile }
+    return item.jwt
+  }
+
+  static func renewProducts() async {
+    struct Reply: Decodable { let product: ProductProfile }
+    while !Task.isCancelled {
+      do {
+        guard let old = try product() else { return }
+        let remaining = old.expires - Int64(Date().timeIntervalSince1970)
+        guard remaining > 0 else { return }
+        if remaining > 290 {
+          try await Task.sleep(nanoseconds: UInt64(min(remaining - 290,900)) * 1_000_000_000)
+          continue
+        }
+        var body = try signed("FortisNet renewal v1\n" + old.id, key())
+        body["id"] = old.id
+        let data = try await DeviceExchange.post(JSONEncoder().encode(body), limit: 65536,
+          url: URL(string:"https://account.fortisnet.io/v1/vpn/renew")!)
+        let next = try JSONDecoder().decode(Reply.self,from:data).product
+        try Task.checkCancellation()
+        if try product()?.id == old.id, next.slot == old.slot, next.servers == old.servers,
+           next.ca == old.ca, next.expires > old.expires {
+          try installProduct(next)
+        }
+      } catch { /* Retain the last valid proof until its own expiry. */ }
+      try? await Task.sleep(nanoseconds: 30_000_000_000)
+    }
+  }
+
+
   static let group = "C7Z98WBK8H.io.fortisnet.vpn.wire"
   private static let tag = Data("io.fortisnet.vpn.signing.v1".utf8)
   private static var query: [CFString: Any] {
@@ -209,7 +286,7 @@ enum Identity {
   static func forget(delete: ([CFString: Any]) -> OSStatus = { SecItemDelete($0 as CFDictionary) }) throws {
     var signingKey = query
     signingKey.removeValue(forKey: kSecReturnRef)
-    for target in [record("current"), record("pending"), signingKey] {
+    for target in [record("current"), record("pending"), record("product"), record("account"), signingKey] {
       let status = delete(target)
       guard status == errSecSuccess || status == errSecItemNotFound else { throw WireError.key }
     }
@@ -242,6 +319,7 @@ enum Identity {
   }
 
   static func hasAccount(_ key: SecKey) throws -> Bool {
+    if try product() != nil { return true }
     guard let registered: Data = try? load("account") else { return false }
     return registered == (try point(key))
   }
@@ -323,6 +401,7 @@ enum Identity {
   #endif
 
   static func renewal(_ id: String) throws -> (Installed, Invitation, SecKey)? {
+    if id.hasPrefix("direct-") { return nil }
     let stored: Installed = try load("current")
     guard stored.configurationID == id else { throw WireError.profile }
     guard stored.invitation.host != nil else { return nil }
@@ -368,6 +447,7 @@ enum Identity {
 
   // Distinguish first launch from a locked, expired or corrupt identity.
   static func hasCurrent() throws -> Bool {
+    if try product() != nil { _ = try current(); return true }
     let status = SecItemCopyMatching(record("current") as CFDictionary, nil)
     if status == errSecItemNotFound { return false }
     guard status == errSecSuccess else { throw WireError.key }
@@ -376,6 +456,11 @@ enum Identity {
   }
 
   static func current() throws -> (Profile, SecKey, String) {
+    if let item = try product() {
+      let signer = try key()
+      let profile = try item.profile(point(signer),now:Int64(Date().timeIntervalSince1970))
+      return (profile,signer,"direct-" + profile.challenge.base64EncodedString() + "-"+String(profile.slot))
+    }
     let installed: Installed = try load("current")
     let signer = try key()
     let profile = try installed.signed.verified(installed.invitation, device: point(signer))

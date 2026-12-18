@@ -311,6 +311,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     if (start &&
         !AccountGate.allowConnection(
           context,
+          preferred: wanted?.ip,
           resume: () async {
             await directoryLoad;
             if (!mounted || !foreground || active || wanted == null) return;
@@ -328,6 +329,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     }
     if (changing || (start ? !canConnect : !active || stopping)) return;
     if (start &&
+        !AccountGate.hasDirectAccess(context) &&
         (selected!.saved ||
             updated == null ||
             DateTime.now().difference(updated!).inSeconds + selected!.age >=

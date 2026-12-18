@@ -83,6 +83,21 @@ final class TunnelManager {
       return
     }
     #endif
+    if call.method == "productExpiry" || call.method == "installProduct" {
+      work.async {
+        do {
+          if call.method == "productExpiry" {
+            let expiry = try Identity.product()?.expires
+            DispatchQueue.main.async { result(expiry) }
+          } else {
+            guard let text = call.arguments as? String, text.utf8.count <= 65536 else { throw WireError.profile }
+            try Identity.installProduct(JSONDecoder().decode(ProductProfile.self,from:Data(text.utf8)))
+            DispatchQueue.main.async { result("ok") }
+          }
+        } catch { DispatchQueue.main.async { result(FlutterError(code:"product",message:nil,details:nil)) } }
+      }
+      return
+    }
     if call.method == "accountProof" || call.method == "activateAccount" {
       work.async {
         do {
@@ -233,15 +248,16 @@ final class TunnelManager {
       }
       if call.method == "connect" {
         guard let args = call.arguments as? [String: String],
-              let selected = args["gateway"],
-              let pin = Self.bundledIssuer else { finish("invalid"); return }
+              let selected = args["gateway"] else { finish("invalid"); return }
         Task {
           do {
             if try !Identity.hasCurrent() {
+              guard let pin = Self.bundledIssuer else { throw WireError.profile }
               try await Identity.enroll("", pin: pin, expectedGateway: selected)
             }
             let (profile, _, id) = try Identity.current()
-            guard let peer = try? profile.forPeer(selected), try Identity.matchesIssuer(pin) else {
+            guard let peer = try? profile.forPeer(selected),
+                  try (id.hasPrefix("direct-") || Identity.matchesIssuer(Self.bundledIssuer ?? "")) else {
               finish("wrongGateway"); return
             }
             DispatchQueue.main.async {

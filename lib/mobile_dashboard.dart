@@ -124,6 +124,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
     if (!AccountGate.allowConnection(
       context,
+      preferred: exact?.ip,
       resume: vpn?.active == true
           ? null
           : () async {
@@ -148,6 +149,16 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         !foreground ||
         vpn?.busy != false ||
         !eligible()) {
+      return;
+    }
+    // Pins and device authorization are enforced again by the native service.
+    // A saved row can suggest an address but cannot add an authorized gateway.
+    if (!switching &&
+        exact != null &&
+        exact.canRecheck &&
+        AccountGate.hasDirectAccess(context)) {
+      setState(() => selected = exact.id);
+      vpn!.connect(exact.ip);
       return;
     }
     // A foreground refresh often starts just before a return switch. Join
