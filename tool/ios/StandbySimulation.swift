@@ -13,6 +13,13 @@ import Foundation
   static func main() throws {
     let base = CommandLine.arguments.dropFirst().first.flatMap(Int.init) ?? 1101
     precondition(base > 0)
+    precondition(ProductRenewal.delay(3600, spread: 0) == 3315)
+    precondition(ProductRenewal.delay(3600, spread: 30) == 3345)
+    precondition(ProductRenewal.retry(9, spread: 0) == 40)
+    var timer = StandbySchedule()
+    timer.promoted()
+    precondition(timer.retry(jitter: 250, loss: 400, spread: 100) == 0.95)
+    precondition(timer.retry() == 15)
     let counters = ProcessReading.fields().split(separator: " ").compactMap { UInt64($0) }
     precondition(counters.count == 2 && counters[1] > 0)
     var handoff = ExitHandoff(target: "203.0.113.42", slot: 5)
@@ -120,10 +127,10 @@ import Foundation
           }
           if t - active >= 1450 && t - spare <= 1200 && online(t) { naiveTriggered = true }
           if t < next || moved { continue }
-          next = t + Int64(StandbyPolicy.nextCheck(t-active, fast: fast))
+
           switch policy.sample(now: t, active: t-active, spare: t-spare, online: online(t), fast: fast,
                                loss: adaptive ? lossPermille : -1, jitter: adaptive ? jitterMs : -1,
-                               steady: adaptive && regular == 5 && lossPermille == 0) {
+                               steady: adaptive && regular == 5 && lossPermille == 0, progress: .init(control: acknowledged, received: 0)) {
           case .challenge:
             if !fast { controlDue = t + 10 }
             fastUntil = t + 8000
@@ -131,7 +138,7 @@ import Foundation
             next = t + Int64(policy.interval)
             if primaryUp(t) && probeRng.draw(100) >= loss && probeRng.draw(100) >= loss { responses.append(t + 45 + probeRng.draw(Int64(jitter))) }
           case .promote: moved = true
-          case .wait: break
+          case .wait: next = t + Int64(policy.nextSample(now: t, active: t-active, fast: fast))
           }
         }
         if naiveTriggered { naive += 1 }

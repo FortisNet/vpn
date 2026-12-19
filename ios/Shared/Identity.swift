@@ -179,6 +179,47 @@ struct ProductProfile: Codable {
   }
 }
 
+// Owned by one tunnel generation. Network changes may wake a pending
+// retry, never the normal renewal deadline or an in-flight request.
+final class RenewalConnectivity: @unchecked Sendable {
+  private let lock = NSLock()
+  private var online = true
+  private var sleeper: Task<Void, Never>?
+
+  func update(online next: Bool) {
+    lock.lock()
+    defer { lock.unlock() }
+    if next && !online { sleeper?.cancel() }
+    online = next
+  }
+
+  private func schedule(_ seconds: UInt64, remaining: UInt64) -> Task<Void, Never>? {
+    lock.lock()
+    defer { lock.unlock() }
+    if seconds == 0 && online { return nil }
+    let delay = online ? min(seconds, remaining) : remaining
+    let timer = Task<Void, Never> { try? await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+    sleeper = timer
+    return timer
+  }
+
+  func pause(_ seconds: UInt64, remaining: UInt64) async -> Bool {
+    guard let timer = schedule(seconds, remaining: remaining) else { return false }
+    await withTaskCancellationHandler(operation: { await timer.value }, onCancel: { timer.cancel() })
+    return true
+  }
+}
+
+enum ProductRenewal {
+  enum Denied: Error { case access }
+  static func delay(_ remaining: Int64, spread: Int64 = .random(in: 0...30)) -> UInt64 {
+    UInt64(max(0, remaining - 285 + min(30, max(0, spread))))
+  }
+  static func retry(_ failures: Int, spread: UInt64 = .random(in: 0...3)) -> UInt64 {
+    (5 << min(3, max(0, failures))) + min(3, spread)
+  }
+}
+
 enum Identity {
   static func product() throws -> ProductProfile? {
     if SecItemCopyMatching(record("product") as CFDictionary, nil) == errSecItemNotFound { return nil }
@@ -199,22 +240,27 @@ enum Identity {
     return item.jwt
   }
 
-  static func renewProducts() async {
+  static func renewProducts(_ connectivity: RenewalConnectivity) async {
     struct Renewal: Decodable {
       let id, jwt, profile: String
       let expires: Int64
       let client: Data
     }
     struct Reply: Decodable { let product: Renewal }
+    var failures = 0
     while !Task.isCancelled {
+      var budget: UInt64 = 40
       do {
         guard let old = try product() else { return }
         let remaining = old.expires - Int64(Date().timeIntervalSince1970)
         guard remaining > 0 else { return }
-        if remaining > 290 {
-          try await Task.sleep(nanoseconds: UInt64(min(remaining - 290,900)) * 1_000_000_000)
+        if remaining > 285 {
+          try await Task.sleep(nanoseconds: ProductRenewal.delay(remaining) * 1_000_000_000)
           continue
         }
+        budget = UInt64(remaining)
+        if await connectivity.pause(0, remaining: budget) { continue }
+        try Task.checkCancellation()
         var body = try signed("FortisNet renewal v1\n" + old.id, key())
         body["id"] = old.id
         let data = try await DeviceExchange.post(JSONEncoder().encode(body), limit: 65536,
@@ -224,12 +270,19 @@ enum Identity {
         let next = ProductProfile(id: proof.id, expires: proof.expires, jwt: proof.jwt,
           slot: old.slot, client: proof.client, ca: old.ca, servers: old.servers)
         try Task.checkCancellation()
-        if try product()?.id == old.id, next.slot == old.slot, next.servers == old.servers,
-           next.ca == old.ca, next.expires > old.expires {
-          try installProduct(next)
-        }
-      } catch { /* Retain the last valid proof until its own expiry. */ }
-      try? await Task.sleep(nanoseconds: 30_000_000_000)
+        guard try product()?.id == old.id else { continue }
+        guard next.slot == old.slot, next.servers == old.servers,
+              next.ca == old.ca, next.expires > old.expires else { return }
+        try installProduct(next)
+        failures = 0
+      } catch is ProductRenewal.Denied {
+        return
+      } catch {
+        if Task.isCancelled { return }
+        let wait = ProductRenewal.retry(failures)
+        failures = min(failures + 1, 3)
+        _ = await connectivity.pause(wait, remaining: budget)
+      }
     }
   }
 
@@ -604,6 +657,7 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.urlCache = nil
+    if url.path == "/v1/vpn/renew" { config.waitsForConnectivity = true }
     config.timeoutIntervalForRequest = url == endpoint ? 50 : 10
     config.timeoutIntervalForResource = url == endpoint ? 55 : 12
     let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
@@ -614,6 +668,9 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     defer { ExchangeLog.shared.record(url == endpoint ? 1 : 2, status, start, complete) }
     let (bytes, response) = try await session.bytes(for: request)
     status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    if url.path == "/v1/vpn/renew" && (status == 401 || status == 403) {
+      throw ProductRenewal.Denied.access
+    }
     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
           http.url == url, http.mimeType == "application/json" else { throw WireError.transport }
     var data = Data()

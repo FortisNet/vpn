@@ -81,7 +81,7 @@ internal class ManagedDevice(private val context: Context) {
         val old = product()
         val left = old.expires - System.currentTimeMillis() / 1000
         if (left <= 0) return 0
-        if (left > 290) return left - 290
+        if (left > 285) return RenewalPolicy.next(left)
         val body = JsonObject().apply {
             addProperty("id", old.id)
             signed("FortisNet renewal v1\n" + old.id).forEach { (name,value) -> addProperty(name,value) }
@@ -89,7 +89,10 @@ internal class ManagedDevice(private val context: Context) {
         val reply = post(body.toString().toByteArray(), true, 65536, "renew")
         val text = old.refreshed(reply)
         installProduct(text, old)
-        return 30
+        val current = product()
+        // The subscription can cap a successor at the same expiry.
+        if (current.expires <= old.expires) return 0
+        return RenewalPolicy.next(current.expires - System.currentTimeMillis() / 1000)
     }
 
     private fun pair() = KeyPair(store.getCertificate(SIGN).publicKey,

@@ -72,7 +72,7 @@ Choosing a country refreshes the directory before comparing eligible nodes. Amon
 
 ### Recovery within one location
 
-See [gateway switching and efficiency measurements](docs/gateway-handoff.md) for the two-gateway loopback results and native integration details.
+See [gateway switching and efficiency measurements](docs/gateway-handoff.md) for the two-gateway loopback results and native integration details. See the [physical Android battery test](docs/energy-qualification.md) for screen-off idle comparisons.
 
 A healthy tunnel stays on its gateway even if another server becomes quieter. Periodic full-directory reads stop while connected. A transition to degraded service can trigger a scoped refresh with a 30-second cooldown. Heartbeats and native connection monitoring run independently. Mobile hides expired CPU values after 30 seconds and marks an expired list as saved. Choosing a country or tapping a saved node starts a new request before connecting.
 

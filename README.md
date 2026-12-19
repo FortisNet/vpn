@@ -167,13 +167,15 @@ These counters include control traffic. One record need not equal one user IP pa
 
 **Identity lasts longer.** The updated direct issuer gives each new client certificate ten days of validity. The native P-256 key persists until replacement or removal. With default direct hybrid enrollment the owner also approves a SQIsign-V signature binding that public key to the device. The gateway verifies the binding and checks live possession of P-256. See [build and recovery steps](docs/connection-flow.md#hybrid-enrollment-and-adaptive-renewal).
 
-**Access renewal runs separately.** The legacy direct JWT lasts at most 15 minutes. The default direct VPN session JWT lasts at most one hour. Both end earlier if the subscription or account session expires. The native service tries to renew with about 290 seconds remaining by signing the current proof ID. Renewal supplies credentials for subsequent handshakes. It does not change the current connection’s traffic keys in place.
+**Access renewal runs separately.** The legacy direct JWT lasts at most 15 minutes. The default direct VPN session JWT lasts at most one hour. Both end earlier if the subscription or account session expires. The native service tries to renew with 255–285 seconds remaining, spreading demand across devices, by signing the current proof ID. Renewal supplies credentials for subsequent handshakes. It does not change the current connection’s traffic keys in place.
 
 The publisher targets a 20-second withdrawal cadence. A gateway requires a signed checkpoint younger than 65 seconds for direct access. A stale checkpoint, a withdrawn proof or lost peer acknowledgements can end a session before its normal rotation time.
 
 ### 9. What happens during a switch or disconnect?
 
 With overlap enabled, the native service can authenticate a replacement connection while the old one continues to carry traffic. Only one worker owns the OS packet stream at a time. A warm standby has already negotiated its own keys, so promotion can use that session immediately. The app never copies the old connection’s traffic key or sequence number to another gateway.
+
+During a suspected outage, the app checks for new acknowledgements and inbound traffic while it verifies the spare. If the current gateway recovers, an automatic switch can be cancelled. After switching, the app starts rebuilding the standby after 250–650 ms. One early retry is available before it returns to 15-second retries. [Recovery measurements and limits](docs/gateway-handoff.md#standby-reconstruction-and-false-failover-tests) distinguish restored internet access from the time needed to prepare another spare.
 
 A new public IP can interrupt existing TCP connections. If no safe path is available during recovery, the managed tunnel blocks traffic while it retries. An explicit disconnect stops the tunnel and releases its routes. The next connection performs another handshake.
 

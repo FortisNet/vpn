@@ -44,7 +44,8 @@ normal interval. A new burst of inner traffic still wakes an idle owner
 immediately. Apple platforms retain 250 ms spacing.
 The spare stays at its normal cadence. No new handshake is required to wake.
 
-While idle, the controller checks every 750 ms and waits for 2,800 ms of
+While idle, the controller checks every 750 ms, relaxing to a one-second
+cap after 30 quiet seconds. It waits for at least 2,800 ms of
 stalled progress before Android requests promotion or Apple challenges the
 owner. Idle progress uses the receive time of an advancing acknowledgement.
 The worker independently probes at 250 ms after 2,500 ms without progress.
@@ -81,7 +82,8 @@ still requires fresh progress on a verified spare within 1,200 ms.
 | Five consecutive intervals within 40 ms of one second, jitter ≤10 ms and no loss | 1,280 ms | 1,080 ms |
 | Other quiet history with no loss | 1,320 ms | 1,130 ms |
 | Otherwise, at least eight positions, no loss, jitter ≤35 ms and last ACK delay ≤200 ms | 1,450 ms | 1,250 ms |
-| Uncertain or noisy history | 1,900 ms, or 1,750 ms for a late reply | 1,760 ms |
+| Gap-free or unknown loss with 1–3 positions or ≥40 ms jitter, after the faster rules | 1,990 ms, or 1,750 ms when the reply took over a second | 1,860 ms |
+| Remaining uncertain or noisy history | 1,900 ms, or 1,750 ms for a late reply | 1,760 ms |
 
 Quiet history requires at least four control positions with jitter ≤4 ms,
 five with jitter ≤10 ms or eight with jitter ≤15 ms. This permits a brief
@@ -95,10 +97,11 @@ arrival variation plus 11 ms scheduling slack. If the advancing reply
 arrived more than 900 ms after its request left, the earlier 1,750 ms
 send deadline applies. This bounds the effect of a delayed final reply.
 A fresh ACK replaces the pending deadline.
-The controller shortens the last 100 ms poll to check on time. An overdue
+The controller can wait up to 200 ms during activity, shortening the
+last wait to the deadline. An overdue
 owner with a stale spare returns to regular polling.
 
-Idle polling remains at 750 ms. Idle timeout is 2,800 ms plus a grace period.
+Idle polling starts at 750 ms. Idle timeout is 2,800 ms plus a grace period.
 If the receipt clock is unavailable during activity the fallback is 1,450 ms
 plus that grace period. Add jitter in ms and loss in parts per thousand,
 each clipped to 0–160, subtract 30 and clamp to 0–160 ms.
@@ -113,7 +116,7 @@ weighted directory for another ready member of the same location and signed
 two-gateway profile. The account service must approve both addresses in a
 device-signed lease v2. A failed standby admission leaves the active exit
 running. Retry normally takes 15 seconds. The first failed rebuild after
-a promotion gets one earlier retry after 3.5 seconds. Ordinary single-gateway clients continue
+a promotion gets one earlier retry after 600–950 ms. Ordinary single-gateway clients continue
 to use v1. The primary choice is not a command to switch whenever costs change.
 
 The standby proves its pin, assignment and public exit through an isolated
@@ -132,7 +135,8 @@ controller checks every 100 ms and applies the quality thresholds above
 if the spare has evidence at most 1,200 ms old. These timings do
 not extend the cryptographic session or lease. The original recovery path
 remains necessary before admission, during renewal and when both exits fail.
-Android starts rearming 250 ms after a switch and 750 ms after initial connection. While warming there is no
+Android starts rearming 250 ms after a manual or write-error switch,
+650 ms after silent loss and 750 ms after initial connection. While warming there is no
 two-second guarantee. A single delayed heartbeat can cause an unnecessary
 switch on a high-jitter network.
 
@@ -199,8 +203,9 @@ approved peers and fresh directory eligibility. The device signs the same
 v2 lease as Android. The candidate has its own packet socket. It proves its
 exit, then parks without reading user traffic. A user switch to a verified
 spare can start immediately. A failed or expired candidate is discarded.
-After promotion the client waits 750 ms before looking for a new spare.
-If that first lookup or admission fails it retries once after 3.5 seconds.
+After promotion the client waits 250 ms for a manual switch or 650 ms for
+automatic recovery before looking for a new spare. If that first lookup
+or admission fails it retries once after 600–950 ms.
 Further failures and loss of an established spare use 15 seconds. Admission
 starts accelerated sampling on the owner. Aborting disables it again.
 A change of transport or key renewal invalidates the pending handoff.
@@ -225,7 +230,7 @@ attempts spaced 50 ms apart. Fresh progress or a valid reply cancels the
 suspicion. When the reply window expires (normally 500 ms) the client
 may promote a spare whose progress
 is at most 1,200 ms old. A valid challenge reply in the last 20 seconds
-extends the reply window to 900 ms to dampen oscillation. Both paths going
+extends the reply window to 900 ms with up to nine 100 ms attempts to dampen oscillation. Both paths going
 offline suppresses promotion. These are decision thresholds. Scheduling,
 exit verification and application retries add time. Two seconds is a goal,
 not a guaranteed bound. The six-second native expiry and ordinary
@@ -1193,7 +1198,7 @@ were removed.
 ## Faster Android standby admission and extreme jitter (17 December 2026)
 
 The earlier Android build waited 750 ms instead of 3.5 seconds after promotion before
-trying to admit an eligible spare. A failed first attempt gets one retry
+trying to admit an eligible spare. That version retried the first failure
 after 3.5 seconds. Later failures and loss of an established spare use
 15 seconds. Sampling owner heartbeats begins during candidate admission.
 A failed admission disables acceleration again. The spare must still
@@ -1255,7 +1260,47 @@ and inspect the StandbyPolicyTest XML. The printed “previous” field in
 that test is an older frozen policy, so use separate runs of both commits
 and compare their “revised” fields to reproduce this table.
 
+### Apple standby simulations, 19 December 2026
+
+Each cell counts healthy one-minute traces with a first false promotion
+decision out of 3,000. Both gateways remained available. Mixed traffic has
+two bursts 30 seconds apart. The fixed reference omits measured loss,
+jitter and steady-link hints. Both variants use the same challenge logic.
+
+| Scenario | Active fixed | Active adaptive | Mixed fixed | Mixed adaptive |
+|---|---:|---:|---:|---:|
+| Stable | 0 | 0 | 0 | 0 |
+| Jitter | 0 | 0 | 0 | 0 |
+| 1% loss | 0 | 0 | 0 | 0 |
+| 5% loss | 3 | 3 | 2 | 2 |
+| Radio gap | 0 | 0 | 0 | 0 |
+| Uplink burst | 12 | 11 | 3 | 3 |
+| Heavy impairment | 7 | 5 | 7 | 5 |
+| Total per 21,000 | 22 | 19 | 12 | 10 |
+
+The five-decision difference is small. These synthetic workloads reuse
+seeds across conditions and do not estimate a field failure rate. The
+separate deterministic outage sweep reports 701–1,700 ms on steady paths
+and 901–1,900 ms otherwise. That ends at the decision. It excludes packet
+owner transfer, exit verification and time to restored internet traffic.
+
+Reproduce from the VPN repository with Swift on macOS.
+
+```sh
+mkdir -p build/qualification
+swiftc -O ios/Shared/*.swift tool/ios/StandbySimulation.swift -o build/qualification/sim
+for seed in 50001 60001 70001; do
+  for mode in active mixed; do
+    build/qualification/sim "$seed" "--$mode" > "build/qualification/$seed-$mode.log" || exit 1
+    build/qualification/sim "$seed" "--$mode" --fixed > "build/qualification/$seed-fixed-$mode.log" || exit 1
+  done
+done
+```
+
 ### Physical energy qualification still open
+
+Use the [Android idle measurement guide](energy-qualification.md) for
+the first workload. The separate debug probe rejects known emulators.
 
 The emulator cannot measure radio power. Earlier owner sampling and
 an extra admission attempt can cost energy. Compare the same physical
@@ -1394,3 +1439,245 @@ across six silent-loss trials. A second hard failure during rebuild took
 One unplanned promotion during the hourly JWT test remains unexplained.
 See the [London renewal measurements](https://github.com/FortisNet/fortiswire/blob/main/docs/adaptive-renewal.md#android-hourly-renewal-and-terminal-write-errors-19-december-2026)
 for the test conditions and limitations.
+
+## Standby reconstruction and false failover tests
+
+### What a switch means
+
+The app keeps a single owner and at most one authenticated reserve.
+A standby is ready only after proving its own exit. A terminal Android
+write error bypasses the silence timer only when recovery is allowed
+and the standby is fresh. Silence alone starts a check. Android compares
+the acknowledged send instant, ACK receipt instant, received byte count
+and activity mode before and after the spare challenge. A new ACK can
+advance even if its *age* is greater at the second observation. Comparing
+only ages missed this case. New inbound traffic or owner progress, a
+pending manual switch or loss of the underlying network cancels the
+automatic decision.
+
+A missed heartbeat on its own can look like an outage. During active use,
+[OwnerCheck](../android/app/src/main/kotlin/io/fortisnet/vpn/OwnerCheck.kt)
+can send the same small DNS question as the exit check. It requires a
+VPN network with the expected interface address, binds the socket to
+that network and address, and sends to the configured 1.1.1.1 resolver.
+It does not query the catalogue or contact the account service. The
+question carries no account, device or subscription identifier. Sending
+a question is not evidence of recovery. Inbound traffic accepted by
+the encrypted worker can defer a switch for up to 1,500 ms from the
+check. A failed send leaves the original detector in place.
+
+The check requires at least 1,050 ms without an advancing ACK, 750 ms
+without an observed inbound payload and no more than 900 ms left on
+the normal timer. Limit it to once per five seconds per owner. A sent
+check gets at least 155 ms. A low-loss estimate alone cannot accelerate
+the decision. Require zero measured loss, jitter ≤50 ms, an echo delay
+≤200 ms and five control positions. The alternative for a newly promoted
+gateway requires a successful exit proof in ≤120 ms within eight seconds,
+two control positions and recent inbound data. For this recently verified path, an earlier idle send can add to
+the echo delay. Its limit is 800 ms at jitter ≤10 ms, 400 ms at 11–35 ms
+and 200 ms above that. The worker snapshots received bytes at standby
+verification so the first sample can distinguish a new response from
+old traffic. The faster timer uses 1,320 ms from ACK receipt and a 225 ms
+owner probe budget. The corresponding ordinary values are 1,450 and
+350 ms. Neither bypasses the warm-up or standby challenge.
+
+During the first 4–7 control positions Android may cap the reply deadline
+at 1,340 ms. This requires active traffic, inbound payload observed during
+the current observation window and within two seconds, no reported loss,
+jitter ≤25 ms and acknowledgement delay ≤200 ms. The 1,250 ms warm-up
+still applies. When time permits, the spare proof and a 45–150 ms
+confirmation interval overlap. The extra wait ends by an owner age of
+1,650 ms. Proof itself must always succeed. Apple checks acknowledged
+send and inbound byte progress during both challenge and confirmation.
+
+One early retry waits 600 ms plus up to 150 ms for measured jitter, up
+to 100 ms based on loss per thousand, and a uniform 0–100 ms offset.
+Later retries use 15 seconds. A second failure before reconstruction
+falls back to normal reconnection. Sleep-mode sampling reduces timer
+work. It does not extend any credential or cryptographic lifetime.
+
+### London, 19 December 2026
+
+Flutter Android arm64 release build on a disposable emulator. London 01
+is 138.68.172.190 and London 02 is 157.245.44.97. Each row covers six
+trials with the same installed app and a verified spare. Times are ranges
+in milliseconds. The independent probe checks the Android VPN transport,
+default route and DNS, then verifies the public address over HTTPS.
+Timing begins before installing the emulator-only fault. Recovery includes
+launching the other app, connection retries, TLS and reading the result.
+Rebuild is measured separately from promotion to the next verified standby.
+
+| Direction | Fault | Promotion | Verified HTTPS | Rebuild |
+| --- | --- | ---: | ---: | ---: |
+| 01 → 02 | Outgoing UDP blocked | 36–102 | 365–559 | 1,229–1,498 |
+| 02 → 01 | Outgoing UDP blocked | 29–98 | 436–582 | 1,249–1,532 |
+| 01 → 02 | Incoming UDP blocked | 1,061–1,779 | 1,396–2,146 | 1,310–1,929 |
+| 02 → 01 | Incoming UDP blocked | 931–1,230 | 1,355–1,461 | 1,302–1,929 |
+
+All 24 promotions and subsequent standby rebuilds finished within two
+seconds each. HTTPS was verified within two seconds in 23 of 24 trials.
+Median HTTPS recovery was 500 and 550 ms on write failure, and 1,424.5
+and 1,438 ms on silent loss, in forward and reverse order respectively.
+In an additional back-to-back test the second write failure occurred
+826 ms after promotion while rebuilding. HTTPS returned via London 01
+1,102 ms after the second fault began. Earlier development builds also
+had slow silent-loss trials (2,119–2,278 ms). These short samples cannot
+establish a worst-case bound or a population percentile.
+
+An earlier build switched after a single missed heartbeat. The updated
+client stayed on London 01 in four separate trials that each dropped one
+57-byte control packet, started an owner check and verified a fresh
+HTTPS connection through the original exit. Existing TCP connections
+may need to reopen after a public IP change.
+
+To repeat a pair of faults, start a disposable rooted Android emulator,
+install the release client and the independent debug probe from
+[android/probe](../android/probe), authorize a temporary test identity,
+connect London 01 and wait for the standby. Pause other probe scripts.
+Run `ANDROID_SERIAL=emulator-5584 sh tool/test-london-standby.sh` with
+the actual emulator serial. Pass `heartbeat` as the argument to drop
+exactly one 57-byte London control packet. That mode checks the filter
+counter, the owner-check event, unchanged interface, original HTTPS
+exit and absence of a promotion or worker failure. The default helper checks the active exit before
+every fault, applies one temporary filter for that gateway and UDP port
+41230, removes it on exit and records the promotion reason and elapsed
+times. Verify the emulator rules are clear and revoke the test identity
+when finished. Do not use a personal device or a production account.
+
+### False decisions under simulated impairment
+
+The Android policy replay assumes a zero-RTT spare challenge, a
+response 100 ms after each control and loss of every additional owner
+probe. It starts without a recent promotion proof. Separate unit tests
+cover the short-lived post-promotion rules.
+At 40–789 ms delivery delay plus 50 ms uplink delay, four batches of
+1,000 one-minute traces produced 0, 1, 1 and 2 false decisions. At
+40–889 ms and 50 ms uplink the three batches produced 9, 9 and 7.
+These are policy decisions under generated timing, before a real spare
+must prove a new exit.
+
+For Apple use `build/standby-sim 1101` and repeat with `--mixed` after
+compiling the simulator as described above. Each scenario has 1,000
+one-minute traces. Both modes produced zero false decisions in the
+stable, jitter, 1% loss, 5% loss and radio-gap cases. Uplink bursts
+produced 4 false decisions in active mode and 1 in mixed mode. Heavy
+impairment produced 6 in each. The modeled steady active cut took
+701–1,700 ms to reach a decision, excluding exit verification. These
+tests do not measure battery life or a physical Apple tunnel.
+
+### Live jitter and monitoring cost
+
+The Android emulator redirected only London 01's incoming UDP/41230
+traffic to an isolated netem queue for three minutes per row. The added
+one-way delays were uniformly distributed, on top of the actual network
+latency. Both gateways remained healthy. HTTPS probes ran roughly every
+27–31 seconds. The app alternated between active and idle traffic.
+
+| Added delay | Packets through queue | Owner checks | HTTPS exit matched | Unwanted switches |
+| --- | ---: | ---: | ---: | ---: |
+| 40–380 ms | 318 | 11 | 7/7 | 0 |
+| 40–590 ms | 316 | 17 | 7/7 | 0 |
+| 40–790 ms | 364 | 22 | 6/6 | 0 |
+
+This run used 50 extra DNS questions in nine minutes. The longest
+successful HTTPS check under delay took 4,335 ms. Application latency
+under impairment is different from recovery time after a gateway failure.
+These timings cannot establish battery savings on physical devices.
+Remove the redirect first, let the queue drain and check the backlog
+before deleting it. A previous trial removed the queue with a 71-byte
+packet pending and saw an unexpected switch shortly afterwards.
+
+### Hourly renewal, repeat and revocation
+
+The original proof ran from 14:35:55.954 to 15:35:55.954 UTC. Development
+builds reused that enrollment. The final build's uninterrupted probe log
+covers 15:15:27–15:36:27 UTC. All 71 HTTPS probes, including the 20
+jitter probes above, reported London 01. The account service issued one
+successor at 15:31:11.390 with 284.564 seconds left. The parent and
+successor referred to the same device. The new proof expired at the
+temporary grant boundary of 16:05:50.519 UTC.
+
+After the original expiry, fresh switches and standby admissions still
+worked. HTTPS verification took 389 and 486 ms for terminal write errors
+and 1,400 and 1,761 ms for silent loss, first outbound from London 01
+then returning from London 02. See the [individual observations](london-standby-2026-12-19.csv).
+Across all 28 trials, 28 promotions and 28 rebuilds finished within two
+seconds each. HTTPS met that target 27 times.
+
+Both gateways acknowledged revocation. The account had zero live devices,
+sessions, credentials or eligible grants. The app reported “Reconnecting ·
+Traffic blocked” and the independent HTTPS probe timed out. This checks
+one failure path. It does not substitute for DNS, IPv6 and physical
+device leak tests.
+
+### Follow-up on the slow silent-loss trial
+
+The earlier 2,146 ms recovery included 1,779 ms before promotion. The
+old trace showed 639 ms between starting the owner check and switching.
+It lacked the reply age and sampling history needed to identify the exact
+cause. New logs include those values and the spare proof time. The new
+version also records the byte baseline at verification and distinguishes
+moderate jitter after a recent verified switch. The
+[policy tests](../android/app/src/testDebug/kotlin/io/fortisnet/vpn/StandbyPolicyTest.kt)
+sweep 5,000 combinations of jitter and echo delay in the changed band,
+including warm-up and progress during confirmation.
+
+On a new disposable emulator with a fresh temporary identity, the
+[follow-up run](london-standby-followup-2026-12-19.csv) exercised ten
+rounds of both faults in both directions. The independent HTTPS check
+reported the expected exit in all 40 cases. Times are milliseconds.
+
+| London direction | Fault | Median HTTPS | Max HTTPS | Max promotion | Max rebuild |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 01 → 02 | Write error | 441.5 | 777 | 266 | 1,499 |
+| 02 → 01 | Write error | 418 | 467 | 203 | 1,297 |
+| 01 → 02 | Silent loss | 1,500 | 1,869 | 1,495 | 1,735 |
+| 02 → 01 | Silent loss | 1,486 | 1,874 | 1,330 | 1,923 |
+
+A separate second fault landed before the reserve had been rebuilt.
+The probe verified the original exit after 884 ms. The two builds were
+tested at different times. Network conditions, sampling phase and the
+small number of trials limit comparisons between their maxima.
+
+### Background resource samples on the follow-up build
+
+The release app stayed in the background on a disposable ARM64 Android
+emulator. A separate UID initiated another HTTPS connection roughly
+12 seconds after each result. Sampling checked the VPN process ID and
+TUN interface index throughout. Each delayed run added 40–790 ms on
+inbound UDP for 300 seconds, then drained the emulator queue. The last
+probe and sleep can extend the CPU measurement past the impairment.
+
+| Active gateway | Added delay | HTTPS matches | Extra owner questions | CPU, one core | Mean RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| London 01 | None | 10/10 | — | 0.585% | 191.6 MiB |
+| London 01 | 40–790 ms | 21/21 | 38 | 0.684% | 192.6 MiB |
+| London 02 | 40–790 ms | 21/21 | 35 | 0.691% | 192.3 MiB |
+
+No spontaneous gateway changes occurred. The deliberate write failures
+between runs and at the end restored verified HTTPS in 440 and 369 ms.
+CPU is the change in user and system process ticks divided by ticks per
+second and elapsed guest uptime, multiplied by 100. The three samples
+recorded 74, 206 and 215 ticks at 100 Hz over 126.50, 301.13 and 311.06
+seconds. RSS averages the resident page counts using 4,096-byte pages.
+These process measurements exclude the independent probe, kernel and
+host emulator overhead. RSS includes shared mappings. This is light
+intermittent traffic and does not measure sustained throughput, incremental
+battery cost or a physical radio.
+
+### Interpreting the single-heartbeat check
+
+Three of six initial checks failed without indicating which assertion was
+responsible. No promotion appeared in those intervals. They are recorded
+as inconclusive. The helper now reports packet drops, owner checks and
+unexpected promotions or worker stops separately. The `heartbeat` mode
+still requires exactly one owner check. The `retention` mode also accepts
+a recovered path that needed no extra check. Both modes require one
+observed packet drop, an unchanged interface and verified HTTPS via the
+original exit. All six instrumented repetitions recorded one drop, one
+owner check and no switch or worker stop.
+
+A final four-fault check after the jitter tests verified HTTPS in 364 and
+425 ms for write failures and 1,468 and 1,363 ms for silent loss. The
+temporary identity was revoked, both gateways acknowledged withdrawal,
+and the client blocked traffic. The independent probe timed out.

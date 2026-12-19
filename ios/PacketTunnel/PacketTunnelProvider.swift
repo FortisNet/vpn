@@ -49,6 +49,9 @@ private final class Health: @unchecked Sendable {
   var loss: Int { Int(FWLossPermille(pointer)) }
   var jitter: Int { Int(FWJitterMs(pointer)) }
   var fast: Bool { FWHealthFast(pointer) }
+  var progress: StandbyPolicy.Progress {
+    .init(control: FWHealthControl(pointer), received: FWHealthReceived(pointer))
+  }
   var age: Int64 { FWHealthAge(pointer) }
   func arm(_ enabled: Bool) { FWHealthArm(pointer, enabled) }
   deinit { FWHealthDestroy(pointer) }
@@ -193,7 +196,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
           guard self.pathRevision == path, self.monitor?.currentPath.status == .satisfied,
                 let target = id.hasPrefix("direct-") ? allowed.first(where: { $0 != primary }) : listing?.best(location: location, allowed: allowed, failed: [primary],
                                            now: Int64(Date().timeIntervalSince1970)) else {
-            self.scheduleStandby(after: self.standbySchedule.retry())
+            self.scheduleStandby(after: self.standbySchedule.retry(jitter: owner.health.jitter, loss: owner.health.loss))
             return
           }
           do {
@@ -216,13 +219,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       guard let self, let spare, self.candidate === spare, self.handoff?.phase == .parked,
             let owner = self.session else { return }
       let fast = owner.health.fast
+      let progress = owner.health.progress
       let age = owner.health.age
       let now = self.nowMS
       self.challenges.removeAll { now - $0.sent > 1500 }
       let action = self.standbyPolicy.sample(now: now, active: age, spare: spare.health.age,
                                             online: self.monitor?.currentPath.status == .satisfied, fast: fast,
                                             loss: owner.health.loss, jitter: owner.health.jitter,
-                                            steady: FWHealthSteady(owner.health.pointer))
+                                            steady: FWHealthSteady(owner.health.pointer), progress: progress)
       do {
         switch action {
         case .challenge:
@@ -235,7 +239,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         case .promote:
           try self.promote(spare)
         case .wait:
-          self.watchStandby(spare, after: StandbyPolicy.nextCheck(age, fast: fast))
+          self.watchStandby(spare, after: self.standbyPolicy.nextSample(now: now, active: age, fast: fast))
         }
       } catch { self.abortSwitch() }
     }
@@ -267,7 +271,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     let reply = switchReply
     switchReply = nil
     reply?(nil)
-    if retrySpare { scheduleStandby(after: standbySchedule.retry()) }
+    if retrySpare { scheduleStandby(after: standbySchedule.retry(jitter: session?.health.jitter ?? 0, loss: session?.health.loss ?? 0)) }
   }
 
   private func checkCandidate(_ current: Session) throws {
@@ -287,7 +291,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       // manual choice still takes precedence over automatic failover.
       if phase == .confirming, current.reserve, switchReply == nil, let owner = session,
          !standbyPolicy.stillNeeded(now: nowMS, active: owner.health.age,
-                                   online: monitor?.currentPath.status == .satisfied) {
+                                   online: monitor?.currentPath.status == .satisfied,
+                                   progress: owner.health.progress) {
         handoff?.withdrawPromotion()
         watchStandby(current)
       }
@@ -318,7 +323,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         switchReply = nil
         reply?(Data(profile.gateway.utf8))
         standbySchedule.promoted()
-        scheduleStandby(after: StandbySchedule.initial)
+        scheduleStandby(after: reply == nil ? 0.65 : 0.25)
       } else if phase == .checking, handoff?.phase == .confirming, let bytes = handoff?.probe?.packet {
         guard write(current.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
       }
@@ -334,7 +339,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return
       }
       self.profileID = id
-      if id.hasPrefix("direct-") { self.productTask = Task { await Identity.renewProducts() } }
+      let connectivity = RenewalConnectivity()
+      if id.hasPrefix("direct-") { self.productTask = Task { await Identity.renewProducts(connectivity) } }
       self.uploaded = 0
       self.downloaded = 0
       self.peer = config.serverAddress
@@ -367,6 +373,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
           }
         } else if path.status == .unsatisfied { provider.pathRevision += 1 }
         // A path requiring a connection can become usable by dialing.
+        connectivity.update(online: path.status != .unsatisfied)
         if provider.transport.update(available: path.status != .unsatisfied) {
           provider.connect()
         }
