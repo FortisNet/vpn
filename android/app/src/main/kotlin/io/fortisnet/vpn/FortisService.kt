@@ -300,6 +300,7 @@ class FortisService : VpnService() {
             var tried = failed
             val reason = java.util.concurrent.atomic.AtomicReference(Failure.GATEWAY)
             var renewal = false
+            var writeFailed = false
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
             try {
@@ -393,6 +394,7 @@ class FortisService : VpnService() {
                     renewal = false
                     // One control thread serializes manual changes, renewal and recovery.
                     var pathChanged = false
+                    var renewalRequested = false
                     var spare: WarmPath? = null
                     val rearm = StandbySchedule(SystemClock.elapsedRealtime())
                     fun age(key: Long) = traffic(key)?.getOrNull(2) ?: -1L
@@ -443,7 +445,22 @@ class FortisService : VpnService() {
                             else -> rearm.waitMs(SystemClock.elapsedRealtime())
                         }
                         Os.poll(watch.toTypedArray(), wait)
-                        if (watch[0].revents.toInt() != 0) break
+                        val ownerStopped = watch[0].revents.toInt() != 0
+                        if (ownerStopped) {
+                            val event = read(owner)
+                            if (event == 'N'.code) {
+                                renewalRequested = true
+                                break
+                            }
+                            writeFailed = event == 'E'.code && !underlay.offline
+                            val path = checkNotNull(spare)
+                            check(StandbyPolicy.canRecoverWrite(event, !underlay.offline,
+                                pending == null && watch[1].revents.toInt() == 0, age(path.id)))
+                            check(watch[2].revents.toInt() == 0 && session == generation)
+                            StandbyAdmission(null, path.channel, path.adapter) {
+                                session == generation && pending == null && !underlay.offline
+                            }.confirm(path.peer)
+                        }
                         if (watch.size == 3 && watch[2].revents.toInt() != 0) {
                             discard()
                             rearm.lost(SystemClock.elapsedRealtime())
@@ -455,7 +472,7 @@ class FortisService : VpnService() {
                                 else -> error("unknown control request")
                             }
                         } else null
-                        if (item == null) {
+                        if (item == null && !ownerStopped) {
                             if (spare == null) {
                                 if (rearm.waitMs(SystemClock.elapsedRealtime()) == 0 && pending == null) {
                                     try {
@@ -536,11 +553,13 @@ class FortisService : VpnService() {
                             spare = null
                             replacement = standby
                             adapter = path.adapter
-                            // The incumbent keeps reading the TUN until this point.
+                            // E is emitted only after the incumbent left the packet loop.
                             retiring = true
-                            send(owner, 'M')
-                            check(Os.poll(arrayOf(pollInput(owner.fileDescriptor)), 900) > 0)
-                            check(read(owner) == 'M'.code && generation == session)
+                            if (!ownerStopped) {
+                                send(owner, 'M')
+                                check(Os.poll(arrayOf(pollInput(owner.fileDescriptor)), 900) > 0)
+                                check(read(owner) == 'M'.code && generation == session)
+                            } else check(!underlay.offline && generation == session)
                             try {
                                 send(standby, 'T')
                                 check(Os.poll(arrayOf(pollInput(standby.fileDescriptor)), 800) > 0)
@@ -551,6 +570,7 @@ class FortisService : VpnService() {
                                 closeChannel(standby)
                                 replacement = null
                                 check(finished.await(1000, TimeUnit.MILLISECONDS) && generation == session)
+                                if (ownerStopped) throw failure
                                 send(owner, 'U')
                                 check(Os.poll(arrayOf(pollInput(owner.fileDescriptor)), 900) > 0)
                                 check(read(owner) == 'U'.code)
@@ -564,19 +584,20 @@ class FortisService : VpnService() {
                             replacement = null
                             target = next
                             publish(next, cipher, nextID)
+                            writeFailed = false
                             android.util.Log.i("FortisWire", "Standby promoted")
                             rearm.promoted(SystemClock.elapsedRealtime())
                             if (item != null) mainExecutor.execute { finishSwitch(item, true) }
                         } catch (e: Exception) {
                             if (item != null) mainExecutor.execute { finishSwitch(item, false) }
-                            if (retiring) throw e
+                            if (retiring || ownerStopped) throw e
                         } finally {
                             replacement?.let { closeChannel(it) }
                             adapter?.let { Os.close(it) }
                         }
                       }
                     } finally { discard() }
-                    if (!pathChanged && read(owner) != 'N'.code) break
+                    if (!pathChanged && !renewalRequested && read(owner) != 'N'.code) break
                     renewal = true
                     if (!overlap) break
                     old = owner
@@ -592,7 +613,7 @@ class FortisService : VpnService() {
                     if (session == generation) {
                         pending?.let { finishSwitch(it, false) }
                         val failure = reason.get()
-                        val delay = policy.nextDelay(renewal, failure)
+                        val delay = policy.nextDelay(renewal, failure, writeFailed)
                         state = when (failure) {
                             Failure.ACCESS -> "accessRejected"
                             Failure.CREDENTIAL -> "invalidCredentials"

@@ -3,6 +3,9 @@ package io.fortisnet.vpn
 /** Both ages are monotonic milliseconds for the same advancing ACK.
  * A stale standby can never authorize a promotion. */
 internal object StandbyPolicy {
+    fun canRecoverWrite(event: Int, online: Boolean, idleControl: Boolean, spareAge: Long) =
+        event == 'E'.code && online && idleControl && healthy(spareAge)
+
     // A manual request for the spare being verified can use the same proof.
     // The queued control signal still drives promotion after verification.
     fun keepAdmission(candidate: String, requested: String?) =

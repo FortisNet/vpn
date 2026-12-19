@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+sh tool/build-hybrid.sh macos
 sh ../fortiswire/scripts/fetch-openssl.sh
 archive="$PWD/../fortiswire/.deps/openssl-3.5.10.tar.gz"
 for arch in "${@:-arm64}"; do

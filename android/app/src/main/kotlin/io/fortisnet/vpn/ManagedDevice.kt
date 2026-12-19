@@ -39,10 +39,18 @@ internal class ManagedDevice(private val context: Context) {
 
     fun productExpiry() = if (hasProduct()) product().expires else null
 
-    fun installProduct(text: String) = synchronized(lock) {
+    // Retry only a not-yet-valid certificate. Release the store lock during
+    // the wait so a disconnect or newer credential can supersede this one.
+    fun installProduct(text: String, previous: ProductProfile? = null) =
+        EnrollmentRecovery.validate { commitProduct(text, previous) }
+
+    private fun commitProduct(text: String, previous: ProductProfile?) = synchronized(lock) {
         val bytes = text.toByteArray()
         require(!file.baseFile.exists() && !Provisioning.hasFixture(context) && bytes.size in 1..131040)
-        ProductProfile(text, pair()).checkTime()
+        val next = ProductProfile(text, pair())
+        if (previous != null && (product().id != previous.id || next.expires <= previous.expires ||
+            next.slot != previous.slot || next.servers.keys != previous.servers.keys)) return@synchronized
+        next.checkTime()
         if (!store.containsAlias(MAC)) {
             val spec = KeyGenParameterSpec.Builder(MAC, KeyProperties.PURPOSE_SIGN)
                 .setDigests(KeyProperties.DIGEST_SHA256).build()
@@ -79,12 +87,8 @@ internal class ManagedDevice(private val context: Context) {
             signed("FortisNet renewal v1\n" + old.id).forEach { (name,value) -> addProperty(name,value) }
         }
         val reply = post(body.toString().toByteArray(), true, 65536, "renew")
-        val text = JsonParser.parseString(reply).asJsonObject["product"].toString()
-        synchronized(lock) {
-            val next = ProductProfile(text, pair())
-            if (product().id == old.id && next.expires > old.expires && next.slot == old.slot &&
-                next.servers.keys == old.servers.keys) installProduct(text)
-        }
+        val text = old.refreshed(reply)
+        installProduct(text, old)
         return 30
     }
 

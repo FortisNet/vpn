@@ -7,7 +7,7 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 
-/** Account-delivered pins. Local checks never substitute for gateway JWT verification. */
+/** Catalogue pins with a build-provisioned CA. Local checks never substitute for gateway JWT verification. */
 internal class ProductProfile(text: String, private val keys: KeyPair) {
     private val json = JsonParser.parseString(text).asJsonObject
     private fun cert(value: String) = CertificateFactory.getInstance("X.509")
@@ -32,9 +32,17 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
         require(jwt.length in 1..768 && jwt.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+")))
     }
 
+    fun refreshed(reply: String): String {
+        val proof = JsonParser.parseString(reply).asJsonObject["product"].asJsonObject
+        require(proof["profile"].asString == "local-v1" && slot == 29)
+        val next = json.deepCopy()
+        for (field in listOf("id", "client", "expires", "jwt")) next.add(field, proof.get(field))
+        return next.toString()
+    }
+
     fun checkTime() {
         val now = System.currentTimeMillis() / 1000
-        require(expires > now && expires <= now + 905)
+        require(expires > now && expires <= now + 3605)
         client.checkValidity()
         ca.checkValidity()
     }

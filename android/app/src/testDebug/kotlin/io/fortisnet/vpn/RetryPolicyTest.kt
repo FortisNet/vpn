@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RetryPolicyTest {
+    @Test fun terminalWriteDuringRearmOnlyAcceleratesFirstVerifiedRetry() {
+        val policy = RetryPolicy()
+        assertNull(policy.nextDelay(writeFailed = true))
+        policy.ready()
+        for (failure in listOf(Failure.CREDENTIAL, Failure.ACCESS)) {
+            assertNull(policy.nextDelay(failure = failure, writeFailed = true))
+        }
+        assertEquals(250L, policy.nextDelay(writeFailed = true))
+        assertEquals(2000L, policy.nextDelay(writeFailed = true))
+        policy.ready()
+        assertEquals(1000L, policy.nextDelay(failure = Failure.TRANSPORT, writeFailed = true))
+    }
+
     @Test fun admissionErrors() {
         val policy = RetryPolicy()
         assertEquals(1000L, policy.nextDelay(false, Failure.admission(java.net.UnknownHostException())))

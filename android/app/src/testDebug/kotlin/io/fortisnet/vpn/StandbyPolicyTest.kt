@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StandbyPolicyTest {
+    @Test fun onlyTerminalWriteWithReadySpareCanSkipOwnerPause() {
+        fun eligible(event: Int = 'E'.code, online: Boolean = true,
+                     idle: Boolean = true, age: Long = 1200) =
+            StandbyPolicy.canRecoverWrite(event, online, idle, age)
+        assertTrue(eligible())
+        for (event in listOf(-1, 'N'.code, 'M'.code, 'H'.code)) assertFalse(eligible(event))
+        assertFalse(eligible(online = false))
+        assertFalse(eligible(idle = false))
+        assertFalse(eligible(age = -1))
+        assertFalse(eligible(age = 1201))
+    }
+
     @Test fun manualSwitchOnlyReusesAdmissionForTheSameGateway() {
         val candidate = "192.0.2.1"
         assertTrue(StandbyPolicy.keepAdmission(candidate, null))

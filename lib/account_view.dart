@@ -253,7 +253,9 @@ extension _View on _AccountGateState {
   }
 
   Widget signInLink() {
-    final url = Uri.https(_host, '/', {'pair': 'vpn'});
+    final url = pair?['qr'] == true
+        ? Uri.parse(delegationUrl(pair!['code']))
+        : Uri.https(_host, '/', {'pair': 'vpn'});
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -283,15 +285,18 @@ extension _View on _AccountGateState {
     const Text(
       'FortisNet processes your account ID, purchase verification, device public key, IP address and gateway lease to grant VPN access. Your device private key stays on this device.',
     ),
-    if (pair == null)
-      button('Continue and sign in', signIn)
-    else ...[
+    if (pair == null) ...[
+      button('Continue and sign in', signIn),
+      if (directProduct && _AccountGateState.hybridIdentity)
+        button('Replace local SQIsign identity', resetIdentity),
+    ] else ...[
       CopyableValue(
         pair!['code'],
         label: 'pairing code',
         style: const TextStyle(fontSize: 26, letterSpacing: 3),
       ),
       if (pair!['qr'] == true) ...[
+        signInLink(),
         Center(
           child: QrImageView(
             data: delegationUrl(pair!['code']),
@@ -510,9 +515,11 @@ extension _View on _AccountGateState {
       const SizedBox(height: 8),
       LinearProgressIndicator(value: data.limit > 0 ? count / data.limit : 0),
       const SizedBox(height: 8),
-      const Text(
-        'A reservation can last 15 minutes after disconnect.',
-        style: TextStyle(color: Palette.secondary),
+      Text(
+        directProduct && _AccountGateState.adaptiveSession
+            ? 'A reservation can last up to an hour after disconnect.'
+            : 'A reservation can last 15 minutes after disconnect.',
+        style: const TextStyle(color: Palette.secondary),
       ),
       if (data.id != null)
         CopyableValue(

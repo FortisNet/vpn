@@ -250,7 +250,7 @@ counters. Device battery and end-to-end Apple gateway tests remain open.
 
 ## What works today
 
-The development app now exposes **Switch** while connected to a gateway with a second ready node in the same city. The native service checks the selected IP against the signed profile. Discovery alone cannot authorize a switch. A device with a single authorized server requires re-enrollment in a pool. The production gateway must serve the same client slot and certificate on each member. Each gateway has a different server key. Manual handoff does not renew credentials. An overdue renewal must run first.
+The development app now exposes **Switch** while connected to a gateway with a second ready node in the same city. The native service checks the selected IP against the signed profile. Discovery alone cannot authorize a switch. A device with a single authorized server requires re-enrollment in a pool. Legacy enrollment requires matching client slots across the pair. The [local-v1 profile](connection-flow.md#direct-product-profile-for-staging) uses independent local adapters. Each gateway has a different server key. Manual handoff does not renew credentials. An overdue renewal must run first.
 
 On [Apple](../ios/PacketTunnel/PacketTunnelProvider.swift), the incumbent continues forwarding through admission and both exit probes. After the final proof, the provider changes the packet owner on its serial queue while keeping the existing packetFlow read, routes and DNS. Failure leaves the incumbent in place if still available. Admission is bounded by 20 seconds. The initial probe has four seconds. A verified standby may stay parked until renewal or a path change. Promotion requires a fresh proof within four seconds.
 
@@ -1366,3 +1366,31 @@ after the first proof expired. Revoking the session retired both test
 paths with 696 seconds remaining on the replacement. No live Apple routing
 was performed. Apple builds and software-key loopback checks are separate
 evidence and cannot qualify Secure Enclave operation on a physical device.
+
+### Android terminal write failure and standby takeover
+
+A silent gateway leaves the packet worker running. Its replacement still
+requires the loss detector, a fresh exit challenge and the incumbent's
+`M` pause acknowledgement. A terminal DTLS packet or control write error
+is different. The native worker sends a local `E` event **after** its
+transfer loop unwinds. It cannot read the TUN again. This byte travels on
+the private worker socket and is never accepted from the network.
+
+On `E`, the controller can skip the pause only for a verified standby
+with recent progress, an online underlay and no conflicting control
+request. It challenges the standby through its isolated adapter, checks
+the session generation and health again and waits for the `T` takeover
+acknowledgement before publishing the new gateway. It never resumes a
+dead worker. EOF, credential errors and renewal notifications cannot
+authorize this shortcut. If another fault arrives during standby rebuild,
+an already verified session can start fresh admission after 250 ms on the
+first terminal write failure. Later failures follow the usual backoff.
+The VPN route stays in place while admission is pending.
+
+On 19 December 2026 the final Android emulator build restored verified
+HTTPS in 438–619 ms across 12 terminal write trials and 1,022–1,195 ms
+across six silent-loss trials. A second hard failure during rebuild took
+959 ms. Backup readiness took up to 4,336 ms after a hard-error promotion.
+One unplanned promotion during the hourly JWT test remains unexplained.
+See the [London renewal measurements](https://github.com/FortisNet/fortiswire/blob/main/docs/adaptive-renewal.md#android-hourly-renewal-and-terminal-write-errors-19-december-2026)
+for the test conditions and limitations.

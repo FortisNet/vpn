@@ -1,1 +1,3 @@
 #include "Generated.xcconfig"
+
+#include? "../../build/hybrid/ios.xcconfig"

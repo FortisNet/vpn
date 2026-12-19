@@ -20,11 +20,13 @@ internal class RetryPolicy {
 
     fun ready() { verified = true; attempts = 0 }
 
-    fun nextDelay(renewal: Boolean = false, failure: Failure = Failure.GATEWAY): Long? {
+    fun nextDelay(renewal: Boolean = false, failure: Failure = Failure.GATEWAY,
+                  writeFailed: Boolean = false): Long? {
         if (failure == Failure.ACCESS || failure == Failure.CREDENTIAL) return null
         if (!verified && failure != Failure.TRANSPORT) return null
         val attempt = attempts
         attempts = (attempt + 1).coerceAtMost(5)
-        return if (renewal && attempt == 0) 250L else (1000L shl attempt).coerceAtMost(30000L)
+        val fastRetry = renewal || (verified && writeFailed && failure == Failure.GATEWAY)
+        return if (fastRetry && attempt == 0) 250L else (1000L shl attempt).coerceAtMost(30000L)
     }
 }

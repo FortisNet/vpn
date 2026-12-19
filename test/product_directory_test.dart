@@ -1,0 +1,36 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fortis_vpn/product_directory.dart';
+
+void main() {
+  const proof = {'profile': 'local-v1', 'slot': 32, 'ca': 'bad', 'servers': {}};
+  const pair = {
+    'version': 1,
+    'servers': {'1.1.1.1': 'YQ==', '8.8.8.8': 'Yg=='},
+  };
+  test('only local routing and the pinned CA reach native code', () {
+    final saved = localProfile(proof, pair, 'root', '8.8.8.8');
+    expect(saved['slot'], 29);
+    expect(saved['ca'], 'root');
+    expect(saved['servers'], pair['servers']);
+  });
+  test('reject absent trust, wrong group and old profiles', () {
+    expect(() => localProfile(proof, pair, '', null), throwsFormatException);
+    expect(
+      () => localProfile(proof, pair, 'root', '9.9.9.9'),
+      throwsFormatException,
+    );
+    expect(() => localProfile({}, pair, 'root', null), throwsFormatException);
+    expect(
+      () => localProfile(
+        proof,
+        {
+          'version': 1,
+          'servers': {'localhost': 'AA=='},
+        },
+        'root',
+        null,
+      ),
+      throwsFormatException,
+    );
+  });
+}

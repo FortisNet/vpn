@@ -30,7 +30,7 @@ needs a way to admit one device and suspend it without disrupting another.
 | --- | --- |
 | **AI agents** | Give an isolated workload a controlled network route. The Linux lab lets an authorised local process start and stop a session without handling the gateway credentials. |
 | **People** | Keep device signing keys under platform control and use the phone’s VPN settings to manage the connection. |
-| **Node operators** | Assign each device its own certificate pin and tunnel address. Suspend one device while other authorised devices stay online. |
+| **Node operators** | Verify each device and allocate a local route. Suspend one device while other authorised devices stay online. |
 
 The tunnel protects the connection to the gateway. The operator can still
 observe traffic destinations and timing. Use HTTPS for end-to-end protection
@@ -38,21 +38,158 @@ and choose a gateway operator you trust.
 
 ## How FortisWire works
 
-FortisWire is the C++ tunnelling protocol behind FortisNet VPN. It carries
-IP packets over UDP using OpenSSL DTLS 1.2.
+**The account authorizes a device. The device and gateway establish the encryption keys together.** The account can issue a new VPN permission without knowing the keys that protect a single packet.
 
-1. **Verify the device and gateway.** Each peer verifies the certificate chain,
-   expected name and exact certificate of its counterpart. The mobile client
-   asks Android Keystore or Apple’s Secure Enclave to sign the handshake.
-2. **Choose the cipher.** The endpoints prefer AES-128-GCM when both report
-   suitable hardware acceleration. Otherwise they use ChaCha20-Poly1305.
-3. **Set up the route.** After authentication the gateway assigns a tunnel
-   address. The client checks the assignment and configures the virtual
-   interface, routes and DNS for the enrolled profile.
-4. **Renew the session.** The client authenticates again before its time or
-   packet budget expires. In the Android emulator, a single TCP connection
-   stayed open through renewal with each cipher. The iOS client currently
-   closes the old session before opening its replacement.
+[Connection diagram](#3-complete-fortiswire-connection-flow) · [Symmetric keys](#5-when-and-how-is-the-symmetric-key-generated) · [AEGIS-128L](#6-how-fortiswire-generates-aegis-128l-encryption-keys) · [Rotation](#8-when-are-encryption-keys-rotated) · [Code and tests](#10-where-to-verify-the-flow)
+
+### 1. Which connection profile am I using?
+
+This walkthrough follows **local-v1**, the default direct profile for Android, iOS and macOS builds with a pinned gateway CA. It requires a compatible account publisher, a provisioned gateway CA and configured gateway groups. See [staging configuration](docs/connection-flow.md#direct-product-profile-for-staging).
+
+The normal build keeps the [enrollment and lease flow](docs/connection-flow.md). That path can use a preassigned slot and gateway-specific credentials. The direct profile skips the VPN website’s `/api/enroll` and `/api/lease` calls. Both paths use FortisWire for transport. The desktop simulation leaves system routes unchanged.
+
+### 2. What does each key do?
+
+| Credential or key | Who controls it | What it proves or protects |
+| --- | --- | --- |
+| Account passkey | Account owner | Approves a revision of the device list |
+| Device P-256 signing key | Android Keystore or Apple Secure Enclave | Proves the app controls the approved device key during pairing, binding and the tunnel handshake |
+| Account publisher’s Ed25519 key | Isolated publisher | Signs the short-lived VPN permission, called a JSON Web Token or JWT |
+| Client and gateway certificates | Each peer presents its own certificate | Bind public keys to identities authenticated during the handshake |
+| Ephemeral key pair | Each endpoint creates a fresh pair for the handshake | Lets both sides compute a shared secret locally |
+| Symmetric traffic keys | Device and selected gateway | Encrypt and authenticate records in each direction |
+
+The gateway needs a trusted issuer public key before accepting a JWT. Operators can provision the public keys directly or verify a signed key bundle under an offline authority root. The client separately checks the gateway certificate against its configured trust anchor and selected certificate pin.
+
+### 3. Complete FortisWire connection flow
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant App as Flutter and native tunnel
+    participant Account as Account and publisher
+    participant Directory as VPN catalogue
+    participant A as Active gateway
+    participant B as Standby gateway
+    participant Site as Internet destination
+    App->>Directory: Load locations and availability
+    opt First sign-in on this device
+        App->>App: Create or reuse device signing key
+        App->>Account: Request pairing with device public key
+        Owner->>Account: Approve device list with passkey
+        App->>Account: Redeem pairing with secret and device signature
+        Account-->>App: Device-bound account session
+    end
+    Owner->>App: Select a location and connect
+    App->>Directory: Fetch selected gateway certificate group
+    App->>Account: Request one-time challenge
+    Account-->>App: Random challenge
+    App->>Account: Send device public key, signed challenge and product VPN
+    Account->>Account: Check session, signed device list, quota and subscription
+    Account-->>App: Client certificate and device-bound VPN JWT
+    App->>A: Mutual DTLS handshake and fresh traffic keys
+    App->>A: Present JWT inside encrypted control record
+    A->>A: Verify proof and withdrawals, claim local adapter
+    A-->>App: Confirm route permission
+    App->>App: Activate OS packet path and DNS policy
+    App->>A: Encrypted outbound traffic
+    A->>Site: Forward traffic using gateway exit
+    Site-->>A: Return traffic
+    A-->>App: Encrypted reply
+    opt Eligible standby available
+        App->>B: Independent handshake and different traffic keys
+        App->>B: Present same valid JWT on this protected channel
+        B-->>App: Confirm independent route and probe health
+    end
+```
+
+The diagram shows a fresh bind. A returning device can reuse a valid cached proof and previously pinned peers while the gateways have fresh withdrawal information. **Tunnel readiness and internet access are separate checks.** Verify DNS, an HTTPS request and the observed public exit IP before reporting a working internet connection.
+
+### 4. How does the gateway recognize my device?
+
+The owner approves a passkey-signed list of up to three device key fingerprints. The account service orders revisions and enforces the plan limit. Each device keeps its own private key. Approving a laptop by QR code gives it its own permission without copying the phone’s signing key.
+
+The direct gateway learns the device public key from its authenticated client certificate. It hashes the public key’s DER-encoded SubjectPublicKeyInfo with SHA-256. For hybrid devices the input also includes the verified SQIsign-V binding immediately after the key. It compares that fingerprint with the signed JWT and checks the issuer signature, service (`product.access` or `product.session`), audience `vpn`, validity period, device limit and withdrawn proof IDs. A copied JWT alone cannot complete the handshake.
+
+Only after these checks can the gateway grant a route. The JWT carries no gateway IP or slot. For example, the app can keep virtual slot 29 and address `192.0.2.30` while gateway A uses local slot 31 and gateway B uses local slot 29. A gateway with no free route can refuse admission. The standby consumes capacity on its own gateway and shares the same device allowance.
+
+### 5. When and how is the symmetric key generated?
+
+**During each fresh DTLS 1.2 handshake, before the app sends the JWT.** A symmetric key is a secret that one endpoint uses to encrypt and the other uses to decrypt. FortisWire uses separate keys for the two directions.
+
+1. The peers negotiate the connection profile and exchange temporary public keys. Certificate signatures authenticate the handshake.
+2. Each side combines its own temporary private key with the other side’s temporary public key using ephemeral elliptic-curve Diffie–Hellman (ECDHE). Both compute the same shared secret. The secret never travels over the network.
+3. OpenSSL derives the DTLS master secret and traffic keys. Each side checks the handshake’s Finished message. For managed AEGIS, FortisWire also requires the Extended Master Secret extension and a full handshake without session reuse.
+4. If both peers selected AEGIS-128L, they derive separate FortisWire record keys as described below. Otherwise the normal managed DTLS policy uses AES-128-GCM or ChaCha20-Poly1305.
+
+The account session, passkey, device signature and JWT are never used as packet encryption keys. A new handshake with the same gateway and the same valid JWT still produces fresh traffic keys.
+
+### 6. How FortisWire generates AEGIS-128L encryption keys
+
+On compatible managed builds, the client offers AEGIS-128L through a private DTLS extension. The gateway needs a usable kernel gateway device to accept it. Both endpoints check hardware and backend support. The handshake authenticates the negotiated choice. AES hardware alone does not guarantee that AEGIS was selected.
+
+After the handshake, both endpoints call OpenSSL’s `SSL_export_keying_material` with the same label, the negotiated FortisWire profile’s `offer(profile)` bytes as context, and an output length of 64 bytes. The managed label is `EXPORTER-FortisWire-Gateway-AEGIS-128L-v1`. Laboratory profiles use separate labels.
+
+| Exported bytes, starting at zero | Meaning |
+| --- | --- |
+| 0–15 | Client-to-gateway 128-bit key |
+| 16–31 | Client-to-gateway nonce template |
+| 32–47 | Gateway-to-client 128-bit key |
+| 48–63 | Gateway-to-client nonce template |
+
+The client’s send key is the gateway’s receive key. The gateway’s send key is the client’s receive key. The two endpoints derive these bytes independently. The managed gateway transfers its keys to the kernel once and clears the userspace copies so only one component owns the record counters.
+
+For the underlying standards see [ECDHE authentication](https://www.rfc-editor.org/rfc/rfc8422.html), [Extended Master Secret](https://www.rfc-editor.org/rfc/rfc7627.html) and [TLS exporters](https://www.rfc-editor.org/rfc/rfc5705.html). The exporter label, byte layout and record format are FortisWire-specific.
+
+### 7. What happens to each packet?
+
+Android supplies a VPN interface through `VpnService`. On Apple platforms the packet tunnel extension reads and writes `packetFlow`. The native worker frames outgoing packets, protects the records and sends them over UDP. At the gateway, the FortisWire driver can authenticate and decrypt the records while the daemon enforces access and routes traffic through the local TUN adapter. Replies follow the reverse path.
+
+Each managed AEGIS record has a five-byte authenticated header, encrypted payload and 16-byte authentication tag. The header contains marker `0xe1` and a four-byte sequence number in network byte order. The sender retains the first 12 bytes of the direction’s nonce template and replaces its final four bytes with that sequence number. This gives each record a distinct nonce under that key.
+
+The receiver rejects invalid tags and duplicate or overly old records. The native AEGIS receiver tracks a 64-record replay window and advances it only after successful authentication. The tunnel ends at the gateway. HTTPS still protects application data between the app and the destination.
+
+### 8. When are encryption keys rotated?
+
+The managed mobile worker requests a fresh handshake at the **first** applicable threshold. A busy connection can rotate much earlier than a quiet one.
+
+| Trigger | Action |
+| --- | --- |
+| Default profile, 210 seconds of session age | Request replacement keys with 30 seconds left before the four-minute point-session deadline |
+| Negotiated adaptive profile | Renew at 900 seconds below 25% of the record budget, 660 seconds from 25%, or 420 seconds from 50%. Subtract 0–30 seconds per association. The hard deadline is 20 minutes |
+| Adaptive proof nearing expiry | Aim to renew 45 seconds before expiry with a minimum scheduled age of 30 seconds. An expired proof cannot authorize traffic |
+| 65,536 or fewer writes remaining out of 1,048,576 | Start renewal before the send budget runs out |
+| 983,040 received records | Start renewal because the peer may be approaching its send limit. Loss makes this count a lower bound |
+| New connection or new standby | Perform an independent handshake with fresh keys |
+| Session expires or the record budget is exhausted | Stop using the old keys. A valid replacement is required to continue |
+
+These counters include control traffic. One record need not equal one user IP packet. The thresholds come from the managed point worker. The default lower-level endpoint has a five-minute ceiling. The [adaptive policy](https://github.com/FortisNet/fortiswire/blob/main/docs/adaptive-renewal.md) requires both peers to negotiate support.
+
+**Identity lasts longer.** The updated direct issuer gives each new client certificate ten days of validity. The native P-256 key persists until replacement or removal. With default direct hybrid enrollment the owner also approves a SQIsign-V signature binding that public key to the device. The gateway verifies the binding and checks live possession of P-256. See [build and recovery steps](docs/connection-flow.md#hybrid-enrollment-and-adaptive-renewal).
+
+**Access renewal runs separately.** The legacy direct JWT lasts at most 15 minutes. The default direct VPN session JWT lasts at most one hour. Both end earlier if the subscription or account session expires. The native service tries to renew with about 290 seconds remaining by signing the current proof ID. Renewal supplies credentials for subsequent handshakes. It does not change the current connection’s traffic keys in place.
+
+The publisher targets a 20-second withdrawal cadence. A gateway requires a signed checkpoint younger than 65 seconds for direct access. A stale checkpoint, a withdrawn proof or lost peer acknowledgements can end a session before its normal rotation time.
+
+### 9. What happens during a switch or disconnect?
+
+With overlap enabled, the native service can authenticate a replacement connection while the old one continues to carry traffic. Only one worker owns the OS packet stream at a time. A warm standby has already negotiated its own keys, so promotion can use that session immediately. The app never copies the old connection’s traffic key or sequence number to another gateway.
+
+A new public IP can interrupt existing TCP connections. If no safe path is available during recovery, the managed tunnel blocks traffic while it retries. An explicit disconnect stops the tunnel and releases its routes. The next connection performs another handshake.
+
+### 10. Where to verify the flow
+
+| Question for developers and AI agents | Source of truth |
+| --- | --- |
+| How does the app pair, choose peers and bind a device? | [Account flow](lib/account.dart) and [catalogue pins](lib/product_directory.dart) |
+| How are owner approvals and JWTs checked? | [Account registry](https://github.com/FortisNet/account-page/blob/main/src/registry.ts), [product issuer](https://github.com/FortisNet/account-page/blob/main/src/product.ts) and [FortisAuth verifier](https://github.com/FortisNet/fortisauth/blob/main/include/fortisauth/product.hpp) |
+| Which cipher was negotiated and how are keys derived? | [DTLS session](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/session.hpp), [cipher policy](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/cipher_policy.hpp) and [AEGIS records](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/aegis_lab.hpp) |
+| Who authorizes the gateway route? | [Gateway association](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/gateway_association.hpp) and [dispatcher](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/shared_gateway.hpp) |
+| Which timer triggered renewal? | [Point state](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/point_state.hpp), [worker](https://github.com/FortisNet/fortiswire/blob/main/vpn/include/point_worker.hpp), [Android service](android/app/src/main/kotlin/io/fortisnet/vpn/FortisService.kt) and [Apple provider](ios/PacketTunnel/PacketTunnelProvider.swift) |
+| How should I test a change? | [Change-to-test map](docs/connection-flow.md#how-to-verify-a-change), [development guide](DEVELOPMENT.md) and [release checklist](RELEASE.md) |
+
+Cross-repository links point to `main`. For unreleased work, inspect the matching branches in the sibling checkouts. Record the build, platform, negotiated record cipher and failure stage. Keep pairing secrets, bearer tokens, JWTs, private keys and exported key material out of logs, screenshots and test reports.
+
 
 [Protocol specification](https://github.com/FortisNet/fortiswire/blob/main/docs/protocol/specification.md) ·
 [Threat model](https://github.com/FortisNet/fortiswire/blob/main/docs/security/threat-model.md) ·
@@ -129,7 +266,7 @@ smaller worker executable has no demonstrated RAM benefit.
 The supervised Linux lab worker required AEGIS-128L data records after DTLS
 authentication. It can batch several packets per record. The comparison
 measures the complete forwarding paths and cannot isolate the cipher's
-contribution. The standard app still uses the DTLS policy described above.
+contribution. The managed app negotiates record protection as described above.
 Phone, Mac and public internet speeds require separate tests.
 
 [All seven workloads and methodology](https://github.com/FortisNet/node/blob/3c6df6e3ea6bc28f76af4a1ec0c22fe0cfa335fa/docs/benchmarks/aegis-memory/README.md) ·
@@ -181,3 +318,5 @@ The [iOS guide](ios/README.md) covers signing, enrollment and native builds.
 ## Shared account
 
 See [FortisNet Account](docs/account.md) for opt-in sign-in, device activation and subscription tests.
+
+For staged direct access see [signed device pairing and local gateway selection](docs/connection-flow.md#direct-product-profile-for-staging). The normal build keeps its existing enrollment flow.

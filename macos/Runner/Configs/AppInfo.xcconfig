@@ -12,3 +12,5 @@ PRODUCT_BUNDLE_IDENTIFIER = io.fortisnet.vpn
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 io.fortisnet. All rights reserved.
+
+#include? "../../../build/hybrid/macos.xcconfig"

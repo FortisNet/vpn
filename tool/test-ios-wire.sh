@@ -18,6 +18,12 @@ if test "${FW_TEST_AEGIS:-no}" = yes; then
   if test "${FW_AEGIS_FIRST:-no}" = yes; then modes="aegis auto chacha"; fi
   cd "$root"
 fi
+credentials() {
+   sh "$root/../fortiswire/vpn/tests/credentials.sh"
+   printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'subjectAltName=DNS:server.test' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' >standby.ext
+   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=server.test -keyout standby.key -out standby.csr
+   openssl x509 -req -in standby.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile standby.ext -outform DER -out standby.der
+}
 for mode in $modes; do
   mkdir -m 700 "$tmp/$mode"
   if test "$mode" = chacha; then
@@ -30,7 +36,7 @@ for mode in $modes; do
       ../fortiswire/vpn/include/point_worker.hpp >"$tmp/point_worker.hpp"
     test "$(grep -c "min<size_t>($FW_BENCH_CAP, drain.limit)" "$tmp/point_worker.hpp")" = 2
   fi
-  (cd "$tmp/$mode"; sh "$root/../fortiswire/vpn/tests/credentials.sh")
+  (cd "$tmp/$mode"; credentials)
   set --
   if test "$mode" = aegis; then
     set -- -DFW_AEGIS_LOOPBACK -DFW_REQUIRE_AEGIS -I"$tmp/src/src/include"
@@ -45,6 +51,6 @@ for mode in $modes; do
     "$tmp/"*.o "$@" -lc++ $(pkg-config --libs openssl) -o "$tmp/check"
   (cd "$tmp/$mode"; "$tmp/check" "$root/tool/ios-enroll.py")
   mkdir -m 700 "$tmp/$mode-managed"
-  (cd "$tmp/$mode-managed"; sh "$root/../fortiswire/vpn/tests/credentials.sh"
+  (cd "$tmp/$mode-managed"; credentials
     "$tmp/check" "$root/tool/ios/managed.py")
 done

@@ -10,7 +10,7 @@ import java.io.FileDescriptor
 /** The candidate cannot access user packets during verification. Observe the
  * incumbent control socket too, so renewal, loss or cancellation takes priority. */
 internal class StandbyAdmission(
-    private val incumbent: ParcelFileDescriptor,
+    private val incumbent: ParcelFileDescriptor?,
     private val candidate: ParcelFileDescriptor,
     private val isolated: FileDescriptor,
     private val current: () -> Boolean,
@@ -24,7 +24,8 @@ internal class StandbyAdmission(
 
     private fun awaitInput(socket: FileDescriptor, timeout: Int = 18000): Boolean {
         val left = deadline - SystemClock.elapsedRealtime()
-        val events = mutableListOf(input(socket), input(incumbent.fileDescriptor))
+        val events = mutableListOf(input(socket))
+        incumbent?.let { events.add(input(it.fileDescriptor)) }
         if (socket === isolated) events.add(input(candidate.fileDescriptor))
         check(left > 0)
         val ready = Os.poll(events.toTypedArray(), minOf(left.toInt(), timeout))

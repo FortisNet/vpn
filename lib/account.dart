@@ -19,6 +19,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'enrollment.dart';
 import 'account_plan.dart';
+import 'product_directory.dart';
+import 'hybrid_identity.dart';
 import 'payment_history.dart';
 import 'palette.dart';
 
@@ -87,6 +89,11 @@ class AccountClient {
           'approval_required' => 'Approve in the browser first. If five minutes have passed, start again.',
           'wrong_account' || 'bound_elsewhere' =>
             'Use the FortisNet account that made this purchase.',
+          'binding_changed' => 'Remove the old signed device in your account before pairing a replacement.',
+          'hybrid_required' || 'binding_rejected' =>
+            'This account requires a verified hybrid device identity.',
+          'registry_changed' =>
+            'Your device list changed. Start pairing again.',
           'device_retired' =>
             'This device key was retired or belongs to another account.',
           'registration_limit' =>
@@ -290,9 +297,21 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     cursor = null;
   });
 
+  static const hybridIdentity = bool.fromEnvironment(
+    'FORTIS_HYBRID_IDENTITY',
+    defaultValue: true,
+  );
+  static const adaptiveSession = bool.fromEnvironment(
+    'FORTIS_ADAPTIVE_SESSION',
+    defaultValue: true,
+  );
+
   bool get directProduct =>
       (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
-      const bool.fromEnvironment('FORTIS_DIRECT_PRODUCT');
+      const bool.fromEnvironment(
+        'FORTIS_DIRECT_PRODUCT',
+        defaultValue: bool.hasEnvironment('FORTIS_GATEWAY_CA'),
+      );
   String? preferred;
   int productExpiry = 0;
   int get remaining =>
@@ -674,8 +693,39 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   Future<void> signIn() async {
     consent = true;
+    if (directProduct) return requestQr();
     pair = await api.request('pair', {'service': 'vpn'});
     if (mounted) setState(() {});
+  }
+
+  Future<void> resetIdentity() async {
+    final context = navigator.currentState?.overlay?.context;
+    if (context == null || api.session != null || pair != null) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Replace the SQIsign identity?'),
+        content: const Text(
+          'First remove this signed device at account.fortisnet.io. This deletes the local SQIsign key permanently. Pair again with your passkey to approve its replacement. Your P-256 key stays on this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Delete local identity'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true && mounted && api.session == null && pair == null) {
+      await removeDeviceBinding(storage);
+      setState(
+        () => message = 'Local identity removed. Sign in to approve a new one.',
+      );
+    }
   }
 
   Future<void> requestQr() async {
@@ -690,8 +740,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (key?['device'] == null) {
       throw const AccountFailure('Device key unavailable.');
     }
+    final device = key!['device']!;
     final request = await api.request('auth/delegate/request', {
-      'device': key!['device'],
+      'device': device,
+      if (directProduct && hybridIdentity)
+        'binding': await deviceBinding(storage, device),
     });
     if (request['service'] != 'vpn' ||
         request['secret'] is! String ||
@@ -747,6 +800,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (!useProduct && (issuer == null || issuer.isEmpty)) {
       throw const AccountFailure('This build has no trusted VPN issuer.');
     }
+    const ca = String.fromEnvironment('FORTIS_GATEWAY_CA');
+    if (useProduct && ca.isEmpty) {
+      throw const AccountFailure('This build needs the gateway CA.');
+    }
+    final selected = preferred;
+    final group = useProduct ? await gatewayGroup(selected) : null;
     final nonce = (await api.request('vpn/challenge', {}))['challenge'];
     final proof = await native.invokeMapMethod<String, String>(
       'accountProof',
@@ -755,7 +814,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (proof == null) throw const AccountFailure('Device key unavailable.');
     final result = await api.request('vpn/bind', {
       if (useProduct) 'product': 'vpn',
-      if (useProduct && preferred != null) 'preferred': preferred,
+      if (useProduct && adaptiveSession) 'adaptive': true,
       ...proof,
       'challenge': nonce,
       'label': Platform.operatingSystem,
@@ -765,7 +824,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       final product = result['product'];
       if (product is! Map ||
           product['expires'] is! int ||
-          await native.invokeMethod('installProduct', jsonEncode(product)) !=
+          await native.invokeMethod(
+                'installProduct',
+                jsonEncode(localProfile(product, group, ca, selected)),
+              ) !=
               'ok') {
         throw const AccountFailure('Could not install the VPN credential.');
       }

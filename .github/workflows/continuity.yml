@@ -26,8 +26,14 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: FortisNet/fortisauth
+          ref: 4363fda9111f6f18add8c3e21890f8ea24a110ec
+          path: fortisauth
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           repository: FortisNet/fortiswire
-          ref: 1ffe7428f04683b778e618da5428a9ce3efcc1de
+          ref: c76d946154cf6d3351420853894dfb73a579558e
           path: fortiswire
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

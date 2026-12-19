@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <sys/socket.h>
 #include <map>
 #include <mutex>
 #include <android/log.h>
@@ -99,7 +100,12 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
     const char* reason = "transport";
     if (stage == "expired" || stage == "lease or peer expired") reason = "heartbeat or lease";
     if (stage == "packet write" || stage == "adapter closed") reason = "TUN";
-    if (stage == "packet send" || stage == "control write") reason = "DTLS write";
+    if (stage == "packet send" || stage == "control write") {
+      reason = "DTLS write";
+      // transfer has unwound and can no longer read the TUN. Only this
+      // terminal write failure permits takeover without an M acknowledgement.
+      (void)::send(control, "E", 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+    }
     if (stage == "handshake expired" || stage == "handshake refused") reason = "handshake";
     if (stage == "peer pin") reason = "pin";
     __android_log_print(ANDROID_LOG_WARN, "FortisWire", "Worker stopped at %s", reason);

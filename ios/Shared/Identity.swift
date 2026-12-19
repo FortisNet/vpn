@@ -158,11 +158,11 @@ struct ProductProfile: Codable {
   let servers: [String:Data]
 
   func profile(_ device: Data, now: Int64) throws -> Profile {
-    guard expires > now, expires <= now + 905, (29...31).contains(slot),
+    guard expires > now, expires <= now + 3605, (29...31).contains(slot),
           id.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
           !jwt.isEmpty, jwt.utf8.count <= 768,
           jwt.range(of: "^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+\\z",options:.regularExpression) != nil,
-          servers.count == 2, let gateway = servers.keys.sorted().first, let server = servers[gateway],
+          (1...2).contains(servers.count), Set(servers.values).count == servers.count, let gateway = servers.keys.sorted().first, let server = servers[gateway],
           let cert = SecCertificateCreateWithData(nil, client as CFData), let pub = SecCertificateCopyKey(cert),
           let point = SecKeyCopyExternalRepresentation(pub,nil) as Data?, point == device,
           SecCertificateCreateWithData(nil,ca as CFData) != nil else { throw WireError.profile }
@@ -175,7 +175,7 @@ struct ProductProfile: Codable {
     // gateway verifies the JWT. Neither secret enters providerConfiguration.
     return Profile(challenge: Data(SHA256.hash(data: device)), gateway: gateway,
       slot: slot, dual: false, ca: ca, client: client, server: server,
-      location: "direct", backups: servers.filter { $0.key != gateway })
+      location: servers.count == 1 ? nil : "direct", backups: servers.count == 1 ? nil : servers.filter { $0.key != gateway })
   }
 }
 
@@ -200,7 +200,12 @@ enum Identity {
   }
 
   static func renewProducts() async {
-    struct Reply: Decodable { let product: ProductProfile }
+    struct Renewal: Decodable {
+      let id, jwt, profile: String
+      let expires: Int64
+      let client: Data
+    }
+    struct Reply: Decodable { let product: Renewal }
     while !Task.isCancelled {
       do {
         guard let old = try product() else { return }
@@ -214,7 +219,10 @@ enum Identity {
         body["id"] = old.id
         let data = try await DeviceExchange.post(JSONEncoder().encode(body), limit: 65536,
           url: URL(string:"https://account.fortisnet.io/v1/vpn/renew")!)
-        let next = try JSONDecoder().decode(Reply.self,from:data).product
+        let proof = try JSONDecoder().decode(Reply.self,from:data).product
+        guard proof.profile == "local-v1", old.slot == 29 else { return }
+        let next = ProductProfile(id: proof.id, expires: proof.expires, jwt: proof.jwt,
+          slot: old.slot, client: proof.client, ca: old.ca, servers: old.servers)
         try Task.checkCancellation()
         if try product()?.id == old.id, next.slot == old.slot, next.servers == old.servers,
            next.ca == old.ca, next.expires > old.expires {

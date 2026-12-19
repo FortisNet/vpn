@@ -186,18 +186,23 @@ win collisions. A complete empty response still removes withdrawn rows.
 The native recovery path only consumes signed, currently ready entries.
 A first installation with no saved locations needs a live listing.
 
-## Direct product profile for Android staging
+## Direct product profile for staging
 
-Build with `--dart-define=FORTIS_ACCOUNT=true --dart-define=FORTIS_DIRECT_PRODUCT=true`.
-Use a fresh test installation and an eligible test account. The normal build
-keeps the existing enrollment path. Initial pairing requires the account
-service. A successful bind installs a device-bound proof and two pinned
-gateways through the Android method channel. The same key authenticates
-both paths. A directory result alone cannot authorize a new gateway.
-The account refresh timer renews the profile while the Flutter engine
-is running. An expired proof or stale gateway checkpoint blocks traffic.
-See the [gateway flow and London measurements](https://github.com/FortisNet/fortiswire/blob/main/docs/direct-product-access.md)
-when the corresponding gateway change lands.
+Build with `--dart-define=FORTIS_ACCOUNT=true --dart-define=FORTIS_DIRECT_PRODUCT=true`
+and `--dart-define=FORTIS_GATEWAY_CA=<base64-DER-public-CA>`. Pin this public
+gateway trust anchor through the build. Use a fresh test installation and
+an eligible account. Approve the app link or scan the QR, check the code,
+sign the registry update with a passkey and finish sign-in on the device.
+
+On bind the app fetches the selected public certificate group from
+`https://vpn.fortisnet.io/v1/pins/<ipv4>.json` or default.json. It then requests
+a local-v1 proof from the account without sending the gateway preference.
+Native storage holds the proof, public client certificate and pinned group.
+A single gateway can operate without standby. The app keeps virtual slot 29
+and address 192.0.2.30 while each gateway claims its own adapter. A new group
+requires a fresh profile. A missing CA or invalid group blocks setup.
+
+See the [gateway implementation and earlier London measurements](https://github.com/FortisNet/fortiswire/blob/main/docs/direct-product-access.md).
 
 ## Native direct renewal on Apple and Android
 
@@ -210,8 +215,7 @@ servers can be used for standby and recovery when the directory is down.
 An explicit cached selection can start a handshake. A directory entry
 alone can never add a pin.
 
-The account service now reserves the same slot on two gateways. Keep
-this assignment fixed for the lifetime of the interface. Android's
+Renewal preserves the installed route and certificates for the servers. Android's
 foreground VPN service schedules renewal independently of the Flutter
 activity. On Apple a cancellable task in the running packet tunnel does
 the same. At 290 seconds remaining they sign a renewal request with the
@@ -220,3 +224,13 @@ retry after 30 seconds. Check the prior proof ID, route and expiry before
 replacing it. Subsequent handshakes read the new proof. The next signed-in
 bind is required if the device was offline through expiry. The operating
 system may suspend timers and a stopped tunnel does not run this task.
+
+## Hybrid enrollment and adaptive renewal
+
+Start with the direct product staging configuration above. Rebuild the native FortisWire worker from the matching source. After cleaning build outputs, run `sh tool/build-hybrid.sh android`, `ios` or `macos` for the desired target, with FortisAuth checked out next to this repository. The helper targets Android arm64, iOS arm64 including simulator, and universal macOS. The native build scripts invoke this helper automatically. A build with a configured gateway CA selects direct enrollment by default. SQIsign-V enrollment and adaptive renewal are both enabled. Use `--dart-define=FORTIS_HYBRID_IDENTITY=false` or `--dart-define=FORTIS_ADAPTIVE_SESSION=false` only for controlled compatibility tests.
+
+During pairing, [the identity helper](../lib/hybrid_identity.dart) runs the native signer in a Dart isolate. The software SQIsign-V secret passes through process memory and is stored in OS-backed secure storage. It lacks the hardware isolation of a non-exportable signing key. Only the public binding leaves the app. Keep its exact bytes across sign-ins because another signature may differ. A missing signer or mismatched stored identity blocks pairing.
+
+For replacement, revoke the old device in the account portal first. Confirm withdrawal, sign out, choose **Replace local SQIsign identity**, then approve a fresh pairing with the owner passkey. Deleting local data alone cannot revoke a remote credential. The device limit still applies. Never paste vault contents into diagnostics.
+
+The hybrid identity option leaves UDP key exchange unchanged. Test a revoked device, a replaced key, app restarts and both gateway directions before enabling strict enforcement.
