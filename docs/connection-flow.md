@@ -31,9 +31,9 @@ sequenceDiagram
     N->>G: Authenticate and verify assignment
     N->>N: Activate OS tunnel and packet owner
     UI->>UI: Check internet reachability and observed exit
-    opt Free setup and verified exit
+    opt Legacy setup only, already reserved before the signup offer
         UI->>A: Confirm trial through the active gateway
-        A-->>UI: Seven-day access after server verification
+        A-->>UI: Original trial terms after server verification
     end
     opt Eligible two-gateway profile
         N->>D: Look up peers near A

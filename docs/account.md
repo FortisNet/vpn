@@ -1,12 +1,12 @@
 # FortisNet Account in Fortis VPN
 
-[Free week, checkout and renewal diagram](subscription-journey.md)
+[Three-day trial, checkout and renewal diagram](subscription-journey.md)
 
 The account interface is enabled by default on Android, iOS and macOS. Use `--dart-define=FORTIS_ACCOUNT=false` only for standalone test harnesses. Supply the trusted public issuer using FORTISWIRE_ISSUER_SPKI on Android and iOS and the existing Issuer.spki resource on macOS. A build without a trusted issuer can check UI behavior only.
 
 1. Browse the public server directory. Choose **Sign in** in the top bar or press **Connect** and confirm the login prompt. Read the disclosure and continue. Open the account portal in the system browser. Approve only the code shown on your device within five minutes.
 2. Finish sign-in in the app. Use the same FortisNet account on every device. A VPN session is scoped to this service.
-3. Start the free week if eligible, purchase or restore access, or refresh your existing entitlement. Direct builds can open the account checkout.
+3. New accounts start a 72-hour VPN trial at signup when offered. Check your expiry, purchase or restore access, or refresh your existing entitlement. Direct builds can open the account checkout.
 4. A pending Connect request can activate this device automatically. For manual setup activate the device while disconnected. The platform signs a one-use challenge with its VPN key. Only the public key and proof leave the device.
 5. Open VPN controls, choose a gateway and connect. The gateway requires both a valid certificate and current lease. Controls remain reachable for offline disconnect.
 6. Three devices can reserve access simultaneously. A local disconnect can leave a reservation for up to 15 minutes. Release a connection from the account screen to free it earlier. Activate again before reuse. For a lost device, revoke its key and sign out other sessions in the portal. Follow the issuer retirement procedure as well.

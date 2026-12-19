@@ -57,6 +57,17 @@ class DeviceApi extends AccountClient {
 }
 
 void main() {
+  test('signup duration comes from the current server offer', () {
+    String? label(int hours) =>
+        signupPeriod({'startsAt': 'account_creation', 'freeHours': hours});
+    expect(label(72), '3 days');
+    expect(label(1), '1 hour');
+    expect(label(37), '37 hours');
+    expect(label(24), '1 day');
+    expect(label(0), isNull);
+    expect(label(8761), isNull);
+    expect(signupPeriod({'freeDays': 7}), isNull);
+  });
   testWidgets(
     'account slides from right, resizes with the window and leaves globe mounted',
     (tester) async {
@@ -101,6 +112,23 @@ void main() {
       expect(tester.element(find.text('Globe')), same(globe));
     },
   );
+
+  test('signup trial uses one server deadline and shows the final day', () {
+    final now = DateTime.utc(2030);
+    final plan = AccountPlan.fromJson({
+      'trial': 'active',
+      'expires': now.add(const Duration(hours: 72)).toIso8601String(),
+      'devices': [],
+    });
+    expect(plan.free, isTrue);
+    expect(plan.eligible, isFalse);
+    expect(plan.reminder(now), contains('3 days left'));
+    expect(
+      plan.reminder(now.add(const Duration(hours: 49))),
+      contains('24 hours'),
+    );
+    expect(plan.active(now.add(const Duration(hours: 72))), isFalse);
+  });
 
   test('expiry, reminder thresholds and malformed identifiers', () {
     final now = DateTime.utc(2030);

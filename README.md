@@ -6,6 +6,10 @@
 
 # FortisNet VPN
 
+[From signup to renewal](docs/subscription-journey.md) · [Production acceptance checklist](docs/subscription-journey.md#production-acceptance-checklist)
+
+Where offered, new accounts get **3 days of free VPN access** starting at registration. All devices share one deadline. No payment method is required and the trial ends without a charge.
+
 **A high-performance VPN built for AI agents and humans.**
 
 FortisNet VPN connects a device or an application to a gateway you choose.

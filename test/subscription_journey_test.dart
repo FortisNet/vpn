@@ -83,7 +83,7 @@ void main() {
       await t.pumpAndSettle();
       expect(resumed, 0);
       expect(api.trial, 'eligible');
-      final start = find.text('Start free week and connect');
+      final start = find.text('Finish setup and connect');
       await t.ensureVisible(start);
       await t.tap(start);
       await t.pumpAndSettle();
