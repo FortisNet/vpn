@@ -105,21 +105,19 @@ extension _View on _AccountGateState {
                 ),
               ),
             ),
-            if (api.session == null && offer && !busy)
+            if (api.session == null && offer != null && !busy)
               Row(
                 children: [
                   Expanded(
                     child: TextButton(
                       onPressed: openAccount,
-                      child: const Text(
-                        'Get started · 7 days free without a card',
-                      ),
+                      child: Text('New accounts · $offer free without a card'),
                     ),
                   ),
                   IconButton(
                     tooltip: 'Dismiss welcome',
                     onPressed: () => run(() async {
-                      offer = false;
+                      offer = null;
                       await _AccountGateState.storage.write(
                         key: _AccountGateState.welcomeKey,
                         value: 'done',
@@ -276,8 +274,8 @@ extension _View on _AccountGateState {
       ),
       const SizedBox(height: 8),
       Text(
-        offer
-            ? 'Eligible accounts get 7 days free after the first verified connection. No card or automatic charge.'
+        offer != null
+            ? 'Free VPN for $offer from account creation. No card required. No automatic charge.'
             : 'Create your account or sign in to use your existing plan.',
       ),
       const SizedBox(height: 12),
@@ -324,18 +322,23 @@ extension _View on _AccountGateState {
     summary(context, data),
     if (data.eligible && !active && !stale) ...[
       const Text(
-        'Try all locations on up to three devices. Allow VPN access when asked. Your week begins after we verify your connection.',
+        'Try all locations on up to three devices. Allow VPN access when asked. Continue your previous setup.',
       ),
       button(
-        requested ? 'Start free week and connect' : 'Set up 7 free days',
+        requested ? 'Finish setup and connect' : 'Finish free setup',
         () => activateDevice(trial: true),
       ),
       const Text('No payment required. No automatic renewal.'),
     ],
     if (active) ...[
       const SizedBox(height: 12),
-      if (!data.local) const Text('Disconnect before activating this device.'),
-      if (!stale && !data.local) button('Activate this device', activateDevice),
+      if (data.trial == 'active' && data.billingLabel == null)
+        const Text('Your devices share one free trial. No automatic charge.'),
+      if (!stale && !data.local)
+        button(
+          requested ? 'Activate and connect' : 'Activate this device',
+          activateDevice,
+        ),
       if (!stale && data.local && data.actions)
         TextButton(
           onPressed: busy ? null : () => run(activateDevice),
@@ -469,7 +472,7 @@ extension _View on _AccountGateState {
   Widget summary(BuildContext context, AccountPlan data) {
     final count = data.reserved(DateTime.now());
     const labels = {
-      'trial': '7 days free',
+      'trial': 'Free VPN access',
       'setup': 'Setup in progress',
       'stablecoin': 'Stablecoin',
       'card': 'Card',
@@ -483,9 +486,9 @@ extension _View on _AccountGateState {
         active
             ? (london ? 'London test · 138.68.172.190' : 'Fortis VPN · Active')
             : data.eligible
-            ? 'Your free week is ready'
+            ? 'Continue your free setup'
             : data.trial == 'expired'
-            ? 'Your free week has ended'
+            ? 'Your free VPN access has ended'
             : 'No active VPN access',
         style: TextStyle(
           color: active ? Palette.accent : Palette.muted,
@@ -506,7 +509,7 @@ extension _View on _AccountGateState {
         Text(
           data.trial == 'setup'
               ? 'Finish setup by ${date(context, data.expires!)}'
-              : 'Access until ${date(context, data.expires!)}',
+              : '${data.trial == 'active' ? 'Free VPN until' : 'Access until'} ${date(context, data.expires!)}',
         ),
       if ((active || data.paymentIssue) && reminder != null)
         Text(reminder!, style: const TextStyle(color: Palette.muted)),

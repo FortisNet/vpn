@@ -445,7 +445,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool get requested =>
       resumeConnection != null &&
       intentAge!.elapsed < const Duration(minutes: 10);
-  bool confirming = false, offer = false;
+  bool confirming = false;
+  String? offer;
   static const welcomeKey = 'fortis.vpn.welcome.v1';
   Future<void> confirmTrial() async {
     if (plan?.trial != 'setup' ||
@@ -577,8 +578,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   Future<void> checkOffer() async {
     try {
       final result = await AccountClient().request('vpn/offer');
-      if (mounted && api.session == null && result['freeDays'] == 7) {
-        setState(() => offer = true);
+      if (mounted && api.session == null) {
+        setState(() => offer = signupPeriod(result));
       }
     } catch (_) {
       // Browsing and sign-in work when the offer endpoint is offline.
@@ -785,7 +786,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     await storage.write(key: _key, value: response['session']);
     api.session = response['session'];
-    offer = false;
+    offer = null;
     pair = null;
     await refresh();
   }

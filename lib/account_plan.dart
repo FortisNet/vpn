@@ -62,12 +62,12 @@ class AccountPlan {
   int reserved(DateTime now) => devices.where((d) => d.reserved(now)).length;
   String? reminder(DateTime now) {
     if (paymentIssue) return billingLabel;
-    if (eligible) return 'Try 7 days free';
-    if (trial == 'expired') return 'Your free week has ended';
+    if (eligible) return 'Finish free setup';
+    if (trial == 'expired') return 'Your free VPN access has ended';
     if (trial == 'exhausted') return 'Setup limit reached · Contact support';
     if (trial == 'setup') {
       return active(now)
-          ? 'Connect to start your free week'
+          ? 'Connect to finish free setup'
           : 'Refresh to retry setup';
     }
     final remaining = expires?.difference(now);
@@ -87,4 +87,16 @@ class AccountPlan {
     }
     return 'VPN access expires in ${(remaining.inMicroseconds / Duration.microsecondsPerDay).ceil()} days';
   }
+}
+
+String? signupPeriod(Map<String, dynamic> offer) {
+  final h = offer['freeHours'];
+  if (offer['startsAt'] != 'account_creation' ||
+      h is! int ||
+      h < 1 ||
+      h > 8760) {
+    return null;
+  }
+  if (h % 24 != 0) return h == 1 ? '1 hour' : '$h hours';
+  return h == 24 ? '1 day' : '${h ~/ 24} days';
 }
