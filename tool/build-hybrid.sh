@@ -19,7 +19,10 @@ android)
   ;;
 ios)
   for sdk in iphoneos iphonesimulator; do
-    build "$sdk" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
+    archs=arm64
+    # Flutter links both simulator slices, including on Apple Silicon.
+    if [ "$sdk" = iphonesimulator ]; then archs="arm64;x86_64"; fi
+    build "$sdk" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES="$archs" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
   done
   echo 'OTHER_LDFLAGS = $(inherited) -force_load "$(PROJECT_DIR)/../build/hybrid/$(PLATFORM_NAME)/libfortisauth_device.a" -Wl,-u,_fortis_device_bind_v1 -lc++' > "$base/ios.xcconfig"
   ;;

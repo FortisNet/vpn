@@ -36,10 +36,13 @@ def check(bundle):
                 'expected unsigned input')
         prefix = 'base/lib/arm64-v8a/'
         libs = {n for n in names if '/lib/' in n and n.endswith('.so')}
-        require(libs == {prefix + n for n in ('libapp.so', 'libflutter.so', 'libfortis_client.so', 'libdartjni.so')},
+        require(libs == {prefix + n for n in ('libapp.so', 'libflutter.so', 'libfortis_client.so',
+                                              'libfortisauth_device.so', 'libdartjni.so')},
                 f'unexpected native libraries: {sorted(libs)}')
         for name in libs:
             check_elf(archive.read(name), name)
+        require(b'fortis_device_bind_v1\0' in archive.read(prefix + 'libfortisauth_device.so'),
+                'missing FortisAuth device binding entry point')
         client = archive.read(prefix + 'libfortis_client.so')
         require(b'EXPORTER-FortisWire-Gateway-AEGIS-128L-v1' in client,
                 'missing managed gateway record profile')
