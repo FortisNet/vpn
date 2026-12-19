@@ -13,3 +13,5 @@ android {
 androidComponents {
     beforeVariants { variant -> if (variant.buildType != "debug") variant.enable = false }
 }
+
+dependencies { testImplementation("junit:junit:4.13.2") }

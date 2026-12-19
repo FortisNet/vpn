@@ -114,14 +114,14 @@ The diagram shows automatic recovery. A healthy owner stays in place when anothe
 2. [StandbyPolicy](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyPolicy.kt) compares the ages of the last acknowledged send and the corresponding reply. A delayed reply can acknowledge an old send. Checking both avoids granting a full timeout for that old traffic.
 3. Automatic promotion requires an available underlying network and spare progress at most 1,200 ms old and newer than the owner's progress. The service challenges the spare again and rechecks the owner before proceeding. A manual selection can reuse a verified, fresh spare without that extra automatic challenge.
 4. The service asks A to park with `M`, waits for acknowledgement, then asks B to take the TUN with `T`. It publishes B after acknowledgement. If B fails to take over, the service must stop and join B before sending `U` to resume A. Uncertain ownership requires recovery. These commands are local to the adapter.
-5. Initial preparation waits 750 ms. After promotion the first rebuild waits 250 ms. Its 1,250 ms owner observation window starts when accelerated sampling begins, after directory lookup. It overlaps admission. Initial and subsequent attempts start the guard at verification. The first failed rebuild gets one retry after 3.5 seconds. Further failures use 15 seconds.
+5. Initial preparation waits 750 ms. The first rebuild waits 250 ms after a manual change or terminal write failure, or 650 ms after silent loss. Its 1,250 ms owner observation window starts when accelerated sampling begins, after directory lookup. It overlaps admission. Initial and subsequent attempts start the guard at verification. The first failed rebuild gets one retry after 600–950 ms based on jitter, loss and a random offset. Further failures use 15 seconds.
 
 ### iOS and macOS
 
 1. [ExitHandoff](../ios/Shared/TunnelPolicy.swift) moves through preparing, checking and parked for a reserve. The candidate cannot inject packets into packetFlow. The original session owns both traffic directions and the displayed gateway throughout confirmation.
 2. During active traffic, 1,400 ms of stalled owner progress starts challenges. Five consecutive regular intervals, zero loss and smoothed jitter at most 10 ms qualify for a 300 ms reply window. The usual window is 500 ms. A recent successful owner challenge extends it to 900 ms. See the [exact rules](gateway-handoff.md#apple-warm-standby).
 3. Promotion sends a new exit probe. A prior response cannot satisfy the new challenge. If the owner recovers during automatic confirmation, the reserve can park again. A manual request still requires the final proof.
-4. On success the provider commits the session change on its serial queue and retires A. The existing packetFlow read, routes and DNS stay in place. Standby preparation starts after 750 ms with the same 3.5-second early retry and 15-second backoff.
+4. On success the provider commits the session change on its serial queue and retires A. The existing packetFlow read, routes and DNS stay in place. Initial standby preparation starts after 750 ms. Rebuilding starts after 250 ms for manual switches or 650 ms for automatic switches. The same 600–950 ms early retry and 15-second backoff apply.
 
 ### Renewal, interruption and disconnect
 
@@ -218,10 +218,15 @@ alone can never add a pin.
 Renewal preserves the installed route and certificates for the servers. Android's
 foreground VPN service schedules renewal independently of the Flutter
 activity. On Apple a cancellable task in the running packet tunnel does
-the same. At 290 seconds remaining they sign a renewal request with the
-device key. An unsuccessful attempt retains the unexpired proof and can
-retry after 30 seconds. Check the prior proof ID, route and expiry before
-replacing it. Subsequent handshakes read the new proof. The next signed-in
+the same. The issuer accepts renewal in the last five minutes. A device
+normally chooses a time with 255–285 seconds remaining and signs the current
+proof ID with its device key. A tunnel started inside this window can renew
+immediately. The service keeps the unexpired proof through transient errors
+and backs off for 5, 10, 20, then 40 seconds, adding 0–3 seconds each time.
+Restoring the network can wake a parked retry. It cannot initiate a second
+concurrent request or advance the normal renewal deadline. HTTP 401/403,
+a non-extending renewal or expiry stops repeated attempts. The previous
+proof ID, route, approved servers and expiry constrain replacement. Subsequent handshakes read the new proof. The next signed-in
 bind is required if the device was offline through expiry. The operating
 system may suspend timers and a stopped tunnel does not run this task.
 

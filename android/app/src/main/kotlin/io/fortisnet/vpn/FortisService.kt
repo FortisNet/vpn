@@ -92,7 +92,9 @@ class FortisService : VpnService() {
                 val usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
                 if (Build.VERSION.SDK_INT >= 31) preferredNetwork = network.takeIf { usable }
+                val restored = gate.offline && usable
                 gate.update(network, usable)
+                if (restored) productRetry?.run()
                 if (Build.VERSION.SDK_INT < 31 || !usable || network == prior) return
                 val changed = prior != null
                 prior?.let { gate.update(it, false) }
@@ -432,9 +434,13 @@ class FortisService : VpnService() {
                             throw e
                         } finally { Os.close(remote) }
                     }
+                    val ownerCheck = OwnerCheck(getSystemService(ConnectivityManager::class.java))
                     try {
                       val recovery = RecoveryWindow()
                       var armedAt = 0L
+                      var lastBusy = SystemClock.elapsedRealtime()
+                      var lastBytes = -1L
+                      var lastData = -1L
                       var nextPoll = StandbyPolicy.pollMs(true)
                       while (signal != null && session == generation) {
                         val watch = mutableListOf(pollInput(owner.fileDescriptor), pollInput(signal.fileDescriptor))
@@ -472,6 +478,7 @@ class FortisService : VpnService() {
                                 else -> error("unknown control request")
                             }
                         } else null
+                        var proofMs = -1L
                         if (item == null && !ownerStopped) {
                             if (spare == null) {
                                 if (rearm.waitMs(SystemClock.elapsedRealtime()) == 0 && pending == null) {
@@ -493,7 +500,14 @@ class FortisService : VpnService() {
                                         android.util.Log.w("FortisWire", "Standby unavailable: ${e.javaClass.simpleName}")
                                         // Optional admission must never take down a healthy owner.
                                     }
-                                    rearm.attempted(SystemClock.elapsedRealtime())
+                                    val quality = traffic(owningID)
+                                    // Snapshot on verification. Data delivered before the next
+                                    // timer tick must count, never bytes from an older admission.
+                                    if (spare != null) {
+                                        lastBytes = quality?.get(1) ?: -1L
+                                        lastData = -1L
+                                    }
+                                    rearm.attempted(SystemClock.elapsedRealtime(), quality?.get(5) ?: 0, quality?.get(4) ?: 0)
                                 }
                                 continue
                             }
@@ -512,10 +526,17 @@ class FortisService : VpnService() {
                             val now = SystemClock.elapsedRealtime()
                             val recovered = recovery.observe(owningID, now, sample[2], sample[6],
                                 fast, sample[4], sample[5])
-                            val remaining = StandbyPolicy.remaining(
+                            if (lastBytes >= 0 && sample[1] > lastBytes) lastData = now
+                            lastBytes = sample[1]
+                            val normal = StandbyPolicy.remaining(
                                 sample[2], fast, sample[4], sample[5], sample[6], sample[7] != 0L, sample[8],
                                 now - armedAt, recovered)
-                            nextPoll = StandbyPolicy.pollMs(fast, remaining)
+                            val learned = StandbyPolicy.learningDeadline(sample, now - armedAt,
+                                lastData >= armedAt && now - lastData <= 2000, normal)
+                            val remaining = if (underlay.offline || pending != null) learned
+                                else ownerCheck.check(sample, now, now - lastData, learned, now - armedAt, target)
+                            if (fast) lastBusy = now
+                            nextPoll = StandbyPolicy.nextSample(fast, remaining, now - lastBusy)
                             val path = checkNotNull(spare)
                             if (underlay.offline || !StandbyPolicy.promote(remaining, sample[2]) { age(path.id) }) continue
                             // Two silent gateways can both have recent ACKs. Challenge
@@ -524,15 +545,22 @@ class FortisService : VpnService() {
                                 StandbyAdmission(owner, path.channel, path.adapter) {
                                     session == generation && pending == null && !underlay.offline
                                 }.confirm(path.peer)
+                                proofMs = SystemClock.elapsedRealtime() - now
                             } catch (_: Exception) {
                                 continue
                             }
                             if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                                 android.util.Log.d("FortisTiming", "owner=${sample[2]} ack=${sample[6]} loss=${sample[4]} jitter=${sample[5]} window=${sample[8]} proof=${SystemClock.elapsedRealtime()-now}")
                             }
+                            val hold = StandbyPolicy.confirmationMs(fast, sample[4], sample[5], sample[2]) -
+                                (SystemClock.elapsedRealtime() - now)
+                            if (hold > 0 && Os.poll(watch.toTypedArray(), hold.toInt()) > 0) continue
                             val latest = traffic(owningID) ?: continue
-                            if (latest[6] < sample[6] || latest[2] < sample[2] ||
-                                latest[3] != sample[3] || underlay.offline) continue
+                            if (!StandbyPolicy.unchanged(sample, latest) || underlay.offline ||
+                                pending != null || session != generation) continue
+                            android.util.Log.i("FortisWire", "Silence confirmed ageMs=${latest[2]} " +
+                                "replyAgeMs=${latest[6]} window=${latest[8]} spareProofMs=$proofMs " +
+                                "lossPermille=${latest[4]} jitterMs=${latest[5]} active=$fast")
                         }
                         var retiring = false
                         var replacement: ParcelFileDescriptor? = null
@@ -585,8 +613,13 @@ class FortisService : VpnService() {
                             target = next
                             publish(next, cipher, nextID)
                             writeFailed = false
-                            android.util.Log.i("FortisWire", "Standby promoted")
-                            rearm.promoted(SystemClock.elapsedRealtime())
+                            val cause = if (ownerStopped) "write" else if (item != null) "manual" else "silence"
+                            ownerCheck.promoted(SystemClock.elapsedRealtime(), proofMs)
+                            lastBytes = -1L
+                            lastData = -1L
+                            lastBusy = SystemClock.elapsedRealtime()
+                            android.util.Log.i("FortisWire", "Standby promoted reason=$cause")
+                            rearm.promoted(SystemClock.elapsedRealtime(), !ownerStopped && item == null)
                             if (item != null) mainExecutor.execute { finishSwitch(item, true) }
                         } catch (e: Exception) {
                             if (item != null) mainExecutor.execute { finishSwitch(item, false) }
@@ -596,7 +629,7 @@ class FortisService : VpnService() {
                             adapter?.let { Os.close(it) }
                         }
                       }
-                    } finally { discard() }
+                    } finally { ownerCheck.close(); discard() }
                     if (!pathChanged && !renewalRequested && read(owner) != 'N'.code) break
                     renewal = true
                     if (!overlap) break
@@ -631,15 +664,39 @@ class FortisService : VpnService() {
         }
     }
 
-    private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor, seconds: Long) {
-        handler.postDelayed({
-            if (tun === owner) thread(name = "FortisRenew") {
-                val delay = try { managed.renewProduct() } catch (_: Exception) { 30L }
-                handler.post {
-                    if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay)
+    // Main-thread ticket. Only deferred network retries may run on restoration.
+    private var productRetry: Runnable? = null
+
+    private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor,
+                                seconds: Long, attempt: Int = 0) {
+        val ticket = object : Runnable {
+            override fun run() {
+                if (tun !== owner || (attempt > 0 && productRetry !== this)) return
+                if (transport.offline) {
+                    productRetry = this
+                    return
+                }
+                handler.removeCallbacks(this)
+                productRetry = null
+                thread(name = "FortisRenew") {
+                    var failures = 0
+                    val delay = try {
+                        managed.renewProduct()
+                    } catch (_: AccessRejected) {
+                        android.util.Log.w("FortisWire", "Product renewal declined")
+                        0L
+                    } catch (_: Exception) {
+                        failures = attempt + 1
+                        RenewalPolicy.retry(attempt)
+                    }
+                    handler.post {
+                        if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay, failures)
+                    }
                 }
             }
-        }, seconds * 1000)
+        }
+        if (attempt > 0) productRetry = ticket
+        handler.postDelayed(ticket, seconds * 1000)
     }
 
     private fun releaseTunnel() {
@@ -658,6 +715,7 @@ class FortisService : VpnService() {
         transport.close()
         runCatching { stopWatching?.invoke() }
         stopWatching = null
+        productRetry = null
         handler.removeCallbacksAndMessages(null)
         synchronized(channels) {
             channels.forEach { runCatching { Os.shutdown(it.fileDescriptor, OsConstants.SHUT_RDWR) } }

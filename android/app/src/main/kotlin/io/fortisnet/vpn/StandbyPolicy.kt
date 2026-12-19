@@ -79,6 +79,37 @@ internal object StandbyPolicy {
         return if (remaining in 1..99) remaining.toInt() else 100
     }
 
+    // Bound work by the existing detector deadline. A new packet wakes
+    // the native heartbeat independently of this sampling timer.
+    fun nextSample(fast: Boolean, left: Long, quietMs: Long): Int {
+        val cap = when {
+            fast -> 200
+            quietMs >= 30000 -> 1000
+            else -> 750
+        }
+        return if (left <= 0) pollMs(fast, left) else minOf(cap.toLong(), left).toInt()
+    }
+
+    // An ACK can arrive while the standby is being challenged. Compare
+    // monotonic instants, since the elapsed ages can still have increased.
+    fun unchanged(before: LongArray, after: LongArray) =
+        before[1] == after[1] && before[9] == after[9] && before[10] == after[10] && before[3] == after[3]
+
+    // A recently rebuilt path has a short control history. Require real
+    // inbound payload in this observation period as independent evidence
+    // before using a shorter deadline on a quiet, gap-free link.
+    fun learningDeadline(sample: LongArray, armedFor: Long, recentData: Boolean, normal: Long): Long {
+        if (!recentData || sample[3] == 0L || sample[8] !in 4..7 || sample[4] != 0L ||
+            sample[5] !in 0..25 ||
+            sample[6] < 0 || sample[2] - sample[6] !in 0..200) return normal
+        return minOf(normal, maxOf(1250L - armedFor, 1340L - sample[6]))
+    }
+
+    fun confirmationMs(fast: Boolean, loss: Long, jitter: Long, age: Long): Long {
+        if (!fast || age >= 1650) return 0
+        return (45 + jitter.coerceIn(0, 60) + loss.coerceIn(0, 45)).coerceAtMost(1650 - age)
+    }
+
     // Reading the spare crosses JNI. Only sample it when promotion is due.
     inline fun promote(remaining: Long, ownerProgressAge: Long, spareAge: () -> Long): Boolean {
         if (remaining > 0) return false
@@ -126,8 +157,10 @@ internal class StandbySchedule(now: Long) {
 
     fun waitMs(now: Long) = (due - now).coerceIn(0, 30000).toInt()
 
-    fun promoted(now: Long) {
-        due = now + 250
+    fun promoted(now: Long, silent: Boolean = false) {
+        // A one-way black hole can trap the first handshake in DTLS
+        // retransmission. Let queued traffic drain before retrying that path.
+        due = now + if (silent) 650 else 250
         earlyRetry = true
     }
 
@@ -136,13 +169,63 @@ internal class StandbySchedule(now: Long) {
     // Never credit time spent waiting for the directory or a failed attempt.
     fun warmupStart(armed: Long, verified: Long) = if (earlyRetry) armed else verified
 
-    fun attempted(now: Long) {
-        due = now + if (earlyRetry) 3500 else 15000
+    fun attempted(now: Long, jitter: Long = 0, loss: Long = 0,
+                  spread: Long = kotlin.random.Random.nextLong(101)) {
+        val retry = 600L + jitter.coerceIn(0, 150) + loss.coerceIn(0, 100) + spread.coerceIn(0, 100)
+        due = now + if (earlyRetry) retry else 15000
         earlyRetry = false
     }
 
     fun lost(now: Long) {
         due = now + 15000
         earlyRetry = false
+    }
+}
+
+/** Bound an extra owner check to an active, disturbed path. Suppress
+ * promotion once per stalled ACK, never past the native session limit. */
+internal class OwnerWindow(private val recentlyVerified: Long? = null) {
+    private var tried = -5000L
+    private var start = -1L
+    private var ack = -1L
+    private var bytes = -1L
+    private var recentPayload = false
+
+    fun due(s: LongArray, now: Long, quiet: Long, normal: Long) =
+        start < 0 && now - tried >= 5000 && s[3] != 0L && s[6] >= 1050 &&
+        quiet >= 750 && normal <= 900
+
+    fun attempt(now: Long) { tried = now }
+    fun sent(s: LongArray, now: Long, quiet: Long) {
+        recentPayload = quiet in 0..2000
+        start = now
+        ack = s[9]
+        bytes = s[1]
+    }
+    fun finished(s: LongArray, now: Long) =
+        start >= 0 && (s[9] != ack || s[3] == 0L || now - start >= 1500)
+    fun clear() { start = -1L }
+    fun remaining(s: LongArray, now: Long, normal: Long, armed: Long): Long {
+        if (start < 0 || finished(s, now)) return normal
+        if (s[1] > bytes) return maxOf(normal, start + 1500 - now)
+        // The primary check runs before the normal deadline. Only shorten
+        // it with low jitter, no known gaps and a recent echoed send.
+        val minimum = start + 155 - now
+        val fresh = recentlyVerified != null && now - recentlyVerified in 0..8000 &&
+            recentPayload && s[8] >= 2
+        // A freshly promoted worker can echo an idle-period send. Use the
+        // receipt clock only with independent exit proof and quiet intervals.
+        val maxEchoDelay = when {
+            fresh && s[5] in 0..10 -> 800L
+            fresh && s[5] in 11..35 -> 400L
+            else -> 200L
+        }
+        if (s[4] == 0L && s[5] in 0..50 && (fresh || s[8] >= 5) && s[2] - s[6] in 0..maxEchoDelay) {
+            val replyLimit = if (fresh) 1320L else 1450L
+            val proofWait = if (fresh) 225L else 350L
+            val deadline = maxOf(replyLimit - s[6], proofWait - (now - start), 1250 - armed)
+            return maxOf(minimum, minOf(normal, deadline))
+        }
+        return maxOf(minimum, normal)
     }
 }

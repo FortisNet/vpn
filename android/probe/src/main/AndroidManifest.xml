@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <instrumentation android:name=".EnergyRun" android:targetPackage="io.fortisnet.probe"/>
     <application android:label="FortisWire route check" android:allowBackup="false">
         <activity android:name=".Check" android:exported="true"/>
     </application>

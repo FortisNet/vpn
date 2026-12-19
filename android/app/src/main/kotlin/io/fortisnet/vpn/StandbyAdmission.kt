@@ -51,16 +51,16 @@ internal class StandbyAdmission(
         }
         check(take() == 'R'.code)
         deadline = minOf(deadline, SystemClock.elapsedRealtime() + 4000)
-        checkExit(target, 4, 900)
+        checkExit(target, 300, 420, 980, 1900)
         return cipher
     }
 
-    fun confirm(target: GatewaySession) = checkExit(target, 1, 300)
+    fun confirm(target: GatewaySession) = checkExit(target, 300)
 
-    private fun checkExit(target: GatewaySession, attempts: Int, waitMs: Int) {
+    private fun checkExit(target: GatewaySession, vararg waits: Int) {
         val response = ByteArray(1421)
         // A lost first query must not delay admission until the next arm cycle.
-        repeat(attempts) {
+        for (waitMs in waits) {
             val probe = ExitProbe(target.slot)
             val packet = probe.query()
             check(Os.write(isolated, packet, 0, packet.size) == packet.size)

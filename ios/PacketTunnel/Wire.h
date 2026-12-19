@@ -14,6 +14,8 @@ int FWLossPermille(FWHealth *state);
 int FWJitterMs(FWHealth *state);
 bool FWHealthSteady(FWHealth *state);
 bool FWHealthFast(FWHealth *state);
+uint64_t FWHealthReceived(FWHealth *state);
+int64_t FWHealthControl(FWHealth *state);
 int64_t FWHealthAge(FWHealth *state);
 // Synchronous. The caller retains the key and owns both descriptors.
 void FWTransferAuthorized(int packets, int control, const char *directory, const char *gateway,

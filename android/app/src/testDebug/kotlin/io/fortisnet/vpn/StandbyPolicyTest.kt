@@ -4,6 +4,142 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StandbyPolicyTest {
+    @Test fun ownerCheckCannotOverrideAHealthyReplyOrRepeatWithoutBound() {
+        val window = OwnerWindow()
+        val s = longArrayOf(20, 30, 1200, 1, 0, 37, 1100, 0, 5, 9300, 9400)
+        assertFalse(window.due(s, 10000, 700, 600))
+        assertTrue(window.due(s, 10000, 800, 600))
+        window.attempt(10000)
+        assertEquals(600L, window.remaining(s, 10000, 600, 2000))
+        window.sent(s, 10000, 800)
+        assertEquals(350L, window.remaining(s, 10000, 600, 2000))
+        s[2] += 350L
+        s[6] += 350L
+        assertEquals(0L, window.remaining(s, 10350, 300, 2000))
+        assertEquals(250L, window.remaining(s, 10350, 300, 1000))
+        s[5] = 90
+        assertEquals(300L, window.remaining(s, 10350, 300, 2000))
+        s[1]++
+        assertEquals(1150L, window.remaining(s, 10350, 0, 2000))
+        assertTrue(window.finished(s, 11500))
+        s[9]++
+        assertTrue(window.finished(s, 10400))
+        window.clear()
+        assertFalse(window.due(s, 14999, 1000, 400))
+        assertTrue(window.due(s, 15000, 1000, 400))
+        s[3] = 0
+        assertFalse(window.due(s, 15000, 1000, 400))
+    }
+
+    @Test fun singleLostHeartbeatGetsAnOwnerCheckEvenOnCleanPaths() {
+        val w = OwnerWindow()
+        val s = longArrayOf(1, 10, 1180, 1, 0, 2, 1080, 1, 12, 12, 112)
+        assertTrue(w.due(s, 3000, 900, 0))
+        w.attempt(3000)
+        w.sent(s, 3000, 900)
+        assertEquals(155L, w.remaining(s, 3000, 0, 1500))
+        assertEquals(0L, w.remaining(s, 3155, 0, 1655))
+        s[1]++
+        assertTrue(w.remaining(s, 3155, 0, 1655) > 0)
+    }
+
+    @Test fun expeditedRecheckRequiresRecentPromotionAndInboundData() {
+        val s = longArrayOf(1, 10, 1200, 1, 0, 30, 1100, 1, 3, 12, 112)
+        fun decision(verified: Long?, quiet: Long): Long {
+            val w = OwnerWindow(verified)
+            w.sent(s, 12000, quiet)
+            return w.remaining(s, 12000, 600, 1500)
+        }
+        assertEquals(225L, decision(10000, 950))
+        assertEquals(600L, decision(null, 950))
+        assertEquals(600L, decision(3999, 950))
+        assertEquals(600L, decision(10000, 2001))
+        // Moderate jitter after a switch. The echo includes the older idle send.
+        s[2] = 1500
+        assertEquals(225L, decision(10000, 950))
+        assertEquals(600L, decision(null, 950))
+        s[5] = 36
+        assertEquals(600L, decision(10000, 950))
+        s[5] = 24
+        s[2]++
+        assertEquals(600L, decision(10000, 950))
+        s[2] = 1900
+        assertEquals(600L, decision(10000, 950))
+        s[5] = 10
+        assertEquals(225L, decision(10000, 950))
+        s[2]++
+        assertEquals(600L, decision(10000, 950))
+        s[2] = 1200
+        s[4] = 1
+        assertEquals(600L, decision(10000, 950))
+    }
+
+    @Test fun postPromotionEchoDelaySweepRespectsGuardAndRecovery() {
+        // Isolate the changed band. An old idle send can still be echoed
+        // after switching to accelerated controls. Never credit it twice.
+        for (jitter in 11L..35L) for (echo in 201L..400L) {
+            val w = OwnerWindow(0)
+            val s = longArrayOf(20, 10, 1100 + echo, 1, 0, jitter, 1100, 0, 2, 900 - echo, 900)
+            assertTrue(w.due(s, 2000, 900, 700))
+            w.attempt(2000)
+            w.sent(s, 2000, 900)
+            assertEquals(225L, w.remaining(s, 2000, 700, 1500))
+            assertEquals(350L, w.remaining(s, 2000, 700, 900))
+            s[2] += 225
+            s[6] += 225
+            assertEquals(0L, w.remaining(s, 2225, 475, 1725))
+            // A single authenticated byte or advancing ACK vetoes the shortcut.
+            s[1]++
+            assertTrue(w.remaining(s, 2225, 475, 1725) > 0)
+            s[1]--
+            s[9]++
+            assertTrue(w.finished(s, 2225))
+            assertEquals(475L, w.remaining(s, 2225, 475, 1725))
+        }
+    }
+
+    @Test fun shortWindowNeedsRecentPayloadAndNoGaps() {
+        val s = longArrayOf(1, 5, 1430, 1, 0, 20, 1340, 0, 4, 5, 6)
+        fun left(recent: Boolean = true, armed: Long = 1500) =
+            StandbyPolicy.learningDeadline(s, armed, recent, 400)
+        assertEquals(0L, left())
+        assertEquals(400L, left(false))
+        assertEquals(150L, left(armed = 1100))
+        s[8] = 3
+        assertEquals(400L, left())
+        s[8] = 4
+        s[4] = 1
+        assertEquals(400L, left())
+        s[4] = 0
+        s[5] = 26
+        assertEquals(400L, left())
+        assertFalse(StandbyPolicy.unchanged(s, s.copyOf().apply { this[1]++ }))
+    }
+
+    @Test fun ackDuringProofCancelsPromotionEvenIfItsAgeIncreased() {
+        val before = longArrayOf(1,2,1300,1,0,5,1250,1,12,700,750)
+        val after = before.copyOf().apply { this[2] += 80; this[6] += 80 }
+        assertTrue(StandbyPolicy.unchanged(before, after))
+        after[10] += 10
+        assertFalse(StandbyPolicy.unchanged(before, after))
+        assertEquals(0L, StandbyPolicy.confirmationMs(true, 80, 90, 1700))
+        assertEquals(50L, StandbyPolicy.confirmationMs(true, 80, 90, 1600))
+    }
+
+    @Test fun sleepOnlyExtendsQuietChecksWithinDeadline() {
+        assertEquals(1000, StandbyPolicy.nextSample(false, 2000, 30000))
+        assertEquals(750, StandbyPolicy.nextSample(false, 2000, 1000))
+        assertEquals(200, StandbyPolicy.nextSample(true, 1300, 30000))
+        assertEquals(43, StandbyPolicy.nextSample(true, 43, 0))
+        val timer = StandbySchedule(0)
+        timer.promoted(0, silent = true)
+        assertEquals(650, timer.waitMs(0))
+        timer.attempted(310, 500, 400, 100)
+        assertEquals(950, timer.waitMs(310))
+        timer.attempted(1300)
+        assertEquals(15000, timer.waitMs(1300))
+    }
+
     @Test fun onlyTerminalWriteWithReadySpareCanSkipOwnerPause() {
         fun eligible(event: Int = 'E'.code, online: Boolean = true,
                      idle: Boolean = true, age: Long = 1200) =
@@ -163,7 +299,7 @@ class StandbyPolicyTest {
         timer.promoted(1000)
         assertEquals(250, timer.waitMs(1000))
         timer.attempted(2000)
-        assertEquals(3500, timer.waitMs(2000))
+        assertTrue(timer.waitMs(2000) in 600..700)
         timer.attempted(6000)
         assertEquals(15000, timer.waitMs(6000))
         timer.promoted(7000)
@@ -179,7 +315,7 @@ class StandbyPolicyTest {
                 val receive = if (t < delay) t else t - delay
                 val left = StandbyPolicy.remaining(send, true, 0, 150, receive, false, 32)
                 if (StandbyPolicy.promote(left, send) { t % 1000 }) break
-                t += StandbyPolicy.pollMs(true, left)
+                t += StandbyPolicy.nextSample(true, left, 0)
             }
             // This bound excludes the fresh challenge and the independent app.
             assertTrue(t <= 1990)
@@ -216,7 +352,7 @@ class StandbyPolicyTest {
                         val remaining = if (t < delay) due(t + (if (stable) 125L else 50L), t, stable)
                                         else due(t, t - delay, stable)
                         if (StandbyPolicy.promote(remaining, t) { t % 1000 }) break
-                        t += StandbyPolicy.pollMs(true, remaining)
+                        t += StandbyPolicy.nextSample(true, remaining, 0)
                     }
                     worst = maxOf(worst, t)
                 }
@@ -308,6 +444,8 @@ class StandbyPolicyTest {
             var steady = 0
             var previous = -1L
             var jitter = -1L
+            val window = OwnerWindow()
+            val sample = LongArray(11)
             var revisedMoved = false
             var poll = pollOffset.toLong()
             var baselineMoved = false
@@ -328,10 +466,31 @@ class StandbyPolicyTest {
                         baselinePoll += left.coerceIn(1, 100)
                     }
                     while (!revisedMoved && poll < arrival) {
-                        val remaining = StandbyPolicy.remaining(
+                        val normal = StandbyPolicy.remaining(
                             poll - sent, true, 0, jitter, poll - previous, steady >= 5, minOf(second, 32L))
-                        revisedMoved = StandbyPolicy.promote(remaining, poll - sent) { 500 }
-                        poll += StandbyPolicy.pollMs(true, remaining)
+                        // Conservative learning case: one application reply followed
+                        // the last control by 100 ms, then the owner receives no more payload.
+                        sample[1] = second
+                        sample[2] = poll - sent
+                        sample[3] = 1
+                        sample[5] = jitter
+                        sample[6] = poll - previous
+                        sample[8] = minOf(second, 32)
+                        sample[9] = sent
+                        sample[10] = previous
+                        val learned = StandbyPolicy.learningDeadline(sample, poll, true, normal)
+                        // Stress the veto path by losing *every* extra owner probe.
+                        if (window.finished(sample, poll)) window.clear()
+                        if (window.due(sample, poll, poll - previous, learned)) {
+                            window.attempt(poll)
+                            window.sent(sample, poll, poll - previous - 100)
+                        }
+                        val remaining = window.remaining(sample, poll, learned, poll)
+                        val suspect = StandbyPolicy.promote(remaining, poll - sent) { 500 }
+                        // Even a zero-RTT spare must observe the confirmation hold.
+                        val hold = StandbyPolicy.confirmationMs(true, 0, jitter, poll - sent)
+                        revisedMoved = suspect && poll + hold < arrival
+                        poll = if (suspect) poll + hold + 1 else poll + StandbyPolicy.nextSample(true, remaining, 0)
                     }
                     val deviation = kotlin.math.abs(arrival - previous - 1000)
                     steady = if (deviation <= 40) steady + 1 else 0

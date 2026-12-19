@@ -111,9 +111,12 @@ struct StandbySchedule {
   private var expedited = false
   mutating func promoted() { expedited = true }
   mutating func parked() { expedited = false }
-  mutating func retry() -> Double {
+  mutating func retry(jitter: Int = 0, loss: Int = 0,
+                      spread: Int = Int.random(in: 0...100)) -> Double {
     defer { expedited = false }
-    return expedited ? 3.5 : 15
+    guard expedited else { return 15 }
+    let extra = min(150, max(0, jitter)) + min(100, max(0, loss)) + min(100, max(0, spread))
+    return Double(600 + extra) / 1000
   }
 }
 
@@ -334,6 +337,15 @@ struct StandbyPolicy {
   private var attempts = 0
   private var window: Int64 = 500
   private(set) var interval = 100
+  private var idleSince: Int64?
+  // Ages can grow even when a delayed ACK advances during confirmation.
+  // Compare the actual acknowledged send and delivered byte counter.
+  struct Progress: Equatable {
+    let control: Int64
+    let received: UInt64
+  }
+  private var proofProgress: Progress?
+  private var challengedProgress: Progress?
   private var guardedUntil: Int64 = 0
   static let threshold: Int64 = 1400
   static func nextCheck(_ age: Int64, fast: Bool = true) -> Int {
@@ -341,8 +353,15 @@ struct StandbyPolicy {
     return max(100, min(1000, Int(threshold - age)))
   }
 
-  func stillNeeded(now: Int64, active: Int64, online: Bool) -> Bool {
-    online && now >= healthyUntil && active >= Self.threshold
+  func nextSample(now: Int64, active: Int64, fast: Bool) -> Int {
+    if !fast, let idleSince, now - idleSince >= 30000 {
+      return max(100, min(1000, 2800 - Int(active)))
+    }
+    return Self.nextCheck(active, fast: fast)
+  }
+
+  func stillNeeded(now: Int64, active: Int64, online: Bool, progress: Progress? = nil) -> Bool {
+    online && now >= healthyUntil && active >= Self.threshold && progress == proofProgress
   }
 
   mutating func proved(at now: Int64) {
@@ -354,16 +373,24 @@ struct StandbyPolicy {
   }
 
   mutating func sample(now: Int64, active: Int64, spare: Int64, online: Bool, fast: Bool = true,
-                       loss: Int = -1, jitter: Int = -1, steady: Bool = false) -> Action {
+                       loss: Int = -1, jitter: Int = -1, steady: Bool = false,
+                       progress: Progress? = nil) -> Action {
+    if fast { idleSince = nil } else if idleSince == nil { idleSince = now }
+    proofProgress = nil
     guard online, active >= (fast ? Self.threshold : 2800), now >= healthyUntil else {
       challenged = nil
       return .wait
     }
+    if challenged != nil && progress != challengedProgress {
+      challenged = nil
+      return .wait
+    }
     guard let start = challenged else {
+      challengedProgress = progress
       // Fit extra proofs inside the original deadline on a noisy path.
       let stable = fast && steady && loss == 0 && (0...10).contains(jitter) && now >= guardedUntil
-      window = stable ? 300 : 500
-      interval = stable ? 75 : (loss >= 30 || jitter >= 80 ? 50 : 100)
+      window = now < guardedUntil ? 900 : (stable ? 300 : 500)
+      interval = stable ? 75 : (now < guardedUntil ? 100 : (loss >= 30 || jitter >= 80 ? 50 : 100))
       challenged = now
       attempts = 1
       return .challenge
@@ -374,6 +401,7 @@ struct StandbyPolicy {
     }
     guard now - start >= (now < guardedUntil ? 900 : window), (0...1200).contains(spare) else { return .wait }
     challenged = nil
+    proofProgress = progress
     return .promote
   }
 }

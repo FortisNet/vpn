@@ -25,6 +25,12 @@ void testFixed(FWHealth *state, bool fixed) {
   state->traffic.fixed_cadence.store(fixed, std::memory_order_relaxed);
 }
 #endif
+uint64_t FWHealthReceived(FWHealth *state) {
+  return state ? state->traffic.received.load(std::memory_order_relaxed) : 0;
+}
+int64_t FWHealthControl(FWHealth *state) {
+  return state ? state->traffic.last_control_ms.load(std::memory_order_acquire) : 0;
+}
 int64_t FWHealthAge(FWHealth *state) {
   if (!state) return -1;
   auto last = state->traffic.last_control_ms.load(std::memory_order_relaxed);

@@ -170,15 +170,32 @@ extension RunnerTests {
     #expect(!fired)
   }
 
+  @Test func renewalWaitsForConnectivityAndHonorsCancellation() async {
+    let network = RenewalConnectivity()
+    let online = await network.pause(0, remaining: 5)
+    #expect(!online)
+    network.update(online: false)
+    let pending = Task { await network.pause(1, remaining: 3) }
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    network.update(online: true)
+    let waited = await pending.value
+    #expect(waited)
+    let ready = await network.pause(0, remaining: 5)
+    #expect(!ready)
+    let cancelled = Task { await network.pause(5, remaining: 5) }
+    cancelled.cancel()
+    _ = await cancelled.value
+  }
+
   @Test func standbyRebuildHasOnlyOneEarlyRetry() {
     var schedule = StandbySchedule()
     var delays = [schedule.retry()]
     schedule.promoted()
-    delays += [schedule.retry(), schedule.retry()]
+    delays += [schedule.retry(spread: 0), schedule.retry()]
     schedule.promoted()
     schedule.parked()
     delays.append(schedule.retry())
-    #expect(delays == [15, 3.5, 15, 15])
+    #expect(delays == [15, 0.6, 15, 15])
   }
 
   @Test func lateOwnerReplyOrRadioLossWithdrawsAutomaticPromotion() {
@@ -188,6 +205,24 @@ extension RunnerTests {
     #expect(!policy.stillNeeded(now: 1800, active: 1800, online: false))
     policy.proved(at: 1800)
     #expect(!policy.stillNeeded(now: 1810, active: 1810, online: true))
+  }
+
+  @Test func progressDuringConfirmationCancelsEvenWhenAckAgeGrows() {
+    var policy = StandbyPolicy()
+    let old = StandbyPolicy.Progress(control: 50, received: 500)
+    for t: Int64 in stride(from: 1400, to: 1900, by: 100) {
+      _ = policy.sample(now: t, active: t, spare: 50, online: true, progress: old)
+    }
+    let decision = policy.sample(now: 1900, active: 1900, spare: 50, online: true, progress: old)
+    #expect(decision == .promote)
+    let results = [
+      policy.stillNeeded(now: 2000, active: 2000, online: true, progress: old),
+      policy.stillNeeded(now: 2000, active: 1980, online: true,
+                         progress: StandbyPolicy.Progress(control: 70, received: 500)),
+      policy.stillNeeded(now: 2000, active: 2000, online: true,
+                         progress: StandbyPolicy.Progress(control: 50, received: 501))
+    ]
+    #expect(results == [true, false, false])
   }
 
   @Test func fastRecoveryRequiresHealthyTelemetryAndFreshSpare() {
