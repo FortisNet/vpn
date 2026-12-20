@@ -34,6 +34,16 @@ Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
 
 bool _measured(RegisteredNode n) =>
     n.vpnReady && n.age < 30 && n.cpuPercent != null;
+String countryFlag(String country) {
+  for (final location in previewLocations) {
+    if (location.country == country) return location.flag;
+  }
+  if (RegExp(r'^[A-Z]{2}$').hasMatch(country)) {
+    return String.fromCharCodes(country.codeUnits.map((c) => c + 0x1F1A5));
+  }
+  return '🌐';
+}
+
 String countryLoad(List<RegisteredNode> nodes) {
   final ready = nodes.where((n) => n.vpnReady && n.age < n.lifetime);
   final measured = ready.where(_measured);

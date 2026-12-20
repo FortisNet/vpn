@@ -118,12 +118,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     if (list.hasClients) list.jumpTo(0);
   }
 
-  Widget group(
-    String name,
-    String flag,
-    List<RegisteredNode> servers,
-    String? current,
-  ) {
+  Widget group(String name, List<RegisteredNode> servers, String? current) {
     final key = name;
     final open = expanded.contains(key) || search.text.trim().isNotEmpty;
     return Padding(
@@ -135,7 +130,6 @@ class _TabletDashboardState extends State<_TabletDashboard> {
           children: [
             CountryHeader(
               name: name,
-              flag: flag,
               nodes: widget.servers.where((s) => s.country == name).toList(),
               expanded: open,
               fresh: widget.fresh,
@@ -366,12 +360,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                           ),
                         ),
                       for (final e in live.entries)
-                        group(
-                          e.key,
-                          pin(e.value.first)?.flag ?? '🌐',
-                          e.value,
-                          current,
-                        ),
+                        group(e.key, e.value, current),
                       if (live.isEmpty && widget.servers.isNotEmpty)
                         const Text('No matching locations', style: muted),
                     ],

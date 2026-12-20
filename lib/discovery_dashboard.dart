@@ -653,7 +653,6 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                           CountryHeader(
                             name: group.key,
                             nodes: group.value,
-                            desktop: true,
                             expanded: !collapsed.contains(group.key),
                             onToggle: () {
                               _update(() {

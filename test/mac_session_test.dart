@@ -553,17 +553,24 @@ void main() {
     );
     await t.pumpAndSettle();
     final button = find.byKey(const ValueKey('country-United Kingdom'));
-    expect(button, findsNothing);
+    final power = find.descendant(
+      of: button,
+      matching: find.byIcon(Icons.power_settings_new),
+    );
+    final label = find.descendant(of: button, matching: find.text('Connect'));
+    expect(power, findsOneWidget);
+    expect(find.text('🇬🇧'), findsWidgets);
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(t.getCenter(find.text('United Kingdom')));
     await t.pumpAndSettle();
     expect(find.text('Avg CPU 15%'), findsOneWidget);
-    expect(button, findsNothing);
-    await t.tap(find.text('United Kingdom'));
+    expect(power, findsNothing);
+    expect(label, findsOneWidget);
+    await mouse.moveTo(Offset.zero);
     await t.pumpAndSettle();
-    expect(button, findsOneWidget);
-    await t.tap(button);
+    expect(power, findsOneWidget);
+    await t.tap(find.text('United Kingdom'));
     await t.pumpAndSettle();
     expect(fake.peer, two.ip);
     await mouse.removePointer();

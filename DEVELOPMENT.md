@@ -66,7 +66,7 @@ Expand a country on iPad to see each city, its IPv4 address and Connect. iOS che
 
 ### Country selection and CPU readings
 
-Each gateway signs its host CPU usage over the last heartbeat interval. The header shows the unweighted mean for ready servers with measurements, including coverage when incomplete. CPU is a proxy for host demand and does not measure ping, bandwidth or free enrollment slots. Expand a country to refresh immediately. Collapsed countries show Connect beside the country name on mobile and on hover or keyboard focus on Mac. Expanding a country hides its country-level Connect button.
+Each gateway signs its host CPU usage over the last heartbeat interval. The header shows the unweighted mean for ready servers with measurements, including coverage when incomplete. CPU is a proxy for host demand and does not measure ping, bandwidth or free enrollment slots. Tap the flag, country name, CPU reading or power icon to connect automatically. Hovering over the row or focusing its connection action replaces the power icon with Connect. The separate chevron expands or collapses the server list without connecting. Expanding refreshes the country immediately.
 
 Choosing a country refreshes the directory before comparing eligible nodes. Among measured candidates prefer nodes without sustained CPU pressure, then lower weighted cost, younger readings, IP and node ID. See [the ranking rules](docs/connection-flow.md#1-discover-and-select). Readings aged 30 seconds or more are ignored. A sole ready node requires no comparison. With multiple unmeasured nodes choose one directly. The selected server must be authorized by the enrolled profile. Automatic migration between issuers or device profiles is unsupported.
 
