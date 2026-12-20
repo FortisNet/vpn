@@ -314,6 +314,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       );
   String? preferred;
   int productExpiry = 0;
+  bool needsReissue = false;
   int get remaining =>
       productExpiry - DateTime.now().millisecondsSinceEpoch ~/ 1000;
   bool get cachedProduct =>
@@ -566,9 +567,13 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       }
       if (api.session != null) {
         consent = true;
-        if (directProduct &&
-            await storage.read(key: _productMarker) == 'active') {
-          productExpiry = await native.invokeMethod<int>('productExpiry') ?? 0;
+        if (directProduct) {
+          final marker = await storage.read(key: _productMarker);
+          needsReissue = marker == 'withdrawn';
+          if (marker == 'active') {
+            productExpiry =
+                await native.invokeMethod<int>('productExpiry') ?? 0;
+          }
         }
         await refresh();
       }
@@ -781,6 +786,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       throw const AccountFailure('Unexpected service.');
     }
     if (directProduct) {
+      needsReissue = false;
       await storage.delete(key: _productMarker);
       productExpiry = 0;
     }
@@ -833,12 +839,16 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         throw const AccountFailure('Could not install the VPN credential.');
       }
       final initial = productExpiry == 0;
+      final recovering = needsReissue;
       productExpiry = product['expires'] as int;
       if (initial) {
         await storage.write(key: _productMarker, value: 'active');
-        await loadPlan();
+        needsReissue = false;
         activationVersion++;
-        if (!requested) closeAccount();
+        if (!recovering) {
+          await loadPlan();
+          if (!requested) closeAccount();
+        }
       }
       return;
     }
@@ -880,6 +890,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void clearAccount() {
     resumeConnection = null;
     api.session = null;
+    needsReissue = false;
     productExpiry = 0;
     checkoutChecks = 0;
     checkoutTimer?.cancel();
@@ -912,6 +923,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     try {
       final next = AccountPlan.fromJson(await api.request('vpn'));
       if (!next.devices.any((d) => d.id == approval?.id)) approval = null;
+      // A withdrawn proof stays invalid even after a purchase restores access.
+      // A failed account read must never invalidate an offline credential.
+      if (directProduct &&
+          productExpiry > 0 &&
+          next.invalidatesProduct(plan, DateTime.now())) {
+        productExpiry = 0;
+        needsReissue = true;
+        await storage.write(key: _productMarker, value: 'withdrawn');
+      }
       plan = next;
       if (checkoutChecks > 0 &&
           active &&
@@ -923,6 +943,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
             : 'Your VPN subscription is active.';
       }
       stale = false;
+      if (directProduct && needsReissue && active && next.local) {
+        await activateDevice();
+        return;
+      }
       if (directProduct &&
           active &&
           next.local &&

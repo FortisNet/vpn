@@ -57,6 +57,21 @@ class DeviceApi extends AccountClient {
 }
 
 void main() {
+  test('restoring coverage cannot revive a withdrawn device proof', () {
+    final now = DateTime.utc(2030);
+    AccountPlan plan(int hours, {bool local = true}) => AccountPlan.fromJson({
+      'expires': now.add(Duration(hours: hours)).toIso8601String(),
+      'devices': [
+        {'digest': 'a' * 64, 'label': 'device', 'thisDevice': local},
+      ],
+    });
+    expect(plan(1).invalidatesProduct(null, now), isFalse);
+    expect(plan(0).invalidatesProduct(plan(1), now), isTrue);
+    expect(plan(72).invalidatesProduct(plan(-1), now), isTrue);
+    expect(plan(72).invalidatesProduct(plan(1), now), isFalse);
+    expect(plan(1, local: false).invalidatesProduct(plan(1), now), isTrue);
+  });
+
   test('signup duration comes from the current server offer', () {
     String? label(int hours) =>
         signupPeriod({'startsAt': 'account_creation', 'freeHours': hours});
