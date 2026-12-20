@@ -19,6 +19,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'enrollment.dart';
 import 'account_plan.dart';
+import 'store_purchases.dart';
 import 'product_directory.dart';
 import 'hybrid_identity.dart';
 import 'payment_history.dart';
@@ -33,7 +34,6 @@ const accountEnabled = bool.fromEnvironment(
 const _host = 'account.fortisnet.io';
 const _key = 'fortis.vpn.session.v1';
 const _productMarker = 'fortis.vpn.product.v1';
-const _products = {'io.fortisnet.vpn.monthly', 'io.fortisnet.vpn.yearly'};
 
 class AccountFailure implements Exception {
   final String message;
@@ -198,7 +198,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   );
   final native = VpnChannel('fortiswire/${Platform.operatingSystem}');
   StreamSubscription<List<PurchaseDetails>>? listener;
-  final pending = <String, PurchaseDetails>{};
+  final pending = PurchaseInbox();
   List<ProductDetails> offers = [];
   Map<String, dynamic>? pair;
   AccountPlan? plan;
@@ -528,11 +528,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       listener = InAppPurchase.instance.purchaseStream.listen(
         (items) {
           for (final item in items) {
-            if (!_products.contains(item.productID)) continue;
-            if (item.status == PurchaseStatus.purchased ||
-                item.status == PurchaseStatus.restored) {
-              pending[item.verificationData.serverVerificationData] = item;
-            } else if (mounted) {
+            if (!vpnProducts.contains(item.productID)) continue;
+            if (!pending.add(item) && mounted) {
               setState(
                 () => message = item.status == PurchaseStatus.pending
                     ? 'Purchase pending.'
@@ -667,32 +664,47 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   Future<void> refresh() async {
     await loadPlan();
-    if (plan?.portalOnly == true) return;
-    final purchases = pending.entries.toList();
-    for (final entry in purchases) {
-      await api.request(Platform.isAndroid ? 'vpn/play' : 'vpn/apple', {
-        'receipt': entry.key,
-      });
-      if (!Platform.isAndroid && entry.value.pendingCompletePurchase) {
-        await InAppPurchase.instance.completePurchase(entry.value);
-      }
-      pending.remove(entry.key);
+    offers = [];
+    final session = api.session;
+    if (!store || plan?.portalOnly == true || session == null) return;
+    final delivery = await pending.deliver(
+      sameSession: () => mounted && api.session == session,
+      verify: (receipt) async {
+        await api.request(Platform.isAndroid ? 'vpn/play' : 'vpn/apple', {
+          'receipt': receipt,
+        });
+      },
+      // The account API acknowledges Play only after committing the grant.
+      finishApple: Platform.isAndroid
+          ? null
+          : InAppPurchase.instance.completePurchase,
+    );
+    if (!mounted || api.session != session) return;
+    if (delivery.verified > 0) await loadPlan();
+    if (delivery.failure case final Object error) {
+      if (error is AccountFailure) throw error;
+      throw const AccountFailure(
+        'Purchase verification incomplete. Retry Restore purchases.',
+      );
     }
-    if (purchases.isNotEmpty) {
-      await loadPlan();
-    }
+    final products = availableProducts(
+      plan?.storeProducts,
+      Platform.isAndroid ? 'play' : 'apple',
+    );
     if ((!active || plan?.free == true) &&
-        store &&
+        products.isNotEmpty &&
+        plan?.id != null &&
         plan?.billing != 'scheduled') {
       if (!await InAppPurchase.instance.isAvailable()) {
         offers = [];
         message = 'Store unavailable. Retry later.';
         return;
       }
-      final result = await InAppPurchase.instance.queryProductDetails(
-        _products,
-      );
-      offers = result.productDetails;
+      final result = await InAppPurchase.instance.queryProductDetails(products);
+      if (!mounted || api.session != session) return;
+      offers = result.productDetails
+          .where((p) => products.contains(p.id))
+          .toList();
       if (offers.isEmpty) message = 'No plans available in this store.';
     }
   }

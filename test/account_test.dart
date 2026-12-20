@@ -40,7 +40,17 @@ class FakeAccount extends AccountClient {
             : {'pending': true};
       case 'vpn':
         expect(session, 'vpnonly');
-        return {'expires': '2030-01-01T00:00:00Z', 'devices': []};
+        return {
+          'expires': '2030-01-01T00:00:00Z',
+          'devices': [],
+          'notifications': [
+            {
+              'store': 'apple',
+              'kind': 'renewed',
+              'receivedAt': '2026-01-01T12:00:00Z',
+            },
+          ],
+        };
       case 'vpn/vouchers/claim':
         expect(body, {'code': 'test-code'});
         return {
@@ -98,9 +108,14 @@ void main() {
     (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
       final client = FakeAccount();
+      final links = <Uri>[];
       await tester.pumpWidget(
         AccountGate(
           client: client,
+          openExternal: (uri) async {
+            links.add(uri);
+            return true;
+          },
           directDistribution: true,
           child: const MaterialApp(home: Text('Tunnel')),
         ),
@@ -129,6 +144,8 @@ void main() {
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
       await click('Sign in');
+      await click('Recover account');
+      expect(links.single.toString(), 'https://account.fortisnet.io/#recover');
       await click('Continue and sign in');
       expect(find.text('123456ABCDEF'), findsOneWidget);
       expect(find.text('private'), findsNothing);
@@ -159,6 +176,18 @@ void main() {
       client.approved = true;
       await click('Finish sign-in');
       expect(find.text('Activate this device'), findsOneWidget);
+      expect(find.textContaining('App Store · VPN renewed'), findsOneWidget);
+      await click('Recovery settings');
+      await click('Delete FortisNet account');
+      expect(
+        links.last.toString(),
+        'https://account.fortisnet.io/#delete-account',
+      );
+      expect(
+        links[1].toString(),
+        'https://account.fortisnet.io/#recovery-settings',
+      );
+      expect(client.session, isNotNull);
       await click('Claim voucher');
       await tester.enterText(find.byType(TextField), 'test-code');
       await click('Redeem voucher');

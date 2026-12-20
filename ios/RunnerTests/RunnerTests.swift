@@ -331,3 +331,45 @@ extension RunnerTests {
     }
   }
 }
+
+#if targetEnvironment(simulator)
+import StoreKit
+import StoreKitTest
+
+private final class StoreFixture {}
+
+extension RunnerTests {
+  @MainActor @Test func storeSubscriptions() async throws {
+    let file = try #require(Bundle(for: StoreFixture.self).url(forResource: "FortisVPN", withExtension: "storekit"))
+    let session = try SKTestSession(contentsOf: file)
+    session.disableDialogs = true
+    session.clearTransactions()
+    defer { session.clearTransactions() }
+    let owner = UUID()
+    for suffix in ["monthly", "yearly"] {
+      let sku = "io.fortisnet.vpn." + suffix
+      let initial = try await session.buyProduct(identifier: sku, options: [.appAccountToken(owner)])
+      #expect(initial.productID == sku)
+      #expect(initial.appAccountToken == owner)
+      #expect(initial.productType == .autoRenewable)
+      try session.forceRenewalOfSubscription(productIdentifier: sku)
+      let transactions = session.allTransactions().filter { $0.productIdentifier == sku }
+      #expect(transactions.count >= 2)
+      #expect(Set(transactions.map(\.originalTransactionIdentifier)).count == 1)
+      let renewal = try #require(transactions.max { $0.identifier < $1.identifier })
+      #expect(renewal.identifier != initial.id)
+      try session.expireSubscription(productIdentifier: sku)
+      let expired = try #require(session.allTransactions().first { $0.identifier == renewal.identifier })
+      let expiration = try #require(expired.expirationDate)
+      #expect(expiration <= Date())
+      session.clearTransactions()
+
+      let purchase = try await session.buyProduct(identifier: sku, options: [.appAccountToken(owner)])
+      try session.refundTransaction(identifier: UInt(purchase.id))
+      let refunded = try #require(session.allTransactions().first { $0.identifier == purchase.id })
+      #expect(refunded.cancelDate != nil)
+      session.clearTransactions()
+    }
+  }
+}
+#endif
