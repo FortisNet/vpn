@@ -94,17 +94,15 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('country button shows mean and picks lower CPU server', (
-    t,
-  ) async {
+  testWidgets('single-line country row picks lower CPU server', (t) async {
     await show(t, const Size(1024, 1366));
-    expect(find.text('Avg CPU 45%'), findsOneWidget);
+    expect(find.text('Avg CPU 45%'), findsNothing);
     expect(find.text('CPU 10%'), findsOneWidget);
     final countryButton = find.byKey(const ValueKey('country-United Kingdom'));
     expect(
       find.descendant(
         of: countryButton,
-        matching: find.byIcon(Icons.power_settings_new),
+        matching: find.byIcon(Icons.swap_horiz),
       ),
       findsOneWidget,
     );
@@ -125,12 +123,12 @@ void main() {
     await t.tap(
       find.descendant(
         of: countryButton,
-        matching: find.byIcon(Icons.power_settings_new),
+        matching: find.byIcon(Icons.swap_horiz),
       ),
     );
     await t.pumpAndSettle();
     expect(requests, [other.ip]);
-    expect(find.text('Avg CPU 45%'), findsOneWidget);
+    expect(find.text('Avg CPU 45%'), findsNothing);
     await t.pumpWidget(const SizedBox.shrink());
   });
   for (final size in [const Size(1366, 1024), const Size(744, 1133)]) {

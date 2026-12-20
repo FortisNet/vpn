@@ -27,100 +27,86 @@ class _CountryHeaderState extends State<CountryHeader> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onConnect != null;
-    final action = enabled ? Palette.accent : Palette.secondary;
-    final load = widget.fresh ? countryLoad(widget.nodes) : 'CPU unavailable';
-    return MouseRegion(
-      onEnter: (_) => setState(() => hover = true),
-      onExit: (_) => setState(() => hover = false),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              button: true,
-              enabled: enabled,
-              label: 'Connect to ${widget.name}',
-              value: load,
-              excludeSemantics: true,
+    final highlighted = enabled && (hover || focus);
+    return Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            button: true,
+            enabled: enabled,
+            label: 'Connect to ${widget.name}',
+            value: widget.fresh ? countryLoad(widget.nodes) : 'CPU unavailable',
+            excludeSemantics: true,
+            onTap: widget.onConnect,
+            child: InkWell(
+              key: ValueKey('country-${widget.name}'),
               onTap: widget.onConnect,
-              child: InkWell(
-                key: ValueKey('country-${widget.name}'),
-                onTap: widget.onConnect,
-                onFocusChange: (v) => setState(() => focus = v),
-                borderRadius: BorderRadius.circular(12),
+              onHover: (v) => setState(() => hover = v),
+              onFocusChange: (v) => setState(() => focus = v),
+              hoverColor: const Color(0x1affffff),
+              focusColor: const Color(0x1affffff),
+              borderRadius: BorderRadius.circular(9),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 46),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    vertical: 12,
-                    horizontal: 6,
+                    horizontal: 12,
+                    vertical: 8,
                   ),
                   child: Row(
                     children: [
                       Text(
                         countryFlag(widget.name),
-                        style: const TextStyle(fontSize: 18),
+                        style: const TextStyle(fontSize: 22, height: 1),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              load,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Palette.secondary,
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          widget.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w400,
+                            color: Palette.text,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      SizedBox(
-                        width: 68,
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: enabled && (hover || focus)
-                              ? const FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    'Connect',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      color: Palette.accent,
-                                    ),
-                                  ),
-                                )
-                              : Icon(
-                                  Icons.power_settings_new,
-                                  size: 22,
-                                  color: action,
-                                ),
+                      const SizedBox(width: 6),
+                      if (highlighted)
+                        const Text(
+                          'Connect',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Palette.text,
+                          ),
+                        )
+                      else if (enabled)
+                        const Icon(
+                          Icons.swap_horiz,
+                          size: 22,
+                          color: Palette.secondary,
                         ),
-                      ),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-          if (widget.onToggle != null)
-            IconButton(
-              key: ValueKey('expand-${widget.name}'),
-              tooltip:
-                  '${widget.expanded ? "Collapse" : "Expand"} ${widget.name}',
-              onPressed: widget.onToggle,
-              icon: Icon(
-                widget.expanded ? Icons.expand_less : Icons.expand_more,
-              ),
+        ),
+        if (widget.onToggle != null)
+          IconButton(
+            key: ValueKey('expand-${widget.name}'),
+            tooltip:
+                '${widget.expanded ? "Collapse" : "Expand"} ${widget.name}',
+            onPressed: widget.onToggle,
+            color: Palette.secondary,
+            icon: Icon(
+              widget.expanded ? Icons.arrow_drop_up : Icons.arrow_drop_down,
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
