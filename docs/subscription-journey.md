@@ -150,7 +150,7 @@ verifies the callback and recalculates VPN access. In **My Account**, recent
 store updates show when the server received a renewal, refund, partial refund
 or refund reversal. Refresh manually or return to the app. While in the foreground
 the normal account sync runs every two minutes. These are in-app updates.
-There is no push notification or email delivery. An old payment refund can
+Push and email are optional and disabled by default. An old payment refund can
 coexist with a valid newer plan. Use the access deadline to decide whether to connect.
 
 - **Recovery settings** opens FortisNet Account. Verify a passkey and save
@@ -169,3 +169,27 @@ Only the screen name travels in the browser fragment. The Flutter app never
 receives the recovery code. After a reset or deletion, an authenticated request
 with an old session returns 401. The app clears the account view on that
 response. A temporary network error keeps the last known state marked stale.
+
+## Optional device alerts
+
+With a configured account service, open **My Account → Enable subscription alerts**.
+The OS permission prompt appears only after this action. Push uses a generic
+message. Open the app to read the verified account history. Denial and token
+failures leave VPN access unchanged. Disabling alerts removes the server
+destination. Sign-out also removes it. Re-enable after a new sign-in.
+The app refreshes an enrolled token on return to the foreground. An update
+while the app is closed can delay alerts until the next foreground sync.
+
+Apple builds use APNs on iOS and macOS. Enable Push Notifications for the app
+ID and renew provisioning profiles. Verify the signed archive's APS entitlement
+matches the server environment. Keep this capability off the tunnel extension.
+For Android, provision Firebase for the application ID and supply generated
+Android resources for the chosen build variant, including `google_app_id`,
+`gcm_defaultSenderId`, `google_api_key` and `project_id`. FCM auto-init
+is disabled. No project credentials are bundled by this change.
+
+To enable email, open **Manage FortisNet account → Subscription email alerts**.
+Enter an address and confirm the code in that browser session. Device alerts
+and email can be disabled independently. Local tests simulate approval and
+delivery. Physical-device permission, lock-screen, offline, token rotation,
+and actual mailbox delivery still require a separate qualification run.

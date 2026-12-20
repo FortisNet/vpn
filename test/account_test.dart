@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 class FakeAccount extends AccountClient {
   bool approved = false;
+  bool push = false;
   @override
   Future<Map<String, dynamic>> request(
     String path, [
@@ -38,11 +39,18 @@ class FakeAccount extends AccountClient {
         return approved
             ? {'session': 'vpnonly', 'service': 'vpn'}
             : {'pending': true};
+      case 'notifications/push':
+        expect(body!['channel'], 'apns');
+        expect(body['refresh'], false);
+        push = body['token'] != null;
+        return {};
       case 'vpn':
         expect(session, 'vpnonly');
         return {
           'expires': '2030-01-01T00:00:00Z',
           'devices': [],
+          'pushChannels': ['apns'],
+          if (push) 'pushChannel': 'apns',
           'notifications': [
             {
               'store': 'apple',
@@ -177,6 +185,20 @@ void main() {
       await click('Finish sign-in');
       expect(find.text('Activate this device'), findsOneWidget);
       expect(find.textContaining('App Store · VPN renewed'), findsOneWidget);
+      if (Platform.isMacOS) {
+        const channel = MethodChannel('io.fortisnet.vpn/notifications');
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'token');
+          expect(call.arguments, true);
+          return 'aa' * 32;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        expect(client.push, isFalse);
+        await click('Enable subscription alerts');
+        expect(client.push, isTrue);
+        await click('Disable subscription alerts');
+        expect(client.push, isFalse);
+      }
       await click('Recovery settings');
       await click('Delete FortisNet account');
       expect(

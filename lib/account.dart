@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart' show MethodChannel;
+
 import 'dart:math' show Random;
 
 import 'package:qr_flutter/qr_flutter.dart';
@@ -443,6 +445,51 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   VoidCallback? resumeConnection;
   Stopwatch? intentAge;
   bool foreground = true;
+  String? get pushProvider => Platform.isIOS || Platform.isMacOS
+      ? 'apns'
+      : Platform.isAndroid
+      ? 'fcm'
+      : null;
+  static const pushBridge = MethodChannel('io.fortisnet.vpn/notifications');
+  bool refreshToken = true;
+
+  Future<void> changePush(bool enable, {bool automatic = false}) async {
+    final session = api.session;
+    final channel = pushProvider;
+    if (session == null || channel == null) return;
+    String? token;
+    if (enable) {
+      try {
+        token = await pushBridge
+            .invokeMethod<String>('token', !automatic)
+            .timeout(const Duration(seconds: 15));
+      } catch (_) {
+        if (automatic) return;
+        throw const AccountFailure(
+          'Notifications are unavailable on this device.',
+        );
+      }
+      if (token == null && !automatic) {
+        throw const AccountFailure(
+          'Allow notifications in your device settings first.',
+        );
+      }
+    }
+    if (!mounted || session != api.session) return;
+    await api.request('notifications/push', {
+      'channel': channel,
+      'token': token,
+      'refresh': automatic,
+    });
+    if (!automatic) {
+      refreshToken = false;
+      await loadPlan();
+      message = enable
+          ? 'Subscription alerts enabled.'
+          : 'Subscription alerts disabled.';
+    }
+  }
+
   bool get requested =>
       resumeConnection != null &&
       intentAge!.elapsed < const Duration(minutes: 10);
@@ -615,6 +662,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     foreground = state == AppLifecycleState.resumed;
     watchPayment();
     if (foreground) {
+      refreshToken = true;
       schedule();
       sync();
     }
@@ -945,6 +993,17 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         await storage.write(key: _productMarker, value: 'withdrawn');
       }
       plan = next;
+      if (refreshToken &&
+          pushProvider != null &&
+          next.pushChannel == pushProvider &&
+          next.pushChannels.contains(pushProvider)) {
+        refreshToken = false;
+        unawaited(
+          changePush(true, automatic: true).catchError((Object _) {
+            refreshToken = true;
+          }),
+        );
+      }
       if (checkoutChecks > 0 &&
           active &&
           (!next.free || next.billing == 'scheduled')) {

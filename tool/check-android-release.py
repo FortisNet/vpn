@@ -37,7 +37,8 @@ def check(bundle):
         prefix = 'base/lib/arm64-v8a/'
         libs = {n for n in names if '/lib/' in n and n.endswith('.so')}
         require(libs == {prefix + n for n in ('libapp.so', 'libflutter.so', 'libfortis_client.so',
-                                              'libfortisauth_device.so', 'libdartjni.so')},
+                                              'libfortisauth_device.so', 'libdartjni.so',
+                                              'libdatastore_shared_counter.so')},
                 f'unexpected native libraries: {sorted(libs)}')
         for name in libs:
             check_elf(archive.read(name), name)

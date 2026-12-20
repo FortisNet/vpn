@@ -66,6 +66,8 @@ class AccountPlan {
       billing = data['billing'] as String?,
       trial = data['trial'] as String?,
       notifications = StoreNotice.parse(data['notifications']).toList(),
+      pushChannels = List<String>.from(data['pushChannels'] ?? const []),
+      pushChannel = data['pushChannel'] as String?,
       storeProducts = data['storeProducts'],
       webCheckout = data['webCheckout'] == true,
       london = data['londonTest'] == true,
@@ -88,6 +90,8 @@ class AccountPlan {
     _ => null,
   };
   final List<StoreNotice> notifications;
+  final List<String> pushChannels;
+  final String? pushChannel;
   final Object? storeProducts;
   final bool webCheckout;
   bool get free => trial == 'active' || trial == 'setup';

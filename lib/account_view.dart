@@ -225,6 +225,23 @@ extension _View on _AccountGateState {
                         for (final d in data.devices)
                           deviceRow(context, d, data.actions),
                         ...management(data),
+                        if (pushProvider != null &&
+                            (data.pushChannels.contains(pushProvider) ||
+                                data.pushChannel == pushProvider))
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => run(
+                                    () => changePush(
+                                      data.pushChannel != pushProvider,
+                                    ),
+                                  ),
+                            child: Text(
+                              data.pushChannel == pushProvider
+                                  ? 'Disable subscription alerts'
+                                  : 'Enable subscription alerts',
+                            ),
+                          ),
                         if (data.notifications.isNotEmpty) ...[
                           Text(
                             'Recent store updates',

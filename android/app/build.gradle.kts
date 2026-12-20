@@ -17,8 +17,10 @@ android {
     // Ignore stale output from the former debug-only transport build.
     sourceSets.getByName("debug").jniLibs.setSrcDirs(emptyList<String>())
 
-    // path_provider Android bundles libdartjni for architectures outside our ARM64 target.
-    packaging.jniLibs.excludes += setOf("**/armeabi-v7a/libdartjni.so", "**/x86_64/libdartjni.so")
+    // path_provider and Firebase's AndroidX DataStore ship extra ABIs.
+    for (abi in listOf("armeabi-v7a", "x86", "x86_64")) {
+        packaging.jniLibs.excludes += setOf("**/$abi/libdartjni.so", "**/$abi/libdatastore_shared_counter.so")
+    }
 
     buildTypes {
         getByName("release") {
@@ -61,6 +63,7 @@ flutter {
     source = "../.."
 }
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:25.1.3")
     implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")
 }
