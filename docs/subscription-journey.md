@@ -1,6 +1,6 @@
 # Fortis VPN from installation to renewal
 
-Browse servers without signing in. If **Try 3 days free · No sign-in** appears, choose it to register this installation. Your 72 hours start when FortisNet confirms the first working VPN exit. The optional personal account signup offer starts at account creation. Neither offer requires a card or renews automatically.
+Browse servers without signing in. If **Try 3 days free · No sign-in** appears, choose it to register this installation. Your 72 hours start when FortisNet confirms the first working VPN exit. Device-first mode reserves the free offer for this path. Creating a web account does not issue another trial. No card is required and the trial does not renew automatically.
 
 ## First connection without a personal account
 
@@ -32,9 +32,19 @@ flowchart TD
 
 ### Adding this installation to an existing account
 
-Suppose your laptop is already registered and you have used a phone as a guest. Disconnect the phone and open **My device → Link or create FortisNet account**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An existing account trial takes priority, even if it has expired. If all three places are occupied, review your registered devices first.
+Suppose your laptop is already registered and you have used a phone as a guest. Open **My device → Link or create FortisNet account**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Confirm with biometrics or the device screen lock. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An existing account trial takes priority, even if it has expired. If all three places are occupied, review your registered devices first.
 
 The browser approval records an authorized public key. The phone must still sign the transfer to move the guest profile and its eligible purchases. Cancelling the final dialog leaves the guest profile in place. If you approved the key in error, remove that authorization in the account portal. A web login alone cannot move a profile.
+
+When the destination account covers a current signed product grant for its full remaining lifetime, the service transfers the grant to the new session. The app keeps the installed credential. A shorter plan, expired coverage or insufficient capacity can interrupt the connection. Check the VPN indicator after linking.
+
+To approve from an existing device, open **Approve another device**. Enter the 12-character code from the new installation and confirm locally. The browser opens the matching passkey approval. Verify both codes. Approval still requires your account passkey.
+
+### Recovery before you create a personal account
+
+Choose **My device → Create recovery code**, verify locally and save the code in a password manager. It replaces the previous code. Anyone holding it can take over the profile. No code is sent by email. On a replacement device, choose **Recover account**, use the code to create a new passkey and approve the replacement device. Recovery invalidates the old sessions and retires product credentials. Existing coverage keeps its deadline. After linking, use the destination account's recovery settings.
+
+**Recent security activity** shows the latest 30 account events in local time, including approvals, registrations, recovery, trial activation and linking. No browsing destinations or packet contents are recorded in this history.
 
 ### How the app verifies the exit
 
@@ -44,7 +54,7 @@ The app checks the selected public IP and requests a unique challenge. The conne
 
 Run `flutter test --no-pub test/device_first_test.dart test/trial_receipt_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
 
-## Personal account flow
+## Personal account flow when the separate signup offer is enabled
 
 ```mermaid
 flowchart TD
@@ -85,7 +95,7 @@ flowchart TD
 
 1. Choose a country for weighted selection or expand it and choose a specific server. Use **Sign in** if you just want to manage the account.
 2. Review the disclosure, choose **Continue and sign in**, open FortisNet in the system browser and approve the code shown in your app. Return and choose **Finish sign-in**.
-3. For new accounts the trial is already running. Look under **My Account** for the server-provided expiry. Activate the device if prompted. Allow the operating system to add the VPN configuration when you are ready.
+3. Only the separate signup offer starts a trial at account creation. Look under **My Account** for the server-provided expiry. Activate the device if prompted. Allow the operating system to add the VPN configuration when you are ready.
 4. Wait for the app to verify the selected exit. If permission is denied, retry from the same account. A failed connection, reinstall or new device cannot reset or pause the clock.
 5. Sign in on your other devices with the same account. They share the expiry. The standard plan permits three simultaneous reservations. [Manage devices and payment history](account.md).
 

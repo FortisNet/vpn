@@ -77,6 +77,7 @@ void main() {
         'fortis.vpn.session.v1': 'guest',
       });
       final api = LinkAccount();
+      var approvals = 0;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
@@ -91,6 +92,7 @@ void main() {
       await tester.pumpWidget(
         AccountGate(
           client: api,
+          confirmOwner: (_) async => ++approvals == 2,
           directDistribution: true,
           child: const Text('Globe'),
         ),
@@ -111,6 +113,10 @@ void main() {
       expect(find.textContaining(LinkAccount.target), findsOneWidget);
       await tap('Cancel');
       expect(api.redeems, 0);
+      await tap('Review account link');
+      await tap('Link device');
+      expect(api.redeems, 0);
+      expect(find.text('Device verification cancelled.'), findsOneWidget);
       await tap('Review account link');
       await tap('Link device');
       expect(api.redeems, 1);

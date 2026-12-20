@@ -242,6 +242,10 @@ extension _View on _AccountGateState {
                           const Text('No devices registered.'),
                         for (final d in data.devices)
                           deviceRow(context, d, data.actions),
+                        TextButton(
+                          onPressed: busy ? null : () => run(showEvents),
+                          child: const Text('Recent security activity'),
+                        ),
                         if (!guest) ...management(data),
                         if (pushProvider != null &&
                             (data.pushChannels.contains(pushProvider) ||
@@ -590,7 +594,7 @@ extension _View on _AccountGateState {
         ]),
         details('Purchases and recovery', Icons.shield_outlined, [
           const Text(
-            'Access is linked to this installation. Keep your device keys. Removing the app or replacing your phone can prevent recovery. Link a passkey before changing devices.',
+            'Save a recovery code or link a passkey now. Losing this installation without either can permanently lock you out. After linking, use the recovery settings for your account.',
           ),
           const SizedBox(height: 8),
           const Text(
@@ -599,9 +603,13 @@ extension _View on _AccountGateState {
         ]),
         const SizedBox(height: 10),
         const Text(
-          'Already have an account? Disconnect, then link this device using your passkey. It will appear alongside your other devices. Your existing trial deadline takes priority. You can also create an account for recovery and sharing across up to three approved devices.',
+          'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Your existing trial deadline takes priority. You can also create an account for recovery and sharing across up to three approved devices.',
         ),
         if (pair == null) button('Link or create FortisNet account', requestQr),
+        TextButton(
+          onPressed: busy ? null : () => run(guestBackup),
+          child: const Text('Create recovery code'),
+        ),
         TextButton(
           onPressed: busy ? null : () => run(deleteGuest),
           child: const Text('Delete device profile'),
@@ -677,6 +685,10 @@ extension _View on _AccountGateState {
             ? 'Update payment method'
             : 'Manage FortisNet account',
       ),
+    ),
+    TextButton(
+      onPressed: busy ? null : () => run(approveOther),
+      child: const Text('Approve another device'),
     ),
     securityLink('Recovery settings', 'recovery-settings'),
     securityLink('Delete FortisNet account', 'delete-account'),

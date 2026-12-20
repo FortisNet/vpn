@@ -1,3 +1,5 @@
+import 'package:local_auth/local_auth.dart';
+
 import 'trial_receipt.dart';
 import 'device_registration.dart';
 
@@ -184,7 +186,9 @@ class AccountGate extends StatefulWidget {
       'FORTIS_DIRECT_DISTRIBUTION',
     ),
     this.openExternal,
+    this.confirmOwner,
   });
+  final Future<bool> Function(String)? confirmOwner;
   final Future<bool> Function(Uri)? openExternal;
   final AccountClient? client;
   final bool directDistribution;
@@ -714,7 +718,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       if (mounted && api.session == null) {
         final period = signupPeriod(result);
         setState(() {
-          offer = period;
+          offer = result['startsAt'] == 'account_creation' ? period : null;
           devicePeriod =
               directProduct &&
                   hybridIdentity &&
@@ -937,6 +941,173 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void cancelLink() => setState(() => pair = null);
+  Future<void> requireOwner(String reason) async {
+    final session = api.session;
+    bool approved = false;
+    try {
+      approved =
+          await (widget.confirmOwner?.call(reason) ??
+              LocalAuthentication().authenticate(
+                localizedReason: reason,
+                persistAcrossBackgrounding: true,
+              ));
+    } catch (_) {
+      throw const AccountFailure(
+        'Device verification unavailable. Enable a screen lock or biometrics and retry.',
+      );
+    }
+    if (!mounted || !approved || session == null || session != api.session) {
+      throw const AccountFailure('Device verification cancelled.');
+    }
+  }
+
+  Future<void> showEvents() async {
+    final session = api.session;
+    final history = await api.request('vpn/device/history');
+    final context = navigator.currentState?.overlay?.context;
+    if (context == null || !context.mounted || session != api.session) return;
+    const labels = {
+      'registered': 'Device registered',
+      'restored': 'Device access restored',
+      'backup': 'Recovery code generated',
+      'recovered': 'Account recovered',
+      'linked': 'Device linked',
+      'approved': 'Device approved',
+      'revoked': 'Approval removed',
+      'trial_started': 'Trial started',
+    };
+    final items = history['events'] as List;
+    await showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Recent security activity'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (items.isEmpty) const Text('No activity recorded yet.'),
+              for (final event in items)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(labels[event['kind']] ?? 'Security update'),
+                  subtitle: Text(
+                    DateTime.parse(event['at'])
+                        .toLocal()
+                        .toString()
+                        .split('.')
+                        .first,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> guestBackup() async {
+    if (!guest) return;
+    await requireOwner('Create a one-time VPN recovery code');
+    final challenge = (await api.request(
+      'vpn/device/backup-challenge',
+      {},
+    ))['challenge'];
+    final proof = await native.invokeMapMethod<String, String>(
+      'accountProof',
+      challenge,
+    );
+    if (proof == null) throw const AccountFailure('Device key unavailable.');
+    final code =
+        (await api.request('vpn/device/backup', {
+              'device': proof['device'],
+              'proof': proof['proof'],
+              'challenge': challenge,
+            }))['code']
+            as String;
+    final context = navigator.currentState?.overlay?.context;
+    if (context == null || !context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (d) => AlertDialog(
+        title: const Text('Save your recovery code'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Anyone with this code can take over your VPN profile. Save it in a password manager. It replaces the previous code and stops working when you link your device.',
+              ),
+              const SizedBox(height: 14),
+              SelectableText(code),
+              const SizedBox(height: 14),
+              const Text(
+                'If you lose this device, choose Recover account on the sign-in screen. Create a passkey and register the replacement. Recovery signs out the lost device.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> approveOther() async {
+    final context = navigator.currentState?.overlay?.context;
+    if (context == null || !context.mounted || guest) return;
+    String value = '';
+    final code = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Approve another device'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Only pair a device you control. Enter its 12-character code, then verify the matching code and approve with your passkey in the browser.',
+              ),
+              TextField(
+                maxLength: 12,
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (v) => value = v.trim().toUpperCase(),
+                decoration: const InputDecoration(labelText: 'Pairing code'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, value),
+            child: const Text('Review code'),
+          ),
+        ],
+      ),
+    );
+    if (code == null) return;
+    if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(code)) {
+      throw const AccountFailure('Enter the complete pairing code.');
+    }
+    await requireOwner('Review another VPN device');
+    await external(Uri.parse(delegationUrl(code)));
+  }
+
   Future<void> requestQr() async {
     final rng = Random.secure();
     final local = base64Url
@@ -991,7 +1162,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         builder: (d) => AlertDialog(
           title: const Text('Link this device?'),
           content: Text(
-            'Check the ID under Security in your browser. This moves this device and its VPN purchases to FortisNet account ${approved['target']}. Trials do not stack. Disconnect before linking.',
+            'Check the ID under Security in your browser. This moves this device and its VPN purchases to FortisNet account ${approved['target']}. Trials do not stack. If the destination has less coverage or no free slot, VPN access may stop.',
           ),
           actions: [
             TextButton(
@@ -1006,6 +1177,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         ),
       );
       if (link != true) return;
+      await requireOwner('Link this device and transfer VPN access');
       final signed = await native.invokeMapMethod<String, String>(
         'accountProof',
         approved['challenge'],
@@ -1024,7 +1196,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (response['service'] != 'vpn') {
       throw const AccountFailure('Unexpected service.');
     }
-    if (directProduct) {
+    if (directProduct && response['retained'] != true) {
       needsReissue = false;
       await storage.delete(key: _productMarker);
       productExpiry = 0;

@@ -82,6 +82,22 @@ void main() {
     expect(label(0), isNull);
     expect(label(8761), isNull);
     expect(signupPeriod({'freeDays': 7}), isNull);
+    expect(
+      signupPeriod({
+        'deviceFirst': true,
+        'startsAt': 'verified_exit',
+        'freeHours': 72,
+      }),
+      '3 days',
+    );
+    expect(
+      signupPeriod({
+        'deviceFirst': false,
+        'startsAt': 'verified_exit',
+        'freeHours': 72,
+      }),
+      isNull,
+    );
   });
   testWidgets(
     'account slides from right, resizes with the window and leaves globe mounted',

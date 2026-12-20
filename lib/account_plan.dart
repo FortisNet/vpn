@@ -148,7 +148,9 @@ class AccountPlan {
 
 String? signupPeriod(Map<String, dynamic> offer) {
   final h = offer['freeHours'];
-  if (offer['startsAt'] != 'account_creation' ||
+  if (!(offer['startsAt'] == 'account_creation' ||
+          (offer['startsAt'] == 'verified_exit' &&
+              offer['deviceFirst'] == true)) ||
       h is! int ||
       h < 1 ||
       h > 8760) {
