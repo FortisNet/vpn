@@ -59,6 +59,9 @@ class AccountPlan {
   final List<AccountDevice> devices;
 
   bool active(DateTime now) => expires?.isAfter(now) ?? false;
+  bool invalidatesProduct(AccountPlan? previous, DateTime now) =>
+      !active(now) || !local || (previous != null && !previous.active(now));
+
   int reserved(DateTime now) => devices.where((d) => d.reserved(now)).length;
   String? reminder(DateTime now) {
     if (paymentIssue) return billingLabel;

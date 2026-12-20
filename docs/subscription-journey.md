@@ -86,3 +86,13 @@ Keep launch gated until the following journeys pass on release builds. Record th
 | P1 | Validate quality | Measure physical battery drain, CPU and memory under idle and traffic workloads. Test accessibility, small screens, localization and redacted support log exports. |
 
 The [account deployment guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) covers rollout and legacy trials. Keep the signup offer off until the account service and gateway path are ready.
+
+### Access restored after a lapse
+
+A withdrawn JWT can still have a future expiry. When the account confirms
+a lapse or removal of the local device, the app marks the cached product
+as withdrawn in secure storage. A failed network request alone does not
+set this marker. Once coverage returns and the same device is still
+approved, the app requests a new device-bound proof. The old JWT stays
+withdrawn. The account drawer stays open to show the receipt. Starting
+a tunnel still requires a connection request.
