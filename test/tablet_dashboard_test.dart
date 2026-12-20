@@ -155,9 +155,6 @@ void main() {
         t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected!.id,
         other.id,
       );
-      expect(requests, isEmpty);
-      await t.tap(find.text('Connect').last);
-      await t.pumpAndSettle();
       expect(requests, [other.ip]);
       await t.enterText(find.byType(TextField), 'tokyo');
       await t.pumpAndSettle();

@@ -66,11 +66,11 @@ class _TabletDashboard extends StatefulWidget {
 class _TabletDashboardState extends State<_TabletDashboard> {
   final search = TextEditingController();
   final list = ScrollController();
+  final _city = CityScroll();
   final expanded = <String>{};
   String? selected;
   bool device = false, revealIp = false;
   static const muted = TextStyle(color: Palette.secondary);
-  static const heading = TextStyle(fontSize: 19, fontWeight: FontWeight.w700);
 
   @override
   void initState() {
@@ -115,7 +115,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
       search.clear();
       if (server != null) expanded.add(country(server));
     });
-    if (list.hasClients) list.jumpTo(0);
+    _city.reveal(p.id, list);
   }
 
   Widget group(String name, List<RegisteredNode> servers, String? current) {
@@ -168,13 +168,19 @@ class _TabletDashboardState extends State<_TabletDashboard> {
         s.canRecheck &&
         !widget.vpn.busy &&
         (!widget.vpn.active || widget.vpn.canSwitch(s, widget.servers));
+    void connect() {
+      setState(() => selected = s.id);
+      widget.connectNode(s);
+    }
+
     return Padding(
+      key: _city.keyFor(s.id),
       padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
       child: Material(
-        color: chosen ? const Color(0xff20434b) : Palette.sidebar,
+        color: chosen ? Palette.selectedNode : Palette.sidebar,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
-          onTap: () => setState(() => selected = s.id),
+          onTap: canStart ? connect : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             child: Row(
@@ -223,12 +229,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     minimumSize: const Size(88, 40),
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                   ),
-                  onPressed: canStart
-                      ? () {
-                          setState(() => selected = s.id);
-                          widget.connectNode(s);
-                        }
-                      : null,
+                  onPressed: canStart ? connect : null,
                   child: Text(
                     widget.vpn.active
                         ? (widget.vpn.gateway == s.ip
@@ -256,13 +257,12 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     final current = node?.id;
     final focus = node == null ? null : pin(node);
     final query = search.text.trim().toLowerCase();
-    final live = <String, List<RegisteredNode>>{};
-
-    for (final s in widget.servers) {
-      if ('${country(s)} ${s.location} ${s.ip}'.toLowerCase().contains(query)) {
-        (live[country(s)] ??= []).add(s);
-      }
-    }
+    final live = byCountry(
+      widget.servers.where(
+        (s) =>
+            '${country(s)} ${s.location} ${s.ip}'.toLowerCase().contains(query),
+      ),
+    );
     return Row(
       children: [
         Container(
@@ -439,7 +439,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('Network globe', style: heading),
+                const GlobeHeader(),
                 const SizedBox(height: 4),
                 const Text('vpn.fortisnet.io · Server directory', style: muted),
                 Expanded(

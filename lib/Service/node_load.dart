@@ -31,6 +31,12 @@ Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
   for (final n in nodes) {
     (groups[n.country] ??= []).add(n);
   }
+  for (final group in groups.values) {
+    group.sort((a, b) {
+      final city = a.city.toLowerCase().compareTo(b.city.toLowerCase());
+      return city != 0 ? city : a.id.compareTo(b.id);
+    });
+  }
   return groups;
 }
 

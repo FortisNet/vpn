@@ -85,6 +85,9 @@ class ConnectionHeader extends StatelessWidget {
                 ? Palette.surface
                 : const Color(0xff6947ed),
             foregroundColor: Colors.white,
+            side: action == 'Quick Connect'
+                ? const BorderSide(color: Colors.white54)
+                : null,
             minimumSize: const Size(double.infinity, 46),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),

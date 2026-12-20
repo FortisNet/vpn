@@ -18,6 +18,8 @@ import 'Service/directory.dart';
 import 'palette.dart';
 import 'Service/node_load.dart';
 import 'country_header.dart';
+import 'city_scroll.dart';
+import 'city_card.dart';
 import 'desktop_tray.dart';
 import 'Service/mac_tunnel.dart';
 
@@ -40,6 +42,11 @@ class DiscoveryDashboard extends StatefulWidget {
 
 class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     with WidgetsBindingObserver {
+  static const _searchBorder = OutlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(12)),
+    borderSide: BorderSide(color: Palette.line),
+  );
+
   final gate = DirectoryRefreshGate();
   bool foreground = true;
   Timer? expiry;
@@ -80,9 +87,22 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   DirectorySnapshot? snapshot;
   int? _activation;
+  VoidCallback? _unbindDirectory;
+
+  void _refreshDirectory() {
+    if (mounted) unawaited(load());
+  }
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    _unbindDirectory ??= AccountGate.bindDirectory(context, _refreshDirectory);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _unbindDirectory ??= AccountGate.bindDirectory(context, _refreshDirectory);
     if (hiddenAtWidth != MediaQuery.sizeOf(context).width) hiddenAtWidth = null;
     final version = AccountGate.activationVersion(context);
     if (_activation != null && _activation != version) {
@@ -97,7 +117,35 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   }
 
   final history = TrafficHistory();
+  final _search = TextEditingController();
+  final _list = ScrollController();
+  final _city = CityScroll();
   String search = '';
+
+  void _focusCity(VpnNode pin, List<RegisteredNode> nodes) {
+    final city =
+        nodes
+            .where(
+              (n) =>
+                  n.country == pin.country &&
+                  n.city.toLowerCase() == pin.city.toLowerCase(),
+            )
+            .toList()
+          ..sort((a, b) => a.id.compareTo(b.id));
+    if (city.isEmpty) return;
+    _update(() {
+      _search.clear();
+      search = '';
+      collapsed.remove(pin.country);
+      if (!active && !changing) {
+        selected =
+            leastBusy(city) ?? city.where((n) => n.canRecheck).firstOrNull;
+        failure = null;
+      }
+      _city.reveal(city.first.id, _list);
+    });
+  }
+
   Timer? refresh;
   void scheduleRefresh() {
     refresh?.cancel();
@@ -117,6 +165,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   String? message;
   bool busy = false;
+  bool _countryLookup = false;
   DateTime? updated;
   RegisteredNode? selected;
   Timer? polling;
@@ -298,6 +347,38 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     }
   }
 
+  Widget cityCard(RegisteredNode node) {
+    final connect = state == 'disconnected' && node.canRecheck;
+    final canSwitch =
+        state == 'connected' &&
+        node.canRecheck &&
+        gateway != node.ip &&
+        selected?.location == node.location;
+    return CityCard(
+      key: ValueKey(node.id),
+      node: node,
+      selected: selected?.id == node.id,
+      action: connect
+          ? 'Connect'
+          : canSwitch
+          ? (switching == node.ip ? 'Switching…' : 'Switch')
+          : null,
+      onTap: busy || changing || switching != null
+          ? null
+          : connect
+          ? () {
+              _update(() {
+                selected = node;
+                failure = null;
+              });
+              unawaited(change(true));
+            }
+          : canSwitch
+          ? () => switchTo(node)
+          : null,
+    );
+  }
+
   Future<void> connectCountry(String? country) async {
     if (!AccountGate.allowConnection(
       context,
@@ -419,6 +500,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   @override
   void dispose() {
+    _search.dispose();
+    _list.dispose();
+    _unbindDirectory?.call();
     warmup.cancel();
     refresh?.cancel();
     polling?.cancel();
@@ -437,7 +521,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   Future<void> fetchListing(bool afterDisconnect, String? country) async {
     final epoch = generation;
-    _update(() => busy = true);
+    _update(() {
+      busy = true;
+      _countryLookup = country != null;
+    });
     DirectorySnapshot? next;
     String? error;
     final elapsed = Stopwatch()..start();
@@ -587,6 +674,13 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     final data = snapshot;
     const muted = TextStyle(color: Palette.secondary);
     final nodes = data?.nodes ?? const <RegisteredNode>[];
+    final notice = AccountGate.notice(context);
+    final warnings = <String>{
+      ?failure,
+      ?message,
+      if (data != null && nodes.isEmpty && message == null)
+        'No nodes have checked in during the last 90 seconds.',
+    };
     final filtered = nodes.where(
       (n) =>
           '${n.country} ${n.location} ${n.ip}'.toLowerCase().contains(search),
@@ -648,94 +742,56 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         ? () => connectCountry(null)
                         : null,
                   ),
-                  if (failure != null || selected != null && !active && !quick)
+                  if (selected != null && !active && !quick)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        failure ?? 'Selected · ${selected!.city}',
-                        style: TextStyle(
-                          color: failure != null
-                              ? Palette.muted
-                              : Palette.accent,
+                        'Selected · ${selected!.city}',
+                        style: const TextStyle(
+                          color: Palette.accent,
                           fontSize: 12,
                         ),
                       ),
                     ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      if (context
-                              .findAncestorWidgetOfExactType<AccountGate>() !=
-                          null)
-                        const Expanded(
-                          child: Text(
-                            'Servers',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 21,
-                            ),
-                          ),
-                        )
-                      else ...[
-                        Image.asset(
-                          'assets/fortis_mark.png',
-                          width: 30,
-                          height: 30,
-                        ),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'Fortis VPN',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 21,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      TextButton.icon(
+                  if (context.findAncestorWidgetOfExactType<AccountGate>() ==
+                      null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
                         onPressed: busy || stopping ? null : load,
                         icon: const Icon(Icons.refresh, size: 18),
                         label: const Text('Refresh'),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
+                    ),
+                  const SizedBox(height: 16),
                   TextField(
+                    controller: _search,
                     onChanged: (v) =>
                         setState(() => search = v.trim().toLowerCase()),
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       isDense: true,
                       hintText: 'Search countries, cities or IP',
-                      prefixIcon: const Icon(Icons.search),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
+                      prefixIcon: Icon(Icons.search),
+                      enabledBorder: _searchBorder,
+                      focusedBorder: _searchBorder,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 10,
+                    child: Center(
+                      child: busy && !_countryLookup
+                          ? const LinearProgressIndicator(minHeight: 2)
+                          : null,
+                    ),
+                  ),
                   if (nodes.isNotEmpty && filtered.isEmpty)
                     const Text('No matching servers', style: muted),
                   Expanded(
                     child: ListView(
+                      controller: _list,
                       children: [
                         if (!details && state == 'connected')
                           TrafficChart(history, cpu),
-                        if (busy) const LinearProgressIndicator(minHeight: 2),
-                        if (message != null)
-                          Text(
-                            message!,
-                            style: const TextStyle(color: Palette.muted),
-                          ),
-                        if (data != null && data.nodes.isEmpty)
-                          const Text(
-                            'No nodes have checked in during the last 90 seconds.',
-                            style: muted,
-                          ),
                         for (final group in byCountry(filtered).entries) ...[
                           CountryHeader(
                             name: group.key,
@@ -761,124 +817,17 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                           ),
                           if (!collapsed.contains(group.key))
                             for (final n in group.value)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Material(
-                                  color: selected?.id == n.id
-                                      ? Palette.surface
-                                      : Palette.sidebar,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(9),
-                                    side: BorderSide(
-                                      color: selected?.id == n.id
-                                          ? Palette.accent
-                                          : Palette.line,
-                                    ),
-                                  ),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(9),
-                                    onTap: !n.canRecheck || active || changing
-                                        ? null
-                                        : () => _update(() {
-                                            selected = n;
-                                            failure = null;
-                                          }),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 6,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            Icons.location_on_outlined,
-                                            color: selected?.id == n.id
-                                                ? Palette.accent
-                                                : Palette.secondary,
-                                            size: 15,
-                                          ),
-                                          const SizedBox(width: 7),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  n.city,
-                                                  style: const TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                                Text(
-                                                  n.ip,
-                                                  style: const TextStyle(
-                                                    fontSize: 11,
-                                                    color: Palette.secondary,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          if (state == 'connected' &&
-                                              n.canRecheck &&
-                                              gateway != n.ip &&
-                                              selected?.location == n.location)
-                                            TextButton(
-                                              onPressed:
-                                                  switching != null ||
-                                                      busy ||
-                                                      changing
-                                                  ? null
-                                                  : () => switchTo(n),
-                                              child: Text(
-                                                switching == n.ip
-                                                    ? 'Switching…'
-                                                    : 'Switch',
-                                              ),
-                                            ),
-
-                                          Flexible(
-                                            child: FittedBox(
-                                              fit: BoxFit.scaleDown,
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.end,
-                                                children: [
-                                                  Text(
-                                                    n.vpnReady
-                                                        ? 'FortisWire'
-                                                        : n.saved
-                                                        ? 'Saved'
-                                                        : 'Discovery only',
-                                                    style: TextStyle(
-                                                      color: n.vpnReady
-                                                          ? Palette.accent
-                                                          : Palette.muted,
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                  Text(
-                                                    n.loadLabel,
-                                                    style: const TextStyle(
-                                                      color: Palette.secondary,
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                              CountryNodeRow(
+                                key: _city.keyFor(n.id),
+                                last: n == group.value.last,
+                                child: cityCard(n),
                               ),
                         ],
                       ],
                     ),
                   ),
+                  if (warnings.isNotEmpty || notice != null)
+                    _SidebarNotice(warnings: warnings, accountNotice: notice),
                 ],
               ),
             ),
@@ -900,14 +849,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (mapWidth >= minMap)
-                            const Text(
-                              'Network globe',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
+                          if (mapWidth >= minMap) const GlobeHeader(),
                           Expanded(
                             child: RepaintBoundary(
                               child: NetworkGlobe(
@@ -916,37 +858,12 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                                 selected: pins
                                     .where((p) => p.id == selected?.id)
                                     .firstOrNull,
-                                onSelect: (pin) {
-                                  final node = nodes.firstWhere(
-                                    (n) => n.id == pin.id,
-                                  );
-                                  if (active || changing || !node.canRecheck) {
-                                    return;
-                                  }
-                                  _update(() {
-                                    selected = node;
-                                    failure = null;
-                                    collapsed.remove(node.country);
-                                  });
-                                },
+                                onSelect: (pin) => _focusCity(pin, nodes),
                               ),
                             ),
                           ),
                           if (details && state == 'connected')
-                            TrafficChart(history, cpu)
-                          else if (details)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Palette.surface,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Text(
-                                'Connect routes Mac internet traffic and DNS through the selected node. This test gateway blocks IPv6. Disconnect to restore normal routing.',
-                                style: muted,
-                              ),
-                            ),
+                            TrafficChart(history, cpu),
                         ],
                       ),
                     ),
@@ -956,6 +873,69 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SidebarNotice extends StatelessWidget {
+  const _SidebarNotice({required this.warnings, required this.accountNotice});
+
+  final Set<String> warnings;
+  final String? accountNotice;
+
+  @override
+  Widget build(BuildContext context) {
+    const style = TextStyle(color: Palette.muted, fontSize: 12, height: 1.35);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        color: Palette.sidebar,
+        border: Border.all(color: Palette.line),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline, color: Palette.muted, size: 16),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .2,
+              ),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (warnings.isNotEmpty)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(warnings.join('\n'), style: style),
+                      ),
+                    if (accountNotice case final text?)
+                      TextButton(
+                        onPressed: () => AccountGate.showAccount(context),
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(
+                          text,
+                          style: style.copyWith(
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

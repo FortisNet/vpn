@@ -28,7 +28,7 @@ class _CountryHeaderState extends State<CountryHeader> {
   Widget build(BuildContext context) {
     final enabled = widget.onConnect != null;
     final highlighted = hover || focus;
-    return Row(
+    final header = Row(
       children: [
         Expanded(
           child: Semantics(
@@ -45,9 +45,7 @@ class _CountryHeaderState extends State<CountryHeader> {
                 key: ValueKey('country-background-${widget.name}'),
                 duration: const Duration(milliseconds: 120),
                 decoration: BoxDecoration(
-                  color: highlighted
-                      ? const Color(0xff30414d)
-                      : Colors.transparent,
+                  color: highlighted ? Palette.rowHover : Colors.transparent,
                   borderRadius: BorderRadius.circular(9),
                 ),
                 child: Material(
@@ -128,5 +126,37 @@ class _CountryHeaderState extends State<CountryHeader> {
           ),
       ],
     );
+
+    return DecoratedBox(
+      key: ValueKey('country-group-${widget.name}'),
+      decoration: BoxDecoration(
+        color: widget.expanded ? Palette.surface : Colors.transparent,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      child: header,
+    );
   }
+}
+
+/// Continue the header background on each lazy list item, rounding only
+/// the final row so offscreen servers do not need to be laid out together.
+class CountryNodeRow extends StatelessWidget {
+  const CountryNodeRow({super.key, required this.last, required this.child});
+
+  final bool last;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    margin: last ? const EdgeInsets.only(bottom: 6) : null,
+    decoration: BoxDecoration(
+      color: Palette.surface,
+      borderRadius: last
+          ? const BorderRadius.vertical(bottom: Radius.circular(14))
+          : null,
+    ),
+    padding: EdgeInsets.only(bottom: last ? 6 : 4),
+    child: child,
+  );
 }

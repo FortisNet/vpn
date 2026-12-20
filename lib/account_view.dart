@@ -9,9 +9,15 @@ String delegationUrl(String code) {
   }).replace(fragment: 'delegate=$code').toString();
 }
 
-enum _MenuDestination { account, logs }
+enum _MenuDestination { account, refresh, logs }
 
 extension _View on _AccountGateState {
+  String? get accountNotice => api.session == null
+      ? null
+      : stale
+      ? 'Account sync failed'
+      : reminder;
+
   Widget accountApp() => MaterialApp(
     navigatorKey: navigator,
     debugShowCheckedModeBanner: false,
@@ -66,10 +72,11 @@ extension _View on _AccountGateState {
                         position: PopupMenuPosition.under,
                         onSelected: (destination) => switch (destination) {
                           _MenuDestination.account => openAccount(),
+                          _MenuDestination.refresh => refreshDirectory?.call(),
                           _MenuDestination.logs => openLogs(),
                         },
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(
                             value: _MenuDestination.account,
                             child: Row(
                               children: [
@@ -79,7 +86,18 @@ extension _View on _AccountGateState {
                               ],
                             ),
                           ),
-                          PopupMenuItem(
+                          if (refreshDirectory != null)
+                            const PopupMenuItem(
+                              value: _MenuDestination.refresh,
+                              child: Row(
+                                children: [
+                                  Icon(Icons.refresh),
+                                  SizedBox(width: 12),
+                                  Text('Refresh'),
+                                ],
+                              ),
+                            ),
+                          const PopupMenuItem(
                             value: _MenuDestination.logs,
                             child: Row(
                               children: [
@@ -122,11 +140,11 @@ extension _View on _AccountGateState {
                   ),
                 ],
               ),
-            if (api.session != null && (stale || reminder != null))
+            if (refreshDirectory == null && accountNotice != null)
               TextButton(
                 onPressed: openAccount,
                 child: Text(
-                  stale ? 'Account sync failed' : reminder!,
+                  accountNotice!,
                   style: const TextStyle(color: Palette.muted),
                 ),
               ),
@@ -135,6 +153,7 @@ extension _View on _AccountGateState {
                 context: context,
                 removeTop: true,
                 child: _Privacy(
+                  notice: refreshDirectory == null ? null : accountNotice,
                   activationVersion: activationVersion,
                   signedOut: api.session == null,
                   hidden: hidden,
