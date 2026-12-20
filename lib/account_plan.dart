@@ -1,3 +1,5 @@
+import 'device_registration.dart';
+
 // A reservation is an authorization at the gateway, not a live presence signal.
 class AccountDevice {
   const AccountDevice(this.id, this.name, this.until, this.local);
@@ -65,6 +67,9 @@ class AccountPlan {
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
       billing = data['billing'] as String?,
       trial = data['trial'] as String?,
+      deviceProfile = data['deviceAccount'] == null
+          ? null
+          : DeviceProfile(data['deviceAccount']),
       notifications = StoreNotice.parse(data['notifications']).toList(),
       pushChannels = List<String>.from(data['pushChannels'] ?? const []),
       pushChannel = data['pushChannel'] as String?,
@@ -80,6 +85,7 @@ class AccountPlan {
           .map((d) => AccountDevice.parse(d))
           .toList();
   final String? id, trial, billing;
+  final DeviceProfile? deviceProfile;
   bool get paymentIssue => billing == 'grace' || billing == 'past_due';
   String? get billingLabel => switch (billing) {
     'grace' => 'Payment failed. Update your card before access ends.',

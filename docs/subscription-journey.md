@@ -1,8 +1,40 @@
 # Fortis VPN from installation to renewal
 
-You can browse the globe and server list before signing in. When the signup offer is available, your 3 free days start as soon as you create your FortisNet account. The clock runs for 72 hours, including time spent offline. No card is needed. You only pay if you choose a plan and approve the purchase.
+Browse servers without signing in. If **Try 3 days free · No sign-in** appears, choose it to register this installation. Your 72 hours start when FortisNet confirms the first working VPN exit. The optional personal account signup offer starts at account creation. Neither offer requires a card or renews automatically.
 
-## User flow
+## First connection without a personal account
+
+```mermaid
+flowchart TD
+    A[Select a location and press Connect] --> B[Read disclosure and start setup]
+    B --> C[Device signs a challenge and supplies eligibility evidence]
+    C --> D{Free setup available?}
+    D -->|Yes| E[Allow VPN permission and connect]
+    E --> F{Correct exit and server confirmation?}
+    F -->|No| G[Retry within the setup limits]
+    G --> E
+    F -->|Yes| H[Server records start and deadline once]
+    H --> I[My device shows trial progress]
+    D -->|No| J[Restore an eligible purchase or choose a plan]
+    I --> J
+    I --> K[Optional passkey link]
+    J --> K
+    K --> L[Approve QR pairing and confirm the destination on this device]
+    L --> M[Manage devices with your personal account]
+```
+
+1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. The service grants a short setup window to verify the exit. Three 15-minute windows are available. An unsuccessful connection consumes setup time only. Retry from **My device** if the window expires.
+2. Open **My device → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
+3. Expand **Registration details** for the platform, verification method and support identifiers. Keep those IDs private. FortisNet records a pseudonymous VPN profile. Your private signing key stays on the device.
+4. Under **Purchases and recovery**, review how to keep access. You can purchase through a supported store on this installation. Restore checks ownership. Browser checkout and sharing across devices require a personal account.
+5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account**. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. An existing trial history takes precedence and trials never stack. A new account created through linking keeps the original deadline.
+6. **Delete device profile** requires confirmation and a device signature. It removes access and history from the service. Local keys and a server-side trial claim hash remain. Cancel any recurring subscription separately in the store. Losing the device before linking may prevent recovery.
+
+### Local verification
+
+Run `flutter test --no-pub test/device_first_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
+
+## Personal account flow
 
 ```mermaid
 flowchart TD
@@ -39,7 +71,7 @@ flowchart TD
     T -->|Coverage ends| P
 ```
 
-## First connection
+## First connection with a personal account
 
 1. Choose a country for weighted selection or expand it and choose a specific server. Use **Sign in** if you just want to manage the account.
 2. Review the disclosure, choose **Continue and sign in**, open FortisNet in the system browser and approve the code shown in your app. Return and choose **Finish sign-in**.

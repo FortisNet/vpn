@@ -57,6 +57,19 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "io.fortisnet.vpn/integrity").setMethodCallHandler { call, result ->
+            val challenge = call.arguments as? String
+            if (call.method != "evidence" || challenge == null || !challenge.matches(Regex("[A-Za-z0-9_-]{43}"))) {
+                result.notImplemented()
+            } else {
+                val request = com.google.android.play.core.integrity.IntegrityTokenRequest.builder().setNonce(challenge).build()
+                com.google.android.play.core.integrity.IntegrityManagerFactory.create(applicationContext)
+                    .requestIntegrityToken(request).addOnCompleteListener {
+                        if (it.isSuccessful) result.success(it.result.token())
+                        else result.error("integrity", "Device verification unavailable", null)
+                    }
+            }
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger, "io.fortisnet.vpn/notifications").setMethodCallHandler { call, result ->
             if (call.method == "token") notificationToken(result, call.arguments == true)
             else result.notImplemented()

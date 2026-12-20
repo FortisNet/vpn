@@ -63,6 +63,7 @@ flutter {
     source = "../.."
 }
 dependencies {
+    implementation("com.google.android.play:integrity:1.6.0")
     implementation("com.google.firebase:firebase-messaging:25.1.3")
     implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")

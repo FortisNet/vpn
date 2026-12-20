@@ -1,5 +1,6 @@
 import Cocoa
 import UserNotifications
+import DeviceCheck
 import FlutterMacOS
 
 @main
@@ -23,6 +24,16 @@ class AppDelegate: FlutterAppDelegate {
     super.applicationDidFinishLaunching(notification)
     guard let controller = mainFlutterWindow?.contentViewController as? FlutterViewController else { return }
     let messenger = controller.engine.binaryMessenger
+    let integrity = FlutterMethodChannel(name: "io.fortisnet.vpn/integrity", binaryMessenger: messenger)
+    integrity.setMethodCallHandler { call, result in
+      guard call.method == "evidence", DCDevice.current.isSupported else {
+        result(FlutterError(code: "unavailable", message: "Device verification unavailable", details: nil))
+        return
+      }
+      DCDevice.current.generateToken { data, _ in
+        DispatchQueue.main.async { result(data?.base64EncodedString()) }
+      }
+    }
     let notifications = FlutterMethodChannel(name: "io.fortisnet.vpn/notifications", binaryMessenger: messenger)
     notifications.setMethodCallHandler { [weak self] call, result in
       guard call.method == "token", let self else { result(FlutterMethodNotImplemented); return }

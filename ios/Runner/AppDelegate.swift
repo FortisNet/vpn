@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import UserNotifications
+import DeviceCheck
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -13,6 +14,16 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let integrity = FlutterMethodChannel(name: "io.fortisnet.vpn/integrity", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    integrity.setMethodCallHandler { call, result in
+      guard call.method == "evidence", DCDevice.current.isSupported else {
+        result(FlutterError(code: "unavailable", message: "Device verification unavailable", details: nil))
+        return
+      }
+      DCDevice.current.generateToken { data, _ in
+        DispatchQueue.main.async { result(data?.base64EncodedString()) }
+      }
+    }
     let notifications = FlutterMethodChannel(name: "io.fortisnet.vpn/notifications", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     notifications.setMethodCallHandler { [weak self] call, result in
       guard call.method == "token", let self else { result(FlutterMethodNotImplemented); return }

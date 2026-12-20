@@ -1,3 +1,5 @@
+import 'device_registration.dart';
+
 import 'package:flutter/services.dart' show MethodChannel;
 
 import 'dart:math' show Random;
@@ -100,6 +102,9 @@ class AccountClient {
             'This device key was retired or belongs to another account.',
           'registration_limit' =>
             'Remove an unused device in your FortisNet account.',
+          'already_linked' =>
+            'This device belongs to a FortisNet account. Sign in to continue.',
+          'attestation_required' => 'Device verification is unavailable. Sign in to use an existing plan.',
           'trial_unavailable' =>
             'Free access is unavailable. Refresh your account.',
           'exit_required' =>
@@ -348,6 +353,18 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (prompting || context == null) return;
     prompting = true;
     final login = api.session == null;
+    if (login &&
+        directProduct &&
+        hybridIdentity &&
+        devicePeriod == null &&
+        widget.client == null) {
+      await checkOffer();
+    }
+    if (!mounted || !context.mounted) {
+      prompting = false;
+      return;
+    }
+    final quick = login && devicePeriod != null;
     if (!login && !stale && !active) {
       prompting = false;
       openAccount();
@@ -357,9 +374,17 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       final proceed = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
-          title: Text(login ? 'Sign in to connect' : 'Check VPN access'),
+          title: Text(
+            quick
+                ? 'Connect without signing in'
+                : login
+                ? 'Sign in to connect'
+                : 'Check VPN access',
+          ),
           content: Text(
-            login
+            quick
+                ? 'Eligible devices get $devicePeriod free from the first verified VPN connection. No automatic charge. FortisNet uses a device public key, platform integrity evidence, your IP and connection permissions to verify eligibility and route traffic. Allow VPN setup when prompted.'
+                : login
                 ? 'Sign in or create a FortisNet account. We will connect to your selected server once access is active.'
                 : stale
                 ? 'Refresh your account before connecting.'
@@ -372,15 +397,33 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
               onPressed: () => Navigator.pop(dialog, false),
               child: const Text('Cancel'),
             ),
+            if (quick)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(dialog, false);
+                  openAccount();
+                },
+                child: const Text('Existing plan'),
+              ),
             FilledButton(
               onPressed: () => Navigator.pop(dialog, true),
-              child: Text(login ? 'Sign in' : 'My Account'),
+              child: Text(
+                quick
+                    ? 'Connect'
+                    : login
+                    ? 'Sign in'
+                    : 'My Account',
+              ),
             ),
           ],
         ),
       );
       if (mounted && proceed == true) {
         openAccount();
+        if (quick) {
+          await WidgetsBinding.instance.endOfFrame;
+          await run(startDevice);
+        }
       } else {
         resumeConnection = null;
       }
@@ -495,6 +538,32 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       intentAge!.elapsed < const Duration(minutes: 10);
   bool confirming = false;
   String? offer;
+  String? devicePeriod;
+  bool get guest => plan?.deviceProfile != null;
+  static const integrity = MethodChannel('io.fortisnet.vpn/integrity');
+  Future<void> startDevice() async {
+    consent = true;
+    final session = await registerInstallation(
+      platform: Platform.operatingSystem,
+      request: (path, body) => api.request(path, body),
+      sign: (value) =>
+          native.invokeMapMethod<String, String>('accountProof', value),
+      bind: (device) => deviceBinding(storage, device),
+      attest: (challenge) => integrity
+          .invokeMethod<String>('evidence', challenge)
+          .timeout(const Duration(seconds: 30)),
+    );
+    await storage.write(key: _key, value: session);
+    await storage.delete(key: _productMarker);
+    api.session = session;
+    productExpiry = 0;
+    needsReissue = false;
+    pair = null;
+    offer = null;
+    await loadPlan();
+    if (!requested || !active) await refresh();
+  }
+
   static const welcomeKey = 'fortis.vpn.welcome.v1';
   Future<void> confirmTrial() async {
     if (plan?.trial != 'setup' ||
@@ -628,7 +697,21 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     try {
       final result = await AccountClient().request('vpn/offer');
       if (mounted && api.session == null) {
-        setState(() => offer = signupPeriod(result));
+        final period = signupPeriod(result);
+        setState(() {
+          offer = period;
+          devicePeriod =
+              directProduct &&
+                  hybridIdentity &&
+                  result['deviceFirst'] == true &&
+                  (result['devicePlatforms'] as List?)?.contains(
+                        Platform.operatingSystem,
+                      ) ==
+                      true &&
+                  result['deviceStartsAt'] == 'verified_exit'
+              ? period
+              : null;
+        });
       }
     } catch (_) {
       // Browsing and sign-in work when the offer endpoint is offline.
@@ -794,6 +877,51 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> deleteGuest() async {
+    final context = navigator.currentState?.overlay?.context;
+    if (context == null || !guest) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete this VPN profile?'),
+        content: const Text(
+          'This permanently removes your subscription access, payment history and registration from FortisNet. The trial cannot be restarted. Cancel recurring billing in your store first. Your local device keys stay on this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Keep profile'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Delete permanently'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final nonce = (await api.request(
+      'vpn/device/remove-challenge',
+      {},
+    ))['challenge'];
+    final signed = await native.invokeMapMethod<String, String>(
+      'accountProof',
+      nonce,
+    );
+    if (signed == null) throw const AccountFailure('Device key unavailable.');
+    await api.request('vpn/device/remove', {
+      'challenge': nonce,
+      'device': signed['device'],
+      'proof': signed['proof'],
+      'confirm': 'DELETE',
+    });
+    clearAccount();
+    await storage.delete(key: _key);
+    await storage.delete(key: _productMarker);
+    message = 'Device profile deleted.';
+  }
+
+  void cancelLink() => setState(() => pair = null);
   Future<void> requestQr() async {
     final rng = Random.secure();
     final local = base64Url
@@ -835,6 +963,41 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         'device': signed['device'],
         'signature': signed['proof'],
       });
+    }
+    if (guest) {
+      final approved = await api.request('vpn/device/link', {
+        'secret': payload['secret'],
+      });
+      final context = navigator.currentState?.overlay?.context;
+      if (context == null || !context.mounted) return;
+      final link = await showDialog<bool>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('Link this device?'),
+          content: Text(
+            'Check the ID under Security in your browser. This moves this device and its VPN purchases to FortisNet account ${approved['target']}. Trials do not stack. Disconnect before linking.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Link device'),
+            ),
+          ],
+        ),
+      );
+      if (link != true) return;
+      final signed = await native.invokeMapMethod<String, String>(
+        'accountProof',
+        approved['challenge'],
+      );
+      if (signed?['device'] != payload['device'] || signed?['proof'] == null) {
+        throw const AccountFailure('Check this device and retry.');
+      }
+      payload['linkSignature'] = signed!['proof'];
     }
     final response = await api.request('redeem', payload);
     if (response['pending'] == true) {
@@ -879,6 +1042,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       nonce,
     );
     if (proof == null) throw const AccountFailure('Device key unavailable.');
+    if (useProduct) proof.remove('installed');
     final result = await api.request('vpn/bind', {
       if (useProduct) 'product': 'vpn',
       if (useProduct && adaptiveSession) 'adaptive': true,
@@ -948,6 +1112,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void clearAccount() {
+    if (guest) pair = null;
     resumeConnection = null;
     api.session = null;
     needsReissue = false;
