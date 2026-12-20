@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1EE803FE9571DB67200AC01 /* FortisVPN.storekit in Resources */ = {isa = PBXBuildFile; fileRef = A1EE803FE9571DB67200AC02 /* FortisVPN.storekit */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		21F330B0EF9C93CD55B115D0 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 880B20CA71295458E326212E /* PacketTunnelProvider.swift */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -74,6 +75,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1EE803FE9571DB67200AC02 /* FortisVPN.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = FortisVPN.storekit; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		155E59AD2B03D798D4F15A8C /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 			isa = PBXGroup;
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				A1EE803FE9571DB67200AC02 /* FortisVPN.storekit */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -342,6 +345,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1EE803FE9571DB67200AC01 /* FortisVPN.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

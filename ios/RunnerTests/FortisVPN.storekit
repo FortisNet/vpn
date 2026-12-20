@@ -1,0 +1,57 @@
+{
+  "products": [],
+  "settings": {},
+  "subscriptionGroups": [
+    {
+      "id": "DF921734",
+      "localizations": [],
+      "name": "Fortis VPN local tests",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "displayPrice": "5.00",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "A9B03D10",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Simulator only",
+              "displayName": "Fortis VPN monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "io.fortisnet.vpn.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "monthly",
+          "subscriptionGroupID": "DF921734",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "displayPrice": "48.00",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "A9B03D11",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Simulator only",
+              "displayName": "Fortis VPN yearly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "io.fortisnet.vpn.yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "yearly",
+          "subscriptionGroupID": "DF921734",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 1,
+    "minor": 0
+  }
+}

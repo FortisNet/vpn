@@ -225,6 +225,19 @@ extension _View on _AccountGateState {
                         for (final d in data.devices)
                           deviceRow(context, d, data.actions),
                         ...management(data),
+                        if (data.notifications.isNotEmpty) ...[
+                          Text(
+                            'Recent store updates',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          for (final notice in data.notifications)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Text(
+                                '${notice.label}\nReceived ${date(context, notice.receivedAt)}',
+                              ),
+                            ),
+                        ],
                         ...paymentHistory(),
                       ],
                       OutlinedButton(
@@ -285,6 +298,7 @@ extension _View on _AccountGateState {
     ),
     if (pair == null) ...[
       button('Continue and sign in', signIn),
+      securityLink('Recover account', 'recover'),
       if (directProduct && _AccountGateState.hybridIdentity)
         button('Replace local SQIsign identity', resetIdentity),
     ] else ...[
@@ -358,7 +372,9 @@ extension _View on _AccountGateState {
         button('View plans on FortisNet', checkout),
       if (data.portalOnly && !data.webCheckout && !active && !data.eligible)
         const Text('Sign in with an account that has VPN access.'),
-      if (store && !data.portalOnly) ...[
+      if (store && !data.portalOnly && offers.isEmpty)
+        const Text('Subscriptions are currently unavailable in this store.'),
+      if (store && !data.portalOnly && offers.isNotEmpty) ...[
         const Text(
           'Fortis VPN · 3 simultaneous devices. Payment starts at purchase. Subscriptions renew automatically until cancelled in your store settings.',
         ),
@@ -366,6 +382,13 @@ extension _View on _AccountGateState {
           button(
             '${p.title} · ${p.price} / ${p.id.endsWith('yearly') ? 'year' : 'month'}',
             () async {
+              if (data.id == null ||
+                  plan?.id != data.id ||
+                  !offers.contains(p)) {
+                throw const AccountFailure(
+                  'Refresh your account before buying.',
+                );
+              }
               final started = await InAppPurchase.instance.buyNonConsumable(
                 purchaseParam: PurchaseParam(
                   productDetails: p,
@@ -419,6 +442,15 @@ extension _View on _AccountGateState {
     const SizedBox(height: 12),
   ];
 
+  Widget securityLink(String label, String fragment) => TextButton(
+    onPressed: busy
+        ? null
+        : () => run(
+            () => external(Uri.https(_host, '/').replace(fragment: fragment)),
+          ),
+    child: Text(label),
+  );
+
   List<Widget> management(AccountPlan data) => [
     for (final provider in data.sources)
       if (provider == 'apple' || provider == 'google')
@@ -448,6 +480,8 @@ extension _View on _AccountGateState {
             : 'Manage FortisNet account',
       ),
     ),
+    securityLink('Recovery settings', 'recovery-settings'),
+    securityLink('Delete FortisNet account', 'delete-account'),
   ];
 
   String date(BuildContext context, DateTime instant) {
@@ -480,6 +514,8 @@ extension _View on _AccountGateState {
       'bitcoin': 'Bitcoin',
       'apple': 'Apple',
       'google': 'Google Play',
+      'google_test': 'Google Play test',
+      'apple_test': 'Apple sandbox',
     };
     return panel([
       Text(

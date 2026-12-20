@@ -96,3 +96,76 @@ set this marker. Once coverage returns and the same device is still
 approved, the app requests a new device-bound proof. The old JWT stays
 withdrawn. The account drawer stays open to show the receipt. Starting
 a tunnel still requires a connection request.
+
+## Mobile store qualification
+
+Both stores use the application ID `io.fortisnet.vpn` and the products
+`io.fortisnet.vpn.monthly` and `io.fortisnet.vpn.yearly`. The free
+72-hour signup offer is an account subscription. It never starts a
+recurring store purchase. Before buying, review the first charge date
+in the store. A store subscription can overlap remaining free access.
+
+1. The app reads `storeProducts.apple` or `storeProducts.play` from
+   the authenticated plan. It queries the platform for the matching
+   products. Only the store supplies the localized price.
+2. The app sends the signed-in account UUID through the purchase
+   parameter. Apple returns it as the [app account token](https://developer.apple.com/documentation/storekit/product/purchaseoption/appaccounttoken(_:)).
+   Google returns the obfuscated account identifier. An identifier by
+   itself cannot authorize access.
+3. A purchased or restored event queues the signed Apple transaction or
+   Google purchase token in memory. An unrelated product, pending payment,
+   cancellation or empty receipt cannot unlock VPN access. Each distinct
+   receipt is processed independently. Do not copy receipts into logs.
+4. The account service verifies the provider response, environment, SKU,
+   owner, expiry and latest status. After the database commit the server
+   acknowledges Google. Flutter finishes the Apple transaction only after
+   successful verification. A failed delivery stays queued for retry.
+   Use **Restore purchases** with the original account after a restart.
+5. The app refreshes server coverage. Only a verified entitlement allows
+   device admission. For [Google replacements](https://developer.android.com/google/play/billing/security),
+   the account service retires the previous token once the replacement
+   is active. Replaying the old token cannot reinstate its coverage.
+
+### Evidence and remaining tests
+
+| Layer | Local check | Remaining gate |
+|---|---|---|
+| Flutter | `flutter test test/store_purchases_test.dart` checks product filtering, duplicate delivery, interrupted verification, retry and session changes | Signed store builds and a real restore on a second device |
+| iOS | Run RunnerTests on an iOS simulator. The StoreKit fixture is bundled only with RunnerTests. It exercises both periods, UUID propagation, renewal, expiry and refund. Fixture prices are examples | [Apple sandbox](https://developer.apple.com/documentation/storekit/testing-in-app-purchases-with-sandbox) transaction verification and Notifications V2 |
+| Android | Flutter tests check receipt delivery. Account tests exercise simulated Play responses | [Play license testing](https://developer.android.com/google/play/billing/test) with an internal-track build, pending payments, plan replacement and authenticated Pub/Sub delivery |
+| Account | Run `npm run build` and `npm test` in account-page. Disposable PostgreSQL tests cover ownership, grace, hold, withdrawal, stale notifications and acknowledgement retry | Provision an isolated verifier with genuine provider credentials and separate test storage |
+
+In the isolated environment, check each plan on a fresh account and an
+expired account. Verify one initial charge, the receipt, access through
+the intended gateway, restore, renewal, cancellation through the paid
+period, failed renewal, refund and eventual loss of access. Repeat with
+another FortisNet account and verify that it cannot claim the purchase.
+Use a fixture with no other active subscription when testing withdrawal.
+Keep the live portal and London credentials out of these tests.
+
+## Renewals, refunds and account recovery
+
+The store renews the purchase. The app can be closed. The account service
+verifies the callback and recalculates VPN access. In **My Account**, recent
+store updates show when the server received a renewal, refund, partial refund
+or refund reversal. Refresh manually or return to the app. While in the foreground
+the normal account sync runs every two minutes. These are in-app updates.
+There is no push notification or email delivery. An old payment refund can
+coexist with a valid newer plan. Use the access deadline to decide whether to connect.
+
+- **Recovery settings** opens FortisNet Account. Verify a passkey and save
+  the single-use recovery code offline. A new code replaces the previous one.
+- **Recover account** on the sign-in screen opens the browser. Enter the code
+  there and create a replacement passkey. Return to the app, sign in again
+  and approve the device. Other devices must also be reapproved. The original
+  trial and paid coverage are preserved. Generate a replacement recovery code.
+- **Delete FortisNet account** opens a confirmation section in the browser.
+  Check the account ID, cancel recurring billing first and save any receipts
+  you need. Deletion covers every FortisNet service. Type DELETE and verify
+  your passkey. Opening the link alone changes nothing. Account deletion
+  does not request a refund or cancel an Apple or Google subscription.
+
+Only the screen name travels in the browser fragment. The Flutter app never
+receives the recovery code. After a reset or deletion, an authenticated request
+with an old session returns 401. The app clears the account view on that
+response. A temporary network error keeps the last known state marked stale.

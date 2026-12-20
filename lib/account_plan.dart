@@ -22,12 +22,51 @@ class AccountDevice {
   }
 }
 
+class StoreNotice {
+  const StoreNotice(this.label, this.receivedAt);
+  final String label;
+  final DateTime receivedAt;
+
+  static Iterable<StoreNotice> parse(Object? input) sync* {
+    if (input is! List) return;
+    for (final item in input.take(10)) {
+      if (item case {
+        'store': final String store,
+        'kind': final String kind,
+        'receivedAt': final String date,
+      }) {
+        final received = DateTime.tryParse(date);
+        if (received == null ||
+            !const ['play', 'apple'].contains(store) ||
+            !const [
+              'renewed',
+              'refunded',
+              'partial_refund',
+              'refund_reversed',
+            ].contains(kind)) {
+          continue;
+        }
+        final name = store == 'play' ? 'Google Play' : 'App Store';
+        final description = switch (kind) {
+          'renewed' => 'VPN renewed',
+          'partial_refund' => 'Partial VPN refund',
+          'refund_reversed' => 'VPN refund reversed',
+          _ => 'VPN payment refunded',
+        };
+        yield StoreNotice('$name · $description', received);
+      }
+    }
+  }
+}
+
 class AccountPlan {
   AccountPlan.fromJson(Map<String, dynamic> data)
     : id = data['account'] as String?,
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
       billing = data['billing'] as String?,
       trial = data['trial'] as String?,
+      notifications = StoreNotice.parse(data['notifications']).toList(),
+      storeProducts = data['storeProducts'],
       webCheckout = data['webCheckout'] == true,
       london = data['londonTest'] == true,
       portalOnly = data['portalOnly'] == true,
@@ -48,6 +87,8 @@ class AccountPlan {
     'scheduled' => 'Your card subscription is scheduled.',
     _ => null,
   };
+  final List<StoreNotice> notifications;
+  final Object? storeProducts;
   final bool webCheckout;
   bool get free => trial == 'active' || trial == 'setup';
   bool get eligible => trial == 'eligible';
