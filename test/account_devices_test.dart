@@ -113,18 +113,25 @@ void main() {
       );
       await tester.pumpAndSettle();
       final globe = tester.element(find.text('Globe'));
+      expect(find.text('Logs'), findsNothing);
+      expect(find.text('My Account'), findsNothing);
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Logs'));
       await tester.pumpAndSettle();
       expect(find.text('Save logs'), findsOneWidget);
       await tester.tap(find.byTooltip('Close logs'));
       await tester.pumpAndSettle();
       expect(tester.element(find.text('Globe')), same(globe));
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('My Account'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 70));
       final drawer = find.byType(Drawer);
       expect(tester.getTopLeft(drawer).dx, greaterThan(600));
       await tester.pumpAndSettle();
+      expect(find.text('Hide public IP'), findsOneWidget);
       for (final (width, expected) in [
         (1200.0, 600.0),
         (640.0, 320.0),
@@ -206,6 +213,7 @@ void main() {
     }
 
     if (find.text('Globe').evaluate().isNotEmpty) {
+      await click(find.byTooltip('Account and logs'));
       await click(find.text('My Account'));
     }
     expect(find.text('This device'), findsOneWidget);

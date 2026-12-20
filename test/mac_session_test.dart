@@ -208,13 +208,18 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Fortis VPN'), findsOneWidget);
       expect(find.text(one.ip), findsOneWidget);
-      await t.tap(find.text('Settings'));
+      await t.tap(find.byTooltip('Account and logs'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('My Account'));
+      await t.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Continue and sign in'), findsOneWidget);
       await t.pumpAndSettle();
       await t.tap(find.text('Hide public IP'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Done'));
+      await t.tap(find.byTooltip('Close account'));
       await t.pumpAndSettle();
       expect(find.text('198.51.100.50'), findsNothing);
       await t.tap(find.text('Quick Connect'));

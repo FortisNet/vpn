@@ -4,7 +4,7 @@
 
 The account interface is enabled by default on Android, iOS and macOS. Use `--dart-define=FORTIS_ACCOUNT=false` only for standalone test harnesses. Supply the trusted public issuer using FORTISWIRE_ISSUER_SPKI on Android and iOS and the existing Issuer.spki resource on macOS. A build without a trusted issuer can check UI behavior only.
 
-1. Browse the public server directory. Choose **Sign in** in the top bar or press **Connect** and confirm the login prompt. Read the disclosure and continue. Open the account portal in the system browser. Approve only the code shown on your device within five minutes.
+1. Browse the public server directory. Choose **⚙ → My Account** in the top bar or press **Connect** and confirm the login prompt. Read the disclosure and continue. Open the account portal in the system browser. Approve only the code shown on your device within five minutes.
 2. Finish sign-in in the app. Use the same FortisNet account on every device. A VPN session is scoped to this service.
 3. New accounts start a 72-hour VPN trial at signup when offered. Check your expiry, purchase or restore access, or refresh your existing entitlement. Direct builds can open the account checkout.
 4. A pending Connect request can activate this device automatically. For manual setup activate the device while disconnected. The platform signs a one-use challenge with its VPN key. Only the public key and proof leave the device.

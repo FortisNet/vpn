@@ -9,6 +9,8 @@ String delegationUrl(String code) {
   }).replace(fragment: 'delegate=$code').toString();
 }
 
+enum _MenuDestination { account, logs }
+
 extension _View on _AccountGateState {
   Widget accountApp() => MaterialApp(
     navigatorKey: navigator,
@@ -43,10 +45,10 @@ extension _View on _AccountGateState {
                     children: [
                       Image.asset(
                         'assets/fortis_mark.png',
-                        width: 28,
-                        height: 28,
+                        width: 14,
+                        height: 14,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 4),
                       const Expanded(
                         child: Text(
                           'Fortis VPN',
@@ -54,56 +56,41 @@ extension _View on _AccountGateState {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            fontSize: 17,
+                            fontSize: 9,
                           ),
                         ),
                       ),
-                      if (MediaQuery.sizeOf(context).width > 640)
-                        TextButton.icon(
-                          onPressed: openLogs,
-                          icon: const Icon(Icons.receipt_long_outlined),
-                          label: const Text('Logs'),
-                        )
-                      else
-                        IconButton(
-                          onPressed: openLogs,
-                          icon: const Icon(Icons.receipt_long_outlined),
-                          tooltip: 'Logs',
-                        ),
-                      if (MediaQuery.sizeOf(context).width > 540)
-                        TextButton.icon(
-                          icon: const Icon(Icons.settings_outlined),
-                          onPressed: () => settings(context),
-                          label: const Text('Settings'),
-                        )
-                      else
-                        IconButton(
-                          icon: const Icon(Icons.settings_outlined),
-                          tooltip: 'Settings',
-                          onPressed: () => settings(context),
-                        ),
-                      if (MediaQuery.sizeOf(context).width < 340)
-                        IconButton(
-                          tooltip: api.session == null
-                              ? 'Sign in'
-                              : 'My Account',
-                          icon: const Icon(Icons.person_outline),
-                          onPressed: openAccount,
-                        )
-                      else
-                        TextButton.icon(
-                          icon: MediaQuery.sizeOf(context).width < 360
-                              ? null
-                              : const Icon(Icons.person_outline),
-                          label: Text(
-                            api.session == null
-                                ? 'Sign in'
-                                : guest
-                                ? 'My device'
-                                : 'My Account',
+                      PopupMenuButton<_MenuDestination>(
+                        tooltip: 'Account and logs',
+                        icon: const Icon(Icons.settings_outlined, size: 20),
+                        position: PopupMenuPosition.under,
+                        onSelected: (destination) => switch (destination) {
+                          _MenuDestination.account => openAccount(),
+                          _MenuDestination.logs => openLogs(),
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: _MenuDestination.account,
+                            child: Row(
+                              children: [
+                                Icon(Icons.person_outline),
+                                SizedBox(width: 12),
+                                Text('My Account'),
+                              ],
+                            ),
                           ),
-                          onPressed: openAccount,
-                        ),
+                          PopupMenuItem(
+                            value: _MenuDestination.logs,
+                            child: Row(
+                              children: [
+                                Icon(Icons.receipt_long_outlined),
+                                SizedBox(width: 12),
+                                Text('Logs'),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -207,6 +194,20 @@ extension _View on _AccountGateState {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 16),
+                    Text(
+                      'Settings',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Hide public IP'),
+                      subtitle: const Text(
+                        'Mask your address on the dashboard.',
+                      ),
+                      value: hidden,
+                      onChanged: busy ? null : setIpHidden,
+                    ),
+                    const Divider(height: 24, color: Palette.line),
                     if (stale)
                       const Text(
                         'Sync failed. Account details may be out of date.',

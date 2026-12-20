@@ -266,7 +266,7 @@ The executable must match /gateway inside the guest. The launcher checks for the
 
 ### Capture connection diagnostics
 
-Restart the native app after building. Open **Logs** in the top bar. Clear the history before reproducing a problem, close the drawer, and press **Connect** once. After the status settles, reopen **Logs** and choose **Save logs**. The view shows the newest events first. The exported UTF-8 file is chronological with UTC timestamps. Review it before sharing.
+Restart the native app after building. Choose **⚙ → Logs** in the top bar. The **Hide public IP** switch is under **⚙ → My Account → Settings**, even before sign-in. Clear the history before reproducing a problem, close the drawer, and press **Connect** once. After the status settles, reopen **Logs** and choose **Save logs**. The view shows the newest events first. The exported UTF-8 file is chronological with UTC timestamps. Review it before sharing.
 
 The app retains up to 500 events in memory. Request numbers pair starts with results. Account and directory requests include the method, sanitized route, HTTP status when available, and duration. The logger excludes request and response bodies, headers, query strings, IP addresses, credentials and user traffic. A successful directory response only confirms discovery. Check the tunnel state and exit verification separately.
 

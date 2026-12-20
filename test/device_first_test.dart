@@ -107,7 +107,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
       }
 
-      await tap('My device');
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
+      await tap('My Account');
       await tap('Link or create FortisNet account');
       await tap('Review account link');
       expect(find.textContaining(LinkAccount.target), findsOneWidget);
@@ -218,7 +220,9 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap('My device');
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
+      await tap('My Account');
       await tap('Trial timeline');
       expect(find.text('First verified connection'), findsOneWidget);
       await tap('Registration details');
