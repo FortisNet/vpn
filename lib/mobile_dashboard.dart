@@ -482,11 +482,11 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           if (!collapsed.contains(group.key))
             for (final s in group.value)
               Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.only(bottom: 4),
                 child: Material(
                   color: Palette.surface,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(9),
                     side: BorderSide(
                       color: s.id == selected ? Palette.accent : Palette.line,
                     ),
@@ -494,13 +494,15 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                   child: ListTile(
                     onTap: () => setState(() => selected = s.id),
                     selected: s.id == selected,
-                    leading: Text(
-                      directoryMarker(s)?.flag ?? '🌐',
-                      style: const TextStyle(fontSize: 23),
-                    ),
+                    dense: true,
+                    minVerticalPadding: 4,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
                     title: Text(
-                      s.location,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      s.city,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     subtitle: Text(
                       fresh ? '${s.ip} · ${s.loadLabel}' : s.ip,

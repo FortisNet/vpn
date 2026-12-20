@@ -38,57 +38,73 @@ class _CountryHeaderState extends State<CountryHeader> {
             value: widget.fresh ? countryLoad(widget.nodes) : 'CPU unavailable',
             excludeSemantics: true,
             onTap: widget.onConnect,
-            child: InkWell(
-              key: ValueKey('country-${widget.name}'),
-              onTap: widget.onConnect,
-              onHover: (v) => setState(() => hover = v),
-              onFocusChange: (v) => setState(() => focus = v),
-              hoverColor: const Color(0x1affffff),
-              focusColor: const Color(0x1affffff),
-              borderRadius: BorderRadius.circular(9),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 46),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        countryFlag(widget.name),
-                        style: const TextStyle(fontSize: 22, height: 1),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          widget.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w400,
-                            color: Palette.text,
-                          ),
+            child: MouseRegion(
+              onEnter: (_) => setState(() => hover = true),
+              onExit: (_) => setState(() => hover = false),
+              child: AnimatedContainer(
+                key: ValueKey('country-background-${widget.name}'),
+                duration: const Duration(milliseconds: 120),
+                decoration: BoxDecoration(
+                  color: highlighted
+                      ? const Color(0xff30414d)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: ValueKey('country-${widget.name}'),
+                    onTap: widget.onConnect,
+                    onFocusChange: (v) => setState(() => focus = v),
+                    hoverColor: Colors.transparent,
+                    focusColor: Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 46),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              countryFlag(widget.name),
+                              style: const TextStyle(fontSize: 22, height: 1),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                widget.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w400,
+                                  color: Palette.text,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (highlighted)
+                              const Text(
+                                'Connect',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Palette.text,
+                                ),
+                              )
+                            else if (enabled)
+                              const Icon(
+                                Icons.swap_horiz,
+                                size: 22,
+                                color: Palette.secondary,
+                              ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      if (highlighted)
-                        const Text(
-                          'Connect',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Palette.text,
-                          ),
-                        )
-                      else if (enabled)
-                        const Icon(
-                          Icons.swap_horiz,
-                          size: 22,
-                          color: Palette.secondary,
-                        ),
-                    ],
+                    ),
                   ),
                 ),
               ),

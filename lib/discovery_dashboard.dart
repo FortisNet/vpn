@@ -675,13 +675,13 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                           if (!collapsed.contains(group.key))
                             for (final n in group.value)
                               Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.only(bottom: 4),
                                 child: Material(
                                   color: selected?.id == n.id
                                       ? Palette.surface
                                       : Palette.sidebar,
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
+                                    borderRadius: BorderRadius.circular(9),
                                     side: BorderSide(
                                       color: selected?.id == n.id
                                           ? Palette.accent
@@ -689,7 +689,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                                     ),
                                   ),
                                   child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
+                                    borderRadius: BorderRadius.circular(9),
                                     onTap: !n.canRecheck || active || changing
                                         ? null
                                         : () => _update(() {
@@ -697,7 +697,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                                             failure = null;
                                           }),
                                     child: Padding(
-                                      padding: const EdgeInsets.all(12),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
                                       child: Row(
                                         children: [
                                           Icon(
@@ -705,22 +708,28 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                                             color: selected?.id == n.id
                                                 ? Palette.accent
                                                 : Palette.secondary,
-                                            size: 18,
+                                            size: 15,
                                           ),
-                                          const SizedBox(width: 9),
+                                          const SizedBox(width: 7),
                                           Expanded(
                                             child: Column(
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.start,
                                               children: [
                                                 Text(
-                                                  n.location,
+                                                  n.city,
                                                   style: const TextStyle(
-                                                    fontSize: 15,
+                                                    fontSize: 12,
                                                     fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
-                                                Text(n.ip, style: muted),
+                                                Text(
+                                                  n.ip,
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    color: Palette.secondary,
+                                                  ),
+                                                ),
                                               ],
                                             ),
                                           ),

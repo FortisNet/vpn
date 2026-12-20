@@ -3,6 +3,8 @@ import 'directory.dart';
 import 'preview_vpn_service.dart';
 
 extension NodeLoad on RegisteredNode {
+  String get city => location.split(',').first.trim();
+
   String get country {
     final parts = location.split(',');
     final region = parts.last.trim();
@@ -76,7 +78,7 @@ RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
 }
 
 VpnNode? directoryMarker(RegisteredNode s) {
-  final city = s.location.split(',').first.trim().toLowerCase();
+  final city = s.city.toLowerCase();
   final geo = previewLocations
       .where((p) => p.city.toLowerCase() == city && p.country == s.country)
       .firstOrNull;

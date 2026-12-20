@@ -553,6 +553,15 @@ void main() {
     );
     await t.pumpAndSettle();
     final button = find.byKey(const ValueKey('country-United Kingdom'));
+    final background = find.byKey(
+      const ValueKey('country-background-United Kingdom'),
+    );
+    Color? fill() =>
+        (t.widget<AnimatedContainer>(background).decoration as BoxDecoration)
+            .color;
+    expect(fill(), Colors.transparent);
+    expect(find.text('London'), findsWidgets);
+    expect(find.text('London, UK'), findsNothing);
     final arrows = find.descendant(
       of: button,
       matching: find.byIcon(Icons.swap_horiz),
@@ -565,6 +574,7 @@ void main() {
     await mouse.moveTo(t.getCenter(find.text('United Kingdom')));
     await t.pumpAndSettle();
     expect(find.text('Avg CPU 15%'), findsNothing);
+    expect(fill(), isNot(Colors.transparent));
     expect(arrows, findsNothing);
     expect(label, findsOneWidget);
     await mouse.moveTo(
@@ -572,6 +582,7 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(label, findsNothing);
+    expect(fill(), Colors.transparent);
     expect(arrows, findsOneWidget);
     await t.tap(find.text('United Kingdom'));
     await t.pumpAndSettle();

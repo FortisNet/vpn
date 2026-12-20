@@ -271,3 +271,9 @@ Restart the native app after building. Open **Logs** in the top bar. Clear the h
 The app retains up to 500 events in memory. Request numbers pair starts with results. Account and directory requests include the method, sanitized route, HTTP status when available, and duration. The logger excludes request and response bodies, headers, query strings, IP addresses, credentials and user traffic. A successful directory response only confirms discovery. Check the tunnel state and exit verification separately.
 
 On Apple platforms the packet tunnel runs in a separate process. It buffers up to 32 native request results for delivery on connection. When setup fails before that point, those individual results may be unavailable. On macOS 13 and iOS 16 or newer, the app can also retrieve a startup failure category from the OS. A lease failure occurs before the encrypted handshake. A handshake failure alone does not identify whether a firewall, gateway or client caused it. Clearing the view removes the app history. A new result from an in-flight native operation may still arrive.
+
+### macOS debug reload
+
+If VS Code reports that Flutter cannot create `main.dart.incremental.dill`, check the macOS Console for a matching `dartvm` file-write denial under the app's container. A denial means the running app never received the Dart update. Changing reload-on-save preferences or clearing the Flutter build cache will not resolve that permission failure.
+
+For a clean rebuild while disconnected, stop debugging with Shift+F5 and launch **Fortis VPN (macOS)** with F5. Closing the window keeps the tray app alive. Keep the sandbox and packet tunnel entitlements enabled.

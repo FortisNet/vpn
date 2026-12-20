@@ -45,14 +45,14 @@ void main() {
           const RegisteredNode('uk', 'London, UK', '192.0.2.1', 0, false),
       ]),
     );
-    expect(find.text('Tokyo, Japan'), findsOneWidget);
-    expect(find.text('London, UK'), findsOneWidget);
+    expect(find.text('Tokyo'), findsOneWidget);
+    expect(find.text('London'), findsOneWidget);
     expect(find.text('Discovery'), findsOneWidget);
     await t.pump(const Duration(seconds: 100));
     expect(calls, 1);
     await t.pump(const Duration(seconds: 200));
     await t.pumpAndSettle();
-    expect(find.text('Tokyo, Japan'), findsNothing);
+    expect(find.text('Tokyo'), findsNothing);
     expect(find.textContaining('No VPN servers'), findsOneWidget);
     expect(t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).nodes, isEmpty);
   });
@@ -70,7 +70,7 @@ void main() {
       });
       expect(find.text('Listed'), findsNWidgets(2));
       expect(find.text('Discovery'), findsNothing);
-      await t.tap(find.text('Tokyo, Japan'));
+      await t.tap(find.text('Tokyo'));
       await t.pumpAndSettle();
       expect(
         t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected!.id,
@@ -78,13 +78,13 @@ void main() {
       );
       await t.pump(const Duration(seconds: 4));
       await t.pumpAndSettle();
-      expect(find.text('London, UK'), findsOneWidget);
+      expect(find.text('London'), findsOneWidget);
       expect(find.text('Saved'), findsOneWidget);
       expect(find.text('Listed'), findsOneWidget);
       await t.tap(find.text('Refresh'));
       await t.pumpAndSettle();
       expect(find.textContaining('Restricted directory'), findsOneWidget);
-      expect(find.text('Tokyo, Japan'), findsOneWidget);
+      expect(find.text('Tokyo'), findsOneWidget);
       expect(find.text('Listed'), findsNothing);
     },
   );

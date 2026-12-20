@@ -169,14 +169,14 @@ class _TabletDashboardState extends State<_TabletDashboard> {
         !widget.vpn.busy &&
         (!widget.vpn.active || widget.vpn.canSwitch(s, widget.servers));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
       child: Material(
         color: chosen ? const Color(0xff20434b) : Palette.sidebar,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           onTap: () => setState(() => selected = s.id),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             child: Row(
               children: [
                 Expanded(
@@ -184,25 +184,32 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        s.location.split(',').first,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        s.ip,
+                        s.city,
                         style: const TextStyle(
-                          color: Palette.secondary,
                           fontSize: 12,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      if (widget.fresh)
-                        Text(
-                          s.loadLabel,
-                          style: const TextStyle(
-                            color: Palette.secondary,
-                            fontSize: 12,
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          Text(
+                            s.ip,
+                            style: const TextStyle(
+                              color: Palette.secondary,
+                              fontSize: 11,
+                            ),
                           ),
-                        ),
+                          if (widget.fresh)
+                            Text(
+                              s.loadLabel,
+                              style: const TextStyle(
+                                color: Palette.secondary,
+                                fontSize: 11,
+                              ),
+                            ),
+                        ],
+                      ),
                       if (!widget.fresh || !s.vpnReady)
                         Text(
                           widget.fresh && !s.saved ? 'Discovery only' : 'Saved',
