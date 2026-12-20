@@ -1,3 +1,5 @@
+import 'device_registration.dart';
+
 // A reservation is an authorization at the gateway, not a live presence signal.
 class AccountDevice {
   const AccountDevice(this.id, this.name, this.until, this.local);
@@ -65,7 +67,14 @@ class AccountPlan {
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
       billing = data['billing'] as String?,
       trial = data['trial'] as String?,
+      receiptRequired =
+          data['receiptRequired'] == true || data['deviceAccount'] != null,
+      deviceProfile = data['deviceAccount'] == null
+          ? null
+          : DeviceProfile(data['deviceAccount']),
       notifications = StoreNotice.parse(data['notifications']).toList(),
+      pushChannels = List<String>.from(data['pushChannels'] ?? const []),
+      pushChannel = data['pushChannel'] as String?,
       storeProducts = data['storeProducts'],
       webCheckout = data['webCheckout'] == true,
       london = data['londonTest'] == true,
@@ -78,6 +87,8 @@ class AccountPlan {
           .map((d) => AccountDevice.parse(d))
           .toList();
   final String? id, trial, billing;
+  final DeviceProfile? deviceProfile;
+  final bool receiptRequired;
   bool get paymentIssue => billing == 'grace' || billing == 'past_due';
   String? get billingLabel => switch (billing) {
     'grace' => 'Payment failed. Update your card before access ends.',
@@ -88,6 +99,8 @@ class AccountPlan {
     _ => null,
   };
   final List<StoreNotice> notifications;
+  final List<String> pushChannels;
+  final String? pushChannel;
   final Object? storeProducts;
   final bool webCheckout;
   bool get free => trial == 'active' || trial == 'setup';
@@ -135,7 +148,9 @@ class AccountPlan {
 
 String? signupPeriod(Map<String, dynamic> offer) {
   final h = offer['freeHours'];
-  if (offer['startsAt'] != 'account_creation' ||
+  if (!(offer['startsAt'] == 'account_creation' ||
+          (offer['startsAt'] == 'verified_exit' &&
+              offer['deviceFirst'] == true)) ||
       h is! int ||
       h < 1 ||
       h > 8760) {

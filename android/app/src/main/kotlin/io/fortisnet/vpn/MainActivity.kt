@@ -2,11 +2,11 @@ package io.fortisnet.vpn
 
 import android.content.Intent
 import android.net.VpnService
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var statusCallback: (() -> Unit)? = null
 
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
@@ -15,12 +15,65 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(engine)
     }
 
+    private var notificationRequest: MethodChannel.Result? = null
+
+    private fun notificationToken(result: MethodChannel.Result, prompt: Boolean) {
+        if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
+            result.error("configuration", "Push is not configured", null)
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (!prompt || notificationRequest != null) {
+                result.success(null)
+                return
+            }
+            notificationRequest = result
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4829)
+            return
+        }
+        if (!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) {
+            result.success(null)
+            return
+        }
+        com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener {
+            if (it.isSuccessful) result.success(it.result)
+            else result.error("token", "Push unavailable", null)
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, grants)
+        if (code == 4829) {
+            val result = notificationRequest ?: return
+            notificationRequest = null
+            notificationToken(result, false)
+        }
+    }
+
     private var waiting = false
     private var selectedGateway: String? = null
     private companion object { val updating = java.util.concurrent.atomic.AtomicBoolean() }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "io.fortisnet.vpn/integrity").setMethodCallHandler { call, result ->
+            val challenge = call.arguments as? String
+            if (call.method != "evidence" || challenge == null || !challenge.matches(Regex("[A-Za-z0-9_-]{43}"))) {
+                result.notImplemented()
+            } else {
+                val request = com.google.android.play.core.integrity.IntegrityTokenRequest.builder().setNonce(challenge).build()
+                com.google.android.play.core.integrity.IntegrityManagerFactory.create(applicationContext)
+                    .requestIntegrityToken(request).addOnCompleteListener {
+                        if (it.isSuccessful) result.success(it.result.token())
+                        else result.error("integrity", "Device verification unavailable", null)
+                    }
+            }
+        }
+        MethodChannel(engine.dartExecutor.binaryMessenger, "io.fortisnet.vpn/notifications").setMethodCallHandler { call, result ->
+            if (call.method == "token") notificationToken(result, call.arguments == true)
+            else result.notImplemented()
+        }
         Provisioning.initialize(applicationContext)
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "fortiswire/android")
         statusCallback = { channel.invokeMethod("statusChanged", null) }

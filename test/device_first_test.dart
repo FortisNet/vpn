@@ -1,0 +1,241 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:fortis_vpn/account.dart';
+import 'package:fortis_vpn/device_registration.dart';
+import 'package:material_ui/material_ui.dart';
+
+class DeviceAccount extends AccountClient {
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path != 'vpn') throw StateError(path);
+    return {
+      'account': '304cd155-d8de-44ea-90d1-f097ad232b04',
+      'trial': 'active',
+      'expires': '2035-04-04T12:00:00Z',
+      'devices': [
+        {'digest': 'a' * 64, 'label': 'iPhone', 'thisDevice': true},
+      ],
+      'deviceAccount': {
+        'platform': 'ios',
+        'assurance': 'local',
+        'registeredAt': '2035-04-01T11:59:00Z',
+        'hours': 72,
+        'attempts': 1,
+        'startedAt': '2035-04-01T12:00:00Z',
+        'trialUntil': '2035-04-04T12:00:00Z',
+      },
+    };
+  }
+}
+
+class LinkAccount extends DeviceAccount {
+  static const target = 'a671f387-3fc7-4e0b-b610-39e2450402e0';
+  int redeems = 0;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path == 'auth/delegate/request') {
+      return {'code': 'ABCDEF123456', 'secret': 's' * 43, 'service': 'vpn'};
+    }
+    if (path == 'vpn/device/link') {
+      return {'target': target, 'challenge': 'c' * 43};
+    }
+    if (path == 'redeem') {
+      expect(body?['linkSignature'], 'proof-${'c' * 43}');
+      expect(body?['signature'], 'proof-${'s' * 43}');
+      redeems++;
+      return {'service': 'vpn', 'session': 'new-session'};
+    }
+    final result = await super.request(path, body);
+    if (session == 'new-session') {
+      result.remove('deviceAccount');
+      result['account'] = target;
+      result['registrationLimit'] = 3;
+      (result['devices'] as List).add({
+        'digest': 'b' * 64,
+        'label': 'Laptop',
+        'thisDevice': false,
+      });
+    }
+    return result;
+  }
+}
+
+void main() {
+  testWidgets(
+    'guest reviews existing account and sees both devices after linking',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'guest',
+      });
+      final api = LinkAccount();
+      var approvals = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'device': 'd' * 124,
+          'proof': 'proof-${call.arguments}',
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        AccountGate(
+          client: api,
+          confirmOwner: (_) async => ++approvals == 2,
+          directDistribution: true,
+          child: const Text('Globe'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String text) async {
+        final item = find.text(text).first;
+        await tester.ensureVisible(item);
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(item);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await tap('My device');
+      await tap('Link or create FortisNet account');
+      await tap('Review account link');
+      expect(find.textContaining(LinkAccount.target), findsOneWidget);
+      await tap('Cancel');
+      expect(api.redeems, 0);
+      await tap('Review account link');
+      await tap('Link device');
+      expect(api.redeems, 0);
+      expect(find.text('Device verification cancelled.'), findsOneWidget);
+      await tap('Review account link');
+      await tap('Link device');
+      expect(api.redeems, 1);
+      expect(find.text('Devices · 2 / 3'), findsOneWidget);
+      expect(find.textContaining('Device linked.'), findsOneWidget);
+      expect(find.text('Delete device profile'), findsNothing);
+    },
+  );
+
+  test(
+    'enrollment sends only public proof, binding and nonce-bound evidence',
+    () async {
+      final key = 'a' * 124;
+      final calls = <String>[];
+      final session = await registerInstallation(
+        platform: 'android',
+        sign: (value) async => {
+          'device': key,
+          'proof': value,
+          'installed': 'existing secret',
+        },
+        bind: (_) async => 'binding',
+        attest: (c) async => 'evidence-$c',
+        request: (path, body) async {
+          calls.add(path);
+          expect(body.containsKey('installed'), false);
+          if (path.endsWith('begin')) {
+            return {'challenge': 'c' * 43, 'attestation': 'attested'};
+          }
+          expect(body['evidence'], 'evidence-${'c' * 43}');
+          expect(body['proof'], body['challenge']);
+          return {'session': 's' * 43, 'service': 'vpn'};
+        },
+      );
+      expect(session, 's' * 43);
+      expect(calls, ['vpn/device/begin', 'vpn/device/finish']);
+    },
+  );
+  test('missing evidence and swapped keys stop registration', () async {
+    for (final changed in [true, false]) {
+      var n = 0;
+      await expectLater(
+        registerInstallation(
+          platform: 'ios',
+          sign: (_) async => {
+            'device': (changed && n++ > 0 ? 'b' : 'a') * 124,
+            'proof': 'proof',
+          },
+          bind: (_) async => 'binding',
+          attest: (_) async => null,
+          request: (path, body) async {
+            expect(path, 'vpn/device/begin');
+            return {'challenge': 'x' * 43, 'attestation': 'attested'};
+          },
+        ),
+        throwsFormatException,
+      );
+    }
+  });
+  test('only a verified exit starts the duration, including while offline', () {
+    final data = {
+      'registeredAt': '2026-01-01T00:00:00Z',
+      'platform': 'android',
+      'hours': 72,
+      'assurance': 'attested',
+    };
+    final now = DateTime.utc(2026, 1, 2);
+    expect(DeviceProfile(data).timeLeft(now), 'Trial has not started');
+    final active = DeviceProfile({
+      ...data,
+      'trialUntil': '2026-01-05T00:00:00Z',
+    });
+    expect(active.timeLeft(now), '72h 0m left');
+    expect(active.timeLeft(now.add(const Duration(hours: 72))), 'Trial ended');
+  });
+  testWidgets(
+    'small phone shows setup, privacy and recovery without a login wall',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'guest',
+      });
+      await tester.pumpWidget(
+        AccountGate(
+          client: DeviceAccount(),
+          directDistribution: true,
+          child: const Text('Globe'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String text) async {
+        final item = find.text(text).first;
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('My device');
+      await tap('Trial timeline');
+      expect(find.text('First verified connection'), findsOneWidget);
+      await tap('Registration details');
+      expect(find.textContaining('Local test'), findsOneWidget);
+      await tap('Purchases and recovery');
+      expect(find.text('Link or create FortisNet account'), findsOneWidget);
+      expect(find.text('Manage FortisNet account'), findsNothing);
+      final remove = find.text('Delete device profile');
+      await tester.ensureVisible(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(remove);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('Keep profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Globe'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
