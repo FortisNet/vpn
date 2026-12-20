@@ -359,8 +359,10 @@ extension _View on _AccountGateState {
             semanticsLabel: 'Scan to approve this device',
           ),
         ),
-        const Text(
-          'Scan with your other device. Compare both codes and approve with your FortisNet passkey within five minutes.',
+        Text(
+          guest
+              ? 'Open the link here or scan it on another device. Sign in to your existing FortisNet account, compare the codes and approve with your passkey within five minutes. Return here to review the account before linking.'
+              : 'Scan with your other device. Compare both codes and approve with your FortisNet passkey within five minutes.',
         ),
       ] else ...[
         const Text(
@@ -370,7 +372,7 @@ extension _View on _AccountGateState {
         button('Show QR code instead', requestQr),
       ],
       button(guest ? 'Review account link' : 'Finish sign-in', redeem),
-      button('New code', signIn),
+      button('New code', guest ? requestQr : signIn),
     ],
   ];
 
@@ -536,6 +538,10 @@ extension _View on _AccountGateState {
           const Text(
             'No free trial is available for this installation. Restore a purchase or link a subscription.',
           ),
+        if (data.trial == 'setup' && verificationDelayed)
+          const Text(
+            'Waiting for gateway confirmation. Refresh your plan or reconnect to retry. Check the start time before leaving the app.',
+          ),
         details('Trial timeline', Icons.schedule_outlined, [
           row('Device registered', timestamp(profile.registered)),
           if (profile.attempts != null)
@@ -554,7 +560,7 @@ extension _View on _AccountGateState {
           ),
           if (data.trial == 'setup')
             const Text(
-              'Keep the app open until the first connection is verified. If no start time appears, refresh, then reconnect before the setup deadline. Changing servers never restarts the clock.',
+              'The gateway signs a one-time challenge. FortisNet checks the signature, device permission and exit IP. Keep the app open until the first connection is verified. If no start time appears, refresh, then reconnect before the setup deadline. Changing servers never restarts the clock.',
             ),
         ]),
         details('Registration details', Icons.devices_outlined, [
@@ -593,7 +599,7 @@ extension _View on _AccountGateState {
         ]),
         const SizedBox(height: 10),
         const Text(
-          'Optional · Protect access with a passkey and share your VPN plan across up to three approved devices.',
+          'Already have an account? Disconnect, then link this device using your passkey. It will appear alongside your other devices. Your existing trial deadline takes priority. You can also create an account for recovery and sharing across up to three approved devices.',
         ),
         if (pair == null) button('Link or create FortisNet account', requestQr),
         TextButton(

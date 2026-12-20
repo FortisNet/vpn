@@ -67,6 +67,8 @@ class AccountPlan {
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
       billing = data['billing'] as String?,
       trial = data['trial'] as String?,
+      receiptRequired =
+          data['receiptRequired'] == true || data['deviceAccount'] != null,
       deviceProfile = data['deviceAccount'] == null
           ? null
           : DeviceProfile(data['deviceAccount']),
@@ -86,6 +88,7 @@ class AccountPlan {
           .toList();
   final String? id, trial, billing;
   final DeviceProfile? deviceProfile;
+  final bool receiptRequired;
   bool get paymentIssue => billing == 'grace' || billing == 'past_due';
   String? get billingLabel => switch (billing) {
     'grace' => 'Payment failed. Update your card before access ends.',

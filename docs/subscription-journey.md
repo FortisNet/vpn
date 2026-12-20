@@ -30,9 +30,19 @@ flowchart TD
 5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account**. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. An existing trial history takes precedence and trials never stack. A new account created through linking keeps the original deadline.
 6. **Delete device profile** requires confirmation and a device signature. It removes access and history from the service. Local keys and a server-side trial claim hash remain. Cancel any recurring subscription separately in the store. Losing the device before linking may prevent recovery.
 
+### Adding this installation to an existing account
+
+Suppose your laptop is already registered and you have used a phone as a guest. Disconnect the phone and open **My device → Link or create FortisNet account**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An existing account trial takes priority, even if it has expired. If all three places are occupied, review your registered devices first.
+
+The browser approval records an authorized public key. The phone must still sign the transfer to move the guest profile and its eligible purchases. Cancelling the final dialog leaves the guest profile in place. If you approved the key in error, remove that authorization in the account portal. A web login alone cannot move a profile.
+
+### How the app verifies the exit
+
+The app checks the selected public IP and requests a unique challenge. The connected gateway signs that challenge and its active access grant inside the tunnel. The account server checks both before starting the timer. The server can reject a late receipt after switching gateways. Refresh the plan and reconnect if the start time is missing. This step is needed only during setup.
+
 ### Local verification
 
-Run `flutter test --no-pub test/device_first_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
+Run `flutter test --no-pub test/device_first_test.dart test/trial_receipt_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
 
 ## Personal account flow
 

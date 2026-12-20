@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fortis_vpn/account.dart';
@@ -31,7 +34,92 @@ class DeviceAccount extends AccountClient {
   }
 }
 
+class LinkAccount extends DeviceAccount {
+  static const target = 'a671f387-3fc7-4e0b-b610-39e2450402e0';
+  int redeems = 0;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path == 'auth/delegate/request') {
+      return {'code': 'ABCDEF123456', 'secret': 's' * 43, 'service': 'vpn'};
+    }
+    if (path == 'vpn/device/link') {
+      return {'target': target, 'challenge': 'c' * 43};
+    }
+    if (path == 'redeem') {
+      expect(body?['linkSignature'], 'proof-${'c' * 43}');
+      expect(body?['signature'], 'proof-${'s' * 43}');
+      redeems++;
+      return {'service': 'vpn', 'session': 'new-session'};
+    }
+    final result = await super.request(path, body);
+    if (session == 'new-session') {
+      result.remove('deviceAccount');
+      result['account'] = target;
+      result['registrationLimit'] = 3;
+      (result['devices'] as List).add({
+        'digest': 'b' * 64,
+        'label': 'Laptop',
+        'thisDevice': false,
+      });
+    }
+    return result;
+  }
+}
+
 void main() {
+  testWidgets(
+    'guest reviews existing account and sees both devices after linking',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'guest',
+      });
+      final api = LinkAccount();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'device': 'd' * 124,
+          'proof': 'proof-${call.arguments}',
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        AccountGate(
+          client: api,
+          directDistribution: true,
+          child: const Text('Globe'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String text) async {
+        final item = find.text(text).first;
+        await tester.ensureVisible(item);
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(item);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await tap('My device');
+      await tap('Link or create FortisNet account');
+      await tap('Review account link');
+      expect(find.textContaining(LinkAccount.target), findsOneWidget);
+      await tap('Cancel');
+      expect(api.redeems, 0);
+      await tap('Review account link');
+      await tap('Link device');
+      expect(api.redeems, 1);
+      expect(find.text('Devices · 2 / 3'), findsOneWidget);
+      expect(find.textContaining('Device linked.'), findsOneWidget);
+      expect(find.text('Delete device profile'), findsNothing);
+    },
+  );
+
   test(
     'enrollment sends only public proof, binding and nonce-bound evidence',
     () async {

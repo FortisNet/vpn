@@ -1,3 +1,4 @@
+import 'trial_receipt.dart';
 import 'device_registration.dart';
 
 import 'package:flutter/services.dart' show MethodChannel;
@@ -537,6 +538,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       resumeConnection != null &&
       intentAge!.elapsed < const Duration(minutes: 10);
   bool confirming = false;
+  bool verificationDelayed = false;
   String? offer;
   String? devicePeriod;
   bool get guest => plan?.deviceProfile != null;
@@ -575,10 +577,23 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     confirming = true;
     final session = api.session;
     try {
-      await api.request('vpn/trial/confirm', {});
-      if (mounted && session == api.session) sync();
+      final body = <String, dynamic>{};
+      if (plan!.receiptRequired) {
+        final challenge = await api.request('vpn/trial/challenge', {});
+        if (!mounted || session != api.session || !foreground) return;
+        body['receipt'] = await gatewayReceipt(challenge['nonce'] as String);
+      }
+      if (!mounted || session != api.session || !foreground) return;
+      await api.request('vpn/trial/confirm', body);
+      if (mounted && session == api.session) {
+        setState(() => verificationDelayed = false);
+        sync();
+      }
     } catch (_) {
-      // A matching exit will be checked again on the next verification.
+      if (mounted && session == api.session) {
+        setState(() => verificationDelayed = true);
+        sync(); // A response may have been lost after the server committed.
+      }
     } finally {
       confirming = false;
     }
@@ -952,6 +967,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   Future<void> redeem() async {
+    final linking = guest;
     final payload = <String, dynamic>{'secret': pair!['secret']};
     if (pair!['qr'] == true) {
       final signed = await native.invokeMapMethod<String, String>(
@@ -1018,6 +1034,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     offer = null;
     pair = null;
     await refresh();
+    if (linking && !guest) message = 'Device linked. You can now manage it alongside your other devices in your FortisNet account.';
   }
 
   Future<void> activateDevice({bool trial = false}) async {

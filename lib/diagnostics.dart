@@ -41,6 +41,7 @@ class Diagnostics extends ChangeNotifier {
           'vpn/bind',
           'vpn/offer',
           'vpn/checkout',
+          'vpn/trial/challenge',
           'vpn/trial/confirm',
           'auth/logout',
           'auth/delegate/request',
