@@ -58,9 +58,14 @@ String countryLoad(List<RegisteredNode> nodes) {
   return 'Avg CPU ${avg.round()}%$coverage';
 }
 
-RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
+RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, [String? country]) {
   final ready = nodes
-      .where((n) => n.country == country && n.vpnReady && n.age < n.lifetime)
+      .where(
+        (n) =>
+            (country == null || n.country == country) &&
+            n.vpnReady &&
+            n.age < n.lifetime,
+      )
       .toList();
   // A sole endpoint needs no load comparison. Unknown is never treated as zero.
   if (ready.length == 1) return ready.single;

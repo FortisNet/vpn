@@ -1,0 +1,102 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'copyable_value.dart';
+import 'palette.dart';
+
+class ConnectionHeader extends StatelessWidget {
+  const ConnectionHeader({
+    super.key,
+    required this.status,
+    required this.verified,
+    required this.disconnected,
+    required this.publicIp,
+    required this.hideIp,
+    required this.expanded,
+    required this.onToggle,
+    required this.action,
+    required this.onPressed,
+  });
+
+  final String status, action;
+  final bool verified, disconnected, hideIp, expanded;
+  final String? publicIp;
+  final VoidCallback onToggle;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = verified
+        ? Palette.accent
+        : disconnected
+        ? const Color(0xffff627c)
+        : Palette.muted;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                disconnected ? 'You are not protected' : status,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 20,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: expanded ? 'Hide globe' : 'Show globe',
+              onPressed: onToggle,
+              style: IconButton.styleFrom(
+                backgroundColor: Palette.surface,
+                foregroundColor: Palette.text,
+              ),
+              icon: Icon(expanded ? Icons.chevron_left : Icons.chevron_right),
+            ),
+          ],
+        ),
+        SizedBox(
+          height: 40,
+          child: Row(
+            children: [
+              const Text('IP: ', style: TextStyle(fontSize: 15)),
+              if (hideIp)
+                const Text('••••••••')
+              else
+                Flexible(
+                  child: CopyableValue(
+                    publicIp,
+                    label: 'public IP',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        FilledButton(
+          onPressed: onPressed,
+          style: FilledButton.styleFrom(
+            backgroundColor: verified
+                ? Palette.surface
+                : const Color(0xff6947ed),
+            foregroundColor: Colors.white,
+            minimumSize: const Size(double.infinity, 46),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          child: Text(action),
+        ),
+      ],
+    );
+  }
+}

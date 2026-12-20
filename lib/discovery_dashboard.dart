@@ -6,7 +6,11 @@ import 'dart:io' show HttpException, SocketException;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'copyable_value.dart';
+import 'connection_header.dart';
+
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException;
+
 import 'traffic_chart.dart';
 import 'network_globe.dart';
 import 'Service/vpn_service.dart';
@@ -119,6 +123,17 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   String? gateway;
   String? failure;
   final collapsed = <String>{};
+  bool globeOpen = false;
+  Future<void> setGlobe(bool show) async {
+    if (globeOpen != show) setState(() => globeOpen = show);
+    try {
+      await const MethodChannel('io.fortisnet.vpn/window')
+          .invokeMethod<void>('globe', show);
+    } on MissingPluginException {
+      // In widget tests the Flutter view has a fixed size.
+    }
+  }
+
   bool changing = false;
   bool querying = false;
   int generation = 0;
@@ -276,7 +291,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     }
   }
 
-  Future<void> connectCountry(String country) async {
+  Future<void> connectCountry(String? country) async {
     if (!AccountGate.allowConnection(
       context,
       resume: () async {
@@ -300,7 +315,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     _update(() {
       selected = best;
       failure = best == null
-          ? 'No current CPU samples for $country. Select a server directly.'
+          ? country == null
+                ? 'No current server measurements. Select a server directly.'
+                : 'No current CPU samples for $country. Select a server directly.'
           : null;
     });
     if (best != null) await change(true);
@@ -378,6 +395,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   @override
   void initState() {
     super.initState();
+    unawaited(setGlobe(false));
     WidgetsBinding.instance.addObserver(this);
     if (widget.fetch == fetchDirectory) unawaited(restore());
     unawaited(widget.tray?.start((_) => change(!active)));
@@ -566,17 +584,69 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       (n) =>
           '${n.country} ${n.location} ${n.ip}'.toLowerCase().contains(search),
     );
-    final pins = nodes.map(directoryMarker).whereType<VpnNode>().toList();
+    final wide = globeOpen && MediaQuery.sizeOf(context).width >= 720;
+    final pins = wide
+        ? nodes.map(directoryMarker).whereType<VpnNode>().toList()
+        : const <VpnNode>[];
+    final ready =
+        state == 'disconnected' &&
+        !busy &&
+        (nodes.any((n) => n.canRecheck) ||
+            (data?.profileUnavailable == true &&
+                context.findAncestorWidgetOfExactType<AccountGate>() != null));
+    final quick = selected == null || nodes.length == 1;
+    final ip = data?.clientIp;
     return Scaffold(
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
             SizedBox(
-              width: 354,
+              width: wide ? 354 : MediaQuery.sizeOf(context).width - 32,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  ConnectionHeader(
+                    status: label,
+                    verified: verified,
+                    disconnected: state == 'disconnected',
+                    publicIp: ip == '' ? null : ip,
+                    hideIp: AccountGate.hideIp(context),
+                    expanded: globeOpen,
+                    onToggle: () => setGlobe(!globeOpen),
+                    action: changing
+                        ? 'Please wait…'
+                        : stopping
+                        ? 'Disconnecting…'
+                        : active
+                        ? 'Disconnect'
+                        : quick
+                        ? 'Quick Connect'
+                        : 'Connect',
+                    onPressed: changing || stopping
+                        ? null
+                        : active
+                        ? () => change(false)
+                        : canConnect
+                        ? () => change(true)
+                        : ready && selected == null
+                        ? () => connectCountry(null)
+                        : null,
+                  ),
+                  if (failure != null || selected != null && !active && !quick)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        failure ?? 'Selected · ${selected!.city}',
+                        style: TextStyle(
+                          color: failure != null
+                              ? Palette.muted
+                              : Palette.accent,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       if (context
@@ -638,6 +708,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                   Expanded(
                     child: ListView(
                       children: [
+                        if (!wide && state == 'connected')
+                          TrafficChart(history, cpu),
                         if (busy) const LinearProgressIndicator(minHeight: 2),
                         if (message != null)
                           Text(
@@ -792,153 +864,72 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                       ],
                     ),
                   ),
-
-                  const Divider(),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.shield_outlined,
-                        color: verified ? Palette.accent : Palette.muted,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        label,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          failure ??
-                              (active
-                                  ? verified
-                                        ? 'Verified exit · $gateway'
-                                        : 'Expected exit · $gateway'
-                                  : null) ??
-                              (selected == null
-                                  ? 'Select a test node'
-                                  : 'Selected · ${selected!.location}'),
-                          style: TextStyle(
-                            color: failure != null
-                                ? Palette.muted
-                                : Palette.accent,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(132, 44),
-                          backgroundColor: Palette.accent,
-                          foregroundColor: Palette.darkInk,
-                        ),
-                        onPressed:
-                            changing || stopping || (!active && !canConnect)
-                            ? null
-                            : () => change(!active),
-                        icon: const Icon(Icons.power_settings_new),
-                        label: Text(
-                          changing
-                              ? 'Please wait…'
-                              : stopping
-                              ? 'Disconnecting…'
-                              : active
-                              ? 'Disconnect'
-                              : 'Connect',
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
-            const SizedBox(width: 18),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Palette.map,
-                  border: Border.all(color: Palette.line),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Network globe',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
+            if (wide) ...[
+              const SizedBox(width: 18),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Palette.map,
+                    border: Border.all(color: Palette.line),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Network globe',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Expanded(
+                        child: RepaintBoundary(
+                          child: NetworkGlobe(
+                            nodes: pins,
+                            selected: pins
+                                .where((p) => p.id == selected?.id)
+                                .firstOrNull,
+                            onSelect: (pin) {
+                              final node = nodes.firstWhere(
+                                (n) => n.id == pin.id,
+                              );
+                              if (active || changing || !node.canRecheck) {
+                                return;
+                              }
+                              _update(() {
+                                selected = node;
+                                failure = null;
+                                collapsed.remove(node.country);
+                              });
+                            },
                           ),
                         ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            const Text('Your Mac’s public IP', style: muted),
-                            if (AccountGate.hideIp(context))
-                              const Text('••••••••')
-                            else
-                              CopyableValue(
-                                data?.clientIp == '' ? null : data?.clientIp,
-                                label: 'public IP',
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    Expanded(
-                      child: RepaintBoundary(
-                        child: NetworkGlobe(
-                          nodes: pins,
-                          selected: pins
-                              .where((p) => p.id == selected?.id)
-                              .firstOrNull,
-                          onSelect: (pin) {
-                            final node = nodes.firstWhere(
-                              (n) => n.id == pin.id,
-                            );
-                            if (active || changing || !node.canRecheck) return;
-                            _update(() {
-                              selected = node;
-                              failure = null;
-                              collapsed.remove(node.country);
-                            });
-                          },
-                        ),
                       ),
-                    ),
-                    if (state == 'connected')
-                      TrafficChart(history, cpu)
-                    else
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Palette.surface,
-                          borderRadius: BorderRadius.circular(12),
+                      if (state == 'connected')
+                        TrafficChart(history, cpu)
+                      else
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Palette.surface,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Text(
+                            'Connect routes Mac internet traffic and DNS through the selected node. This test gateway blocks IPv6. Disconnect to restore normal routing.',
+                            style: muted,
+                          ),
                         ),
-                        child: const Text(
-                          'Connect routes Mac internet traffic and DNS through the selected node. This test gateway blocks IPv6. Disconnect to restore normal routing.',
-                          style: muted,
-                        ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),

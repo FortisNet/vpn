@@ -88,6 +88,95 @@ void main() {
   const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
   const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
   testWidgets(
+    'compact header keeps IP and selection while toggling the globe',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(408, 610);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final worker = FakeWorker();
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: worker,
+            fetch: () async =>
+                const DirectorySnapshot('198.51.100.50', [one, two]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsNothing);
+      expect(
+        t.getTopLeft(find.text('198.51.100.50')).dy,
+        lessThan(t.getTopLeft(find.text('Quick Connect')).dy),
+      );
+      await t.tap(find.text('Paris'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Show globe'));
+      t.view.physicalSize = const Size(900, 610);
+      await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsOneWidget);
+      expect(
+        t.getTopLeft(find.text('198.51.100.50')).dx,
+        lessThan(t.getTopLeft(find.byType(NetworkGlobe)).dx),
+      );
+      await t.tap(find.byTooltip('Hide globe'));
+      await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsNothing);
+      expect(find.text('Selected · Paris'), findsOneWidget);
+      expect(worker.peer, isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('Quick Connect refreshes and ranks across eligible countries', (
+    t,
+  ) async {
+    final worker = FakeWorker();
+    var reads = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          tunnel: worker,
+          fetch: () async => DirectorySnapshot('198.51.100.50', [
+            RegisteredNode(
+              'lon',
+              'London, UK',
+              one.ip,
+              1,
+              true,
+              false,
+              ++reads == 1 ? 5 : 90,
+            ),
+            const RegisteredNode(
+              'par',
+              'Paris, FR',
+              '198.51.100.2',
+              1,
+              true,
+              false,
+              15,
+            ),
+            const RegisteredNode(
+              'off',
+              'Tokyo, Japan',
+              '198.51.100.3',
+              1,
+              false,
+              false,
+              1,
+            ),
+          ]),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Quick Connect'));
+    await t.pumpAndSettle();
+    expect(worker.peer, two.ip);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
     'public browsing and Settings work before login, connect cannot start a tunnel',
     (t) async {
       FlutterSecureStorage.setMockInitialValues({});
@@ -113,14 +202,14 @@ void main() {
       await t.tap(find.text('Done'));
       await t.pumpAndSettle();
       expect(find.text('198.51.100.50'), findsNothing);
-      await t.tap(find.text('Connect'));
+      await t.tap(find.text('Quick Connect'));
       await t.pumpAndSettle();
       expect(find.text('Sign in to connect'), findsOneWidget);
       expect(worker.peer, isNull);
       await t.tap(find.text('Cancel'));
       await t.pumpAndSettle();
       expect(find.text(one.ip), findsOneWidget);
-      await t.tap(find.text('Connect'));
+      await t.tap(find.text('Quick Connect'));
       await t.pumpAndSettle();
       await t.tap(
         find.descendant(
@@ -230,6 +319,9 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsNothing);
+      await t.tap(find.byTooltip('Show globe'));
+      await t.pumpAndSettle();
       expect(
         t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected?.id,
         'lon',
@@ -324,7 +416,7 @@ void main() {
       await t.pumpAndSettle();
       if (outcome == 'cancel') {
         expect(
-          find.text('VPN disconnected', skipOffstage: false),
+          find.text('You are not protected', skipOffstage: false),
           findsOneWidget,
         );
       } else {
@@ -421,24 +513,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       final node = multiple ? two : one;
-      if (multiple) {
-        await tester.scrollUntilVisible(
-          find.text('Connect'),
-          75,
-          scrollable: find
-              .descendant(
-                of: find.byType(ListView),
-                matching: find.byType(Scrollable),
-              )
-              .first,
-        );
-        await tester.tap(find.text('Connect'));
-        await tester.pumpAndSettle();
-        expect(fake.peer, isNull);
-        expect(find.text('Select a test node'), findsOneWidget);
-      } else {
-        expect(find.text('Selected · London'), findsOneWidget);
-      }
+      expect(find.text('Quick Connect'), findsOneWidget);
+      expect(find.text('You are not protected'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text(node.location),
         65,
@@ -453,7 +529,7 @@ void main() {
       await tester.tap(find.text(node.location));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Connect'),
+        find.text(multiple ? 'Connect' : 'Quick Connect'),
         75,
         scrollable: find
             .descendant(
@@ -462,7 +538,7 @@ void main() {
             )
             .first,
       );
-      await tester.tap(find.text('Connect'));
+      await tester.tap(find.text(multiple ? 'Connect' : 'Quick Connect'));
       await tester.pumpAndSettle();
       expect(fake.peer, node.ip);
       fake.reply = 'connected ${node.ip}';
@@ -475,7 +551,7 @@ void main() {
       expect(fake.stopped, isTrue);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text('Connect'), findsOneWidget);
+      expect(find.text(multiple ? 'Connect' : 'Quick Connect'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -519,11 +595,14 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Connect'));
-    await t.tap(find.text('Connect'));
+    await t.ensureVisible(find.text('Quick Connect'));
+    await t.tap(find.text('Quick Connect'));
     await t.pumpAndSettle();
     expect(find.textContaining('did not allow'), findsOneWidget);
-    expect(find.text('VPN disconnected', skipOffstage: false), findsOneWidget);
+    expect(
+      find.text('You are not protected', skipOffstage: false),
+      findsOneWidget,
+    );
     await t.pumpWidget(const SizedBox.shrink());
   });
 
