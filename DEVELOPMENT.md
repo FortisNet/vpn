@@ -274,6 +274,12 @@ On Apple platforms the packet tunnel runs in a separate process. It buffers up t
 
 ### macOS debug reload
 
-If VS Code reports that Flutter cannot create `main.dart.incremental.dill`, check the macOS Console for a matching `dartvm` file-write denial under the app's container. A denial means the running app never received the Dart update. Changing reload-on-save preferences or clearing the Flutter build cache will not resolve that permission failure.
+Open the VPN repository in VS Code, select **Fortis VPN (macOS)** and press F5. Use **Save and Hot Reload** in the debug toolbar after editing a Flutter widget. For edits made outside VS Code, use the same button explicitly. A hot reload preserves application state. Changes to startup logic may need a hot restart. Native Swift, entitlements and packet tunnel changes still require a rebuild.
 
-For a clean rebuild while disconnected, stop debugging with Shift+F5 and launch **Fortis VPN (macOS)** with F5. Closing the window keeps the tray app alive. Keep the sandbox and packet tunnel entitlements enabled.
+The macOS desktop runner in Flutter 3.50.1 normally copies the incremental Dart file into the app's container. macOS can deny this write even when the debug session is connected. The [project launcher](tool/flutter-macos-debug) selects Flutter's built-in VM service DevFS transport for macOS. The sandboxed process receives the update over the existing debug connection. No additional filesystem permission or change to the SDK installation is required.
+
+The launcher requires Python 3 and an initialized Flutter SDK on PATH or in FLUTTER_ROOT. It compiles an isolated copy of the Flutter tool into the ignored `.dart_tool/fortis-devfs/` directory. The first start takes longer. Changes to the SDK stamp, tool package configuration, desktop writer or launcher invalidate the cache. If the SDK's writer implementation changes, review the compatibility check before updating the launcher. Profile and release builds use stock Flutter.
+
+When opening the parent FortisNet folder, its own launch configuration needs `"customTool": "${workspaceFolder}/vpn/tool/flutter-macos-debug"` with the VPN folder as the working directory. From the VPN directory the equivalent terminal command is `tool/flutter-macos-debug run -d macos --dart-define=FORTIS_ACCOUNT=true`. Press `r` for a hot reload.
+
+If the debug console reports a write denial for `main.dart.incremental.dill`, confirm the selected configuration uses the project launcher. Stop an older session once with Shift+F5 while disconnected, then press F5. Closing only the window leaves the tray app running.

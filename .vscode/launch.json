@@ -9,6 +9,7 @@
       "cwd": "${workspaceFolder}",
       "program": "${workspaceFolder}/lib/main.dart",
       "flutterMode": "debug",
+      "customTool": "${workspaceFolder}/tool/flutter-macos-debug",
       "toolArgs": [
         "--dart-define=FORTIS_ACCOUNT=true"
       ]
