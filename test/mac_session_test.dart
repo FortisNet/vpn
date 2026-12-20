@@ -112,6 +112,21 @@ void main() {
       );
       await t.tap(find.text('Paris'));
       await t.pumpAndSettle();
+      // Drag both ways without touching the arrow, including partial reveals.
+      for (final w in [409, 450, 560, 670, 719, 720, 900, 600, 408, 390, 408]) {
+        t.view.physicalSize = Size(w.toDouble(), 610);
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        expect(
+          find.byType(NetworkGlobe),
+          w > 408 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byTooltip(w > 408 ? 'Hide globe' : 'Show globe'),
+          findsOneWidget,
+        );
+        expect(find.text('Selected · Paris'), findsOneWidget);
+      }
       await t.tap(find.byTooltip('Show globe'));
       t.view.physicalSize = const Size(900, 610);
       await t.pumpAndSettle();
@@ -319,9 +334,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.byType(NetworkGlobe), findsNothing);
-      await t.tap(find.byTooltip('Show globe'));
-      await t.pumpAndSettle();
+      expect(find.byTooltip('Hide globe'), findsOneWidget);
       expect(
         t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected?.id,
         'lon',

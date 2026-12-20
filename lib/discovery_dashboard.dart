@@ -83,6 +83,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (hiddenAtWidth != MediaQuery.sizeOf(context).width) hiddenAtWidth = null;
     final version = AccountGate.activationVersion(context);
     if (_activation != null && _activation != version) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -123,9 +124,15 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   String? gateway;
   String? failure;
   final collapsed = <String>{};
-  bool globeOpen = false;
-  Future<void> setGlobe(bool show) async {
-    if (globeOpen != show) setState(() => globeOpen = show);
+  // Match the compact content width in MainFlutterWindow. A full-screen
+  // window cannot resize, so a manual hide lasts until the width changes.
+  static const compactWidth = 408.0;
+  double? hiddenAtWidth;
+  Future<void> setGlobe(bool show, {bool initial = false}) async {
+    if (!initial) {
+      final width = MediaQuery.sizeOf(context).width;
+      setState(() => hiddenAtWidth = show ? null : width);
+    }
     try {
       await const MethodChannel('io.fortisnet.vpn/window')
           .invokeMethod<void>('globe', show);
@@ -395,7 +402,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   @override
   void initState() {
     super.initState();
-    unawaited(setGlobe(false));
+    unawaited(setGlobe(false, initial: true));
     WidgetsBinding.instance.addObserver(this);
     if (widget.fetch == fetchDirectory) unawaited(restore());
     unawaited(widget.tray?.start((_) => change(!active)));
@@ -584,7 +591,15 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       (n) =>
           '${n.country} ${n.location} ${n.ip}'.toLowerCase().contains(search),
     );
-    final wide = globeOpen && MediaQuery.sizeOf(context).width >= 720;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width > compactWidth && hiddenAtWidth != width;
+    final details = wide && width >= 720;
+    // Keep the country list steady while the map slides into view.
+    final sidebar = wide ? compactWidth - 32 : width - 32;
+    final panelWidth = width - compactWidth;
+    final gap = (panelWidth * .10).clamp(0.0, 18.0);
+    const minMap = 244.0;
+    final mapWidth = panelWidth - gap;
     final pins = wide
         ? nodes.map(directoryMarker).whereType<VpnNode>().toList()
         : const <VpnNode>[];
@@ -602,7 +617,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
         child: Row(
           children: [
             SizedBox(
-              width: wide ? 354 : MediaQuery.sizeOf(context).width - 32,
+              width: sidebar,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -612,8 +627,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                     disconnected: state == 'disconnected',
                     publicIp: ip == '' ? null : ip,
                     hideIp: AccountGate.hideIp(context),
-                    expanded: globeOpen,
-                    onToggle: () => setGlobe(!globeOpen),
+                    expanded: wide,
+                    onToggle: () => setGlobe(!wide),
                     action: changing
                         ? 'Please wait…'
                         : stopping
@@ -708,7 +723,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                   Expanded(
                     child: ListView(
                       children: [
-                        if (!wide && state == 'connected')
+                        if (!details && state == 'connected')
                           TrafficChart(history, cpu),
                         if (busy) const LinearProgressIndicator(minHeight: 2),
                         if (message != null)
@@ -868,64 +883,73 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
               ),
             ),
             if (wide) ...[
-              const SizedBox(width: 18),
+              SizedBox(width: gap),
               Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Palette.map,
-                    border: Border.all(color: Palette.line),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Network globe',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.center,
+                    minWidth: minMap,
+                    maxWidth: mapWidth.clamp(minMap, double.infinity),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Palette.map,
+                        border: Border.all(color: Palette.line),
+                        borderRadius: BorderRadius.circular(18),
                       ),
-                      Expanded(
-                        child: RepaintBoundary(
-                          child: NetworkGlobe(
-                            nodes: pins,
-                            selected: pins
-                                .where((p) => p.id == selected?.id)
-                                .firstOrNull,
-                            onSelect: (pin) {
-                              final node = nodes.firstWhere(
-                                (n) => n.id == pin.id,
-                              );
-                              if (active || changing || !node.canRecheck) {
-                                return;
-                              }
-                              _update(() {
-                                selected = node;
-                                failure = null;
-                                collapsed.remove(node.country);
-                              });
-                            },
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (mapWidth >= minMap)
+                            const Text(
+                              'Network globe',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          Expanded(
+                            child: RepaintBoundary(
+                              child: NetworkGlobe(
+                                showControls: mapWidth >= minMap,
+                                nodes: pins,
+                                selected: pins
+                                    .where((p) => p.id == selected?.id)
+                                    .firstOrNull,
+                                onSelect: (pin) {
+                                  final node = nodes.firstWhere(
+                                    (n) => n.id == pin.id,
+                                  );
+                                  if (active || changing || !node.canRecheck) {
+                                    return;
+                                  }
+                                  _update(() {
+                                    selected = node;
+                                    failure = null;
+                                    collapsed.remove(node.country);
+                                  });
+                                },
+                              ),
+                            ),
                           ),
-                        ),
+                          if (details && state == 'connected')
+                            TrafficChart(history, cpu)
+                          else if (details)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Palette.surface,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Text(
+                                'Connect routes Mac internet traffic and DNS through the selected node. This test gateway blocks IPv6. Disconnect to restore normal routing.',
+                                style: muted,
+                              ),
+                            ),
+                        ],
                       ),
-                      if (state == 'connected')
-                        TrafficChart(history, cpu)
-                      else
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Palette.surface,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Text(
-                            'Connect routes Mac internet traffic and DNS through the selected node. This test gateway blocks IPv6. Disconnect to restore normal routing.',
-                            style: muted,
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
                 ),
               ),

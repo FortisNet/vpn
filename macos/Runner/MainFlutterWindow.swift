@@ -5,16 +5,13 @@ class MainFlutterWindow: NSWindow {
   private var menuBar: FortisMenuBar?
 
   private var expandedWidth: CGFloat = 1000
-  private var globeVisible = true
 
   private func showGlobe(_ visible: Bool) {
-    guard visible != globeVisible else { return }
-    globeVisible = visible
     let visibleFrame = screen?.visibleFrame ?? frame
     let current = contentRect(forFrameRect: frame)
-    if !visible { expandedWidth = max(850, current.width) }
+    if !visible && current.width > 408 { expandedWidth = max(850, current.width) }
     let width = visible ? min(expandedWidth, visibleFrame.width) : 408
-    contentMinSize = NSSize(width: visible ? min(850, width) : 390, height: 585)
+    contentMinSize = NSSize(width: 390, height: 585)
     guard !styleMask.contains(.fullScreen) else { return }
     var target = frame
     target.size.width = width

@@ -11,9 +11,11 @@ class NetworkGlobe extends StatefulWidget {
     required this.nodes,
     required this.selected,
     required this.onSelect,
+    this.showControls = true,
     super.key,
   });
 
+  final bool showControls;
   final List<VpnNode> nodes;
   final VpnNode? selected;
   final ValueChanged<VpnNode> onSelect;
@@ -132,33 +134,34 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
                   onSelect: () => widget.onSelect(marker.node),
                 ),
               ),
-            Positioned(
-              right: 0,
-              bottom: 6,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _control(
-                    'Rotate west',
-                    Icons.chevron_left,
-                    () => _rotate(-35, 0),
-                  ),
-                  _control(
-                    'Reset globe view',
-                    Icons.my_location,
-                    () => setState(() {
-                      _latitude = _homeLatitude;
-                      _longitude = _homeLongitude;
-                    }),
-                  ),
-                  _control(
-                    'Rotate east',
-                    Icons.chevron_right,
-                    () => _rotate(35, 0),
-                  ),
-                ],
+            if (widget.showControls)
+              Positioned(
+                right: 0,
+                bottom: 6,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _control(
+                      'Rotate west',
+                      Icons.chevron_left,
+                      () => _rotate(-35, 0),
+                    ),
+                    _control(
+                      'Reset globe view',
+                      Icons.my_location,
+                      () => setState(() {
+                        _latitude = _homeLatitude;
+                        _longitude = _homeLongitude;
+                      }),
+                    ),
+                    _control(
+                      'Rotate east',
+                      Icons.chevron_right,
+                      () => _rotate(35, 0),
+                    ),
+                  ],
+                ),
               ),
-            ),
           ],
         );
       },
