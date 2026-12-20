@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/desktop_tray.dart';
+import 'package:fortis_vpn/country_header.dart';
 import 'package:fortis_vpn/network_globe.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
 
@@ -526,6 +527,37 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'unavailable country still shows hover feedback without enabling a connection',
+    (t) async {
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: CountryHeader(
+              name: 'United Kingdom',
+              nodes: [],
+              onConnect: null,
+            ),
+          ),
+        ),
+      );
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      expect(find.byIcon(Icons.swap_horiz), findsOneWidget);
+      await mouse.moveTo(t.getCenter(find.text('United Kingdom')));
+      await t.pumpAndSettle();
+      expect(find.text('Connect'), findsOneWidget);
+      expect(
+        t
+            .widget<InkWell>(
+              find.byKey(const ValueKey('country-United Kingdom')),
+            )
+            .onTap,
+        isNull,
+      );
+      await mouse.removePointer();
+    },
+  );
   testWidgets('desktop hover connects with refreshed country load', (t) async {
     var reads = 0;
     final fake = FakeWorker();

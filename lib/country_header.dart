@@ -27,7 +27,7 @@ class _CountryHeaderState extends State<CountryHeader> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onConnect != null;
-    final highlighted = enabled && (hover || focus);
+    final highlighted = hover || focus;
     return Row(
       children: [
         Expanded(
@@ -87,19 +87,23 @@ class _CountryHeaderState extends State<CountryHeader> {
                             ),
                             const SizedBox(width: 6),
                             if (highlighted)
-                              const Text(
+                              Text(
                                 'Connect',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: Palette.text,
+                                  color: enabled
+                                      ? Palette.text
+                                      : Palette.secondary,
                                 ),
                               )
-                            else if (enabled)
-                              const Icon(
+                            else
+                              Icon(
                                 Icons.swap_horiz,
                                 size: 22,
-                                color: Palette.secondary,
+                                color: enabled
+                                    ? Palette.secondary
+                                    : const Color(0xff697d88),
                               ),
                           ],
                         ),
