@@ -519,15 +519,13 @@ extension _View on _AccountGateState {
     summary(context, data),
     if (data.paymentNotice case final notice?)
       Semantics(liveRegion: true, child: Text(notice)),
-    if (guest &&
-        (data.storeCoverage || data.access['recoveryRequired'] == true) &&
-        pair == null) ...[
+    if (guest && data.storeCoverage && pair == null) ...[
       const Text(
-        'Protect your purchase before changing phones or reinstalling. Link a passkey to recover this subscription on another device.',
+        'Your subscription is on this device. Link a FortisNet account for recovery and use on other devices. A store receipt alone cannot recover a lost profile.',
       ),
-      button('Protect my purchase with a passkey', requestQr),
+      button('Link account for recovery and sharing', requestQr),
     ],
-    if (data.access['recoveryRequired'] == true && guest)
+    if (data.access['recoveryRequired'] == true && guest && !data.storeCoverage)
       const Text(
         'Your payment is recorded. Protect access before changing devices.',
       ),
@@ -652,9 +650,13 @@ extension _View on _AccountGateState {
         const Text(
           'FortisNet VPN · 3 simultaneous devices. Payment starts at purchase. Store access overlaps any remaining free or prepaid time. Subscriptions renew automatically until cancelled in your store settings.',
         ),
-        if (guest) ...[
+        if (guest && data.supports('guestStorePurchase'))
           const Text(
-            'Link a passkey before buying. A receipt or recovery code alone cannot recover a paid profile.',
+            'Subscribe on this device without signing up. Already subscribed? Link your account first to avoid paying twice. Before reinstalling or changing phones, link your account for recovery.',
+          ),
+        if (guest && !data.supports('guestStorePurchase')) ...[
+          const Text(
+            'Guest checkout is unavailable for this profile. Link a passkey to buy a plan.',
           ),
           button('Protect with a passkey (recommended)', requestQr),
         ] else
@@ -681,7 +683,7 @@ extension _View on _AccountGateState {
                     'Refresh your account before buying.',
                   );
                 }
-                final started = await InAppPurchase.instance.buyNonConsumable(
+                final started = await purchaseStore.buyNonConsumable(
                   purchaseParam: PurchaseParam(
                     productDetails: p,
                     applicationUserName: data.id,
@@ -697,7 +699,7 @@ extension _View on _AccountGateState {
     if (store && !data.portalOnly)
       button('Restore purchases', () async {
         pending.selectOwner(data.id, manual: true);
-        await InAppPurchase.instance.restorePurchases(
+        await purchaseStore.restorePurchases(
           applicationUserName: data.id,
         );
         await refresh();
@@ -779,7 +781,7 @@ extension _View on _AccountGateState {
             ),
         ] else
           const Text(
-            'No free trial is available for this installation. Restore a purchase or link a subscription.',
+            'No free trial is available for this installation. Check available plans, restore a purchase or link a subscription.',
           ),
         details('Trial timeline', Icons.schedule_outlined, [
           row('Device registered', timestamp(profile.registered)),
@@ -844,7 +846,8 @@ extension _View on _AccountGateState {
         const Text(
           'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Accounts with a trial history keep their original deadline. You can also create an account for recovery and sharing across up to three approved devices.',
         ),
-        if (pair == null) button('Link or create FortisNet account', requestQr),
+        if (pair == null && !data.storeCoverage)
+          button('Link or create FortisNet account', requestQr),
         const Text(
           'Reinstalled the app? Recover your previous profile in the browser, then link this device with your new passkey.',
         ),

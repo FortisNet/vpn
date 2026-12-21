@@ -26,7 +26,9 @@ flowchart TD
     D -->|No| J[Restore an eligible purchase or choose a plan]
     I --> J
     I --> K[Optional passkey link]
-    J --> K
+    J --> S[Store verifies payment and FortisNet checks profile ownership]
+    S --> T[Use paid access on this installation]
+    T -.-> K
     K --> L[Approve QR pairing and confirm the destination on this device]
     L --> M[Manage devices with your personal account]
 ```
@@ -34,13 +36,13 @@ flowchart TD
 1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. New direct clients reserve eligibility at registration. The first signed connection request opens a 15-minute window. The server counts a window when it returns a signed credential. After three windows, an eligible device can retry after each 24-hour cooldown. A credential issued before a gateway failure still counts. An unsuccessful connection consumes setup time only. Retry from **⚙ → My Account** if the window expires.
 2. Open **⚙ → My Account → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
 3. Expand **Registration details** for the platform, verification method and support identifiers. Keep those IDs private. FortisNet records a pseudonymous VPN profile. Your private signing key stays on the device.
-4. Under **Purchases and recovery**, review how to keep access. Link a passkey before starting any new purchase. Tester builds disable purchases and restores. Restore checks ownership. Browser checkout and sharing across devices require a personal account.
-5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account**. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. Check which deadline applies in the confirmation dialog. An account with trial history keeps its own deadline, including an expired one. Trials never stack. A new account created through linking keeps the original deadline.
+4. Under **Purchases and recovery**, review how to keep access. For an eligible guest, choose a store plan directly in **My Account**. After payment, use **Link account for recovery and sharing** whenever you are ready. Tester builds disable purchases and restores. Restore checks ownership. Browser checkout and sharing across devices require a personal account.
+5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account** or the recovery and sharing button after purchase. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. Check which deadline applies in the confirmation dialog. An account with trial history keeps its own deadline, including an expired one. Trials never stack. A new account created through linking keeps the original deadline.
 6. **Delete device profile** requires confirmation and a device signature. It removes access and history from the service. Local keys and a server-side trial claim hash remain. Cancel any recurring subscription separately in the store. Losing the device before linking may prevent recovery.
 
 ### Recovering a paid guest subscription
 
-New purchases require a passkey account. Existing paid guests should link their passkey now and register a second authenticator. Save the full code in a password manager. The app hides the code and asks for the full saved copy. Confirm within ten minutes. If the response is lost, keep both codes and use **Retry activation** with the same candidate. The server may already have replaced the old code. Cancelling before sending a confirmation leaves the existing code active. A passkey is the recommended recovery method.
+Link a passkey and register a second authenticator if possible. If you stay a guest, generate a recovery code before you lose the installation. Save the full code in a password manager. The app hides the code and asks for the full saved copy. Confirm within ten minutes. If the response is lost, keep both codes and use **Retry activation** with the same candidate. The server may already have replaced the old code. Cancelling before sending a confirmation leaves the existing code active. A passkey is the recommended recovery method.
 
 On a replacement installation, open **My Account → Recover account**. If a new guest profile already exists, choose **Recover a previous VPN profile**. For paid profiles, open **Approve account recovery** on a still-enrolled device. Enter its five-minute approval and your saved recovery code in the portal, then create a new passkey. If you have neither a working passkey nor an enrolled device, select **Lost access to every registered device?** in the portal. Request manual review without sending credentials. After independent review a one-use support approval can replace the device approval for 15 minutes. You still need your saved code. Completing recovery consumes the code and signs out the previous devices. Return to the app and sign in or link your replacement installation. Check the existing paid-through date before starting a purchase. Create a fresh account recovery code in Security.
 
@@ -48,7 +50,7 @@ If you already linked a passkey, use it directly. A store receipt alone cannot a
 
 ### Adding this installation to an existing account
 
-Suppose your laptop is already registered and you have used a phone as a guest. Open **⚙ → My Account → Link or create FortisNet account**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Confirm with biometrics or the device screen lock. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An account with any previous trial or setup keeps that history. Linking discards the new guest trial or reservation, even when the account trial already expired. Cancel before linking to keep using the guest trial on that installation. If all three places are occupied, review your registered devices first.
+Suppose your laptop is already registered and you have used a phone as a guest. Open **⚙ → My Account** and choose **Link or create FortisNet account** or **Link account for recovery and sharing**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Confirm with biometrics or the device screen lock. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An account with any previous trial or setup keeps that history. Linking discards the new guest trial or reservation, even when the account trial already expired. Cancel before linking to keep using the guest trial on that installation. If all three places are occupied, review your registered devices first.
 
 The browser approval records an authorized public key. The phone must still sign the transfer to move the guest profile and its eligible purchases. Cancelling the final dialog leaves the guest profile in place. If you approved the key in error, remove that authorization in the account portal. A web login alone cannot move a profile.
 
@@ -68,7 +70,7 @@ The app checks the selected public IP and requests a unique challenge. The conne
 
 ### Local verification
 
-Run `flutter test --no-pub test/device_first_test.dart test/trial_receipt_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
+Run `flutter test --no-pub test/device_first_test.dart test/guest_checkout_test.dart test/trial_receipt_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
 
 ## Personal account flow when the separate signup offer is enabled
 
@@ -117,7 +119,7 @@ flowchart TD
 
 ## Buying and renewing
 
-The tester build and tester service disable purchases. The review build is for a separate sandbox. Follow [the release guide](../RELEASE.md) to select the appropriate helper. A raw Flutter build is unsuitable for either environment. Link a personal account and add a passkey before starting a new purchase.
+The tester build and tester service disable purchases. The review build is for a separate sandbox. Follow [the release guide](../RELEASE.md) to select the appropriate helper. A raw Flutter build is unsuitable for either environment. Browser checkout requires a personal account. Apple and Google checkout also support a registered guest when the service returns `guestStorePurchase`.
 
 - Open **My Account** or tap the countdown. Store builds use the platform purchase sheet and support **Restore purchases**. Check the localized price, billing period and first charge before approval.
 - Eligible direct builds show **View plans on FortisNet**. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. The app refreshes on resume, checks up to ten times at three-second intervals after opening checkout, then resumes two-minute foreground refreshes. **Refresh account** checks immediately.
@@ -171,14 +173,14 @@ a tunnel still requires a connection request.
 
 Both stores use the application ID `io.fortisnet.vpn` and the products
 `io.fortisnet.vpn.monthly` and `io.fortisnet.vpn.yearly`. The free
-72-hour signup offer is an account subscription. It never starts a
+72-hour trial belongs to the eligible profile. It never starts a
 recurring store purchase. Before buying, review the first charge date
 in the store. A store subscription can overlap remaining free access.
 
 1. The app reads `storeProducts.apple` or `storeProducts.play` from
    the authenticated plan. It queries the platform for the matching
    products. Only the store supplies the localized price.
-2. The app sends the signed-in account UUID through the purchase
+2. The app sends the guest or personal profile UUID through the purchase
    parameter. Apple returns it as the [app account token](https://developer.apple.com/documentation/storekit/product/purchaseoption/appaccounttoken(_:)).
    Google returns the obfuscated account identifier. An identifier by
    itself cannot authorize access.
@@ -190,7 +192,7 @@ in the store. A store subscription can overlap remaining free access.
    owner, expiry and latest status. After the database commit the server
    acknowledges Google. Flutter finishes the Apple transaction only after
    successful verification. A failed delivery stays queued for retry.
-   Use **Restore purchases** with the original account after a restart.
+   Use **Restore purchases** with the original profile or its linked owner after a restart.
 5. The app refreshes server coverage. Only a verified entitlement allows
    device admission. For [Google replacements](https://developer.android.com/google/play/billing/security),
    the account service retires the previous token once the replacement

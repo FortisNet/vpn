@@ -255,6 +255,7 @@ class AccountGate extends StatefulWidget {
     super.key,
     required this.child,
     this.client,
+    this.purchaseStore,
     this.enablePurchases = const bool.fromEnvironment('FORTIS_PAYMENTS'),
     this.directDistribution = const bool.fromEnvironment(
       'FORTIS_DIRECT_DISTRIBUTION',
@@ -265,6 +266,7 @@ class AccountGate extends StatefulWidget {
   final Future<bool> Function(String)? confirmOwner;
   final Future<bool> Function(Uri)? openExternal;
   final AccountClient? client;
+  final InAppPurchase? purchaseStore;
   final bool directDistribution, enablePurchases;
   final Widget child;
   @override
@@ -572,10 +574,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool busy = false, consent = false, purchaseArrived = false;
   // Direct distribution must be explicitly selected at build time.
   bool get direct => !Platform.isIOS && widget.directDistribution;
+  InAppPurchase get purchaseStore => widget.purchaseStore ?? InAppPurchase.instance;
   bool get store =>
       purchasesEnabled &&
       !direct &&
-      (Platform.isIOS || Platform.isAndroid || Platform.isMacOS);
+      (widget.purchaseStore != null || Platform.isIOS || Platform.isAndroid || Platform.isMacOS);
   VoidCallback? resumeConnection;
   Stopwatch? intentAge;
   bool foreground = true;
@@ -866,7 +869,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       unawaited(readReconnect());
     }
     if (store) {
-      listener = InAppPurchase.instance.purchaseStream.listen(
+      listener = purchaseStore.purchaseStream.listen(
         (items) {
           for (final item in items) {
             if (!vpnProducts.contains(item.productID)) continue;
@@ -1133,7 +1136,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         plan?.id != null) {
       queriedPlaySession = session;
       try {
-        await InAppPurchase.instance
+        await purchaseStore
             .restorePurchases(applicationUserName: plan!.id)
             .timeout(const Duration(seconds: 10));
       } catch (_) {
@@ -1153,7 +1156,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       // The account API acknowledges Play only after committing the grant.
       finishApple: Platform.isAndroid
           ? null
-          : InAppPurchase.instance.completePurchase,
+          : purchaseStore.completePurchase,
     );
     if (!mounted || api.session != session) return;
     if (delivery.verified > 0) await loadPlan();
@@ -1177,12 +1180,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         plan?.id != null &&
         plan?.canSubscribe == true &&
         plan?.billing != 'scheduled') {
-      if (!await InAppPurchase.instance.isAvailable()) {
+      if (!await purchaseStore.isAvailable()) {
         offers = [];
         message = 'Store unavailable. Retry later.';
         return;
       }
-      final result = await InAppPurchase.instance.queryProductDetails(products);
+      final result = await purchaseStore.queryProductDetails(products);
       if (!mounted || api.session != session) return;
       offers = result.productDetails
           .where((p) => products.contains(p.id))
