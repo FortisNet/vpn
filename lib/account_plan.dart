@@ -101,6 +101,16 @@ class AccountPlan {
           .map((d) => AccountDevice.parse(d))
           .toList();
   final Map<String, dynamic> access;
+  final Stopwatch _elapsed = Stopwatch()..start();
+  DateTime estimatedNow(DateTime fallback) {
+    final value = access['serverTime'];
+    final server = value is String ? DateTime.tryParse(value) : null;
+    return server?.add(_elapsed.elapsed) ?? fallback;
+  }
+
+  bool supports(String action) =>
+      access['capabilities'] is List &&
+      (access['capabilities'] as List).contains(action);
   bool get pendingCheckout => access['checkoutState'] == 'pending';
   bool get canSubscribe => access['canSubscribe'] != false;
   bool get storeCoverage => sources.any(
@@ -149,13 +159,16 @@ class AccountPlan {
   final List<String> sources;
   final List<AccountDevice> devices;
 
-  bool active(DateTime now) => expires?.isAfter(now) ?? false;
+  bool active(DateTime now) => expires?.isAfter(estimatedNow(now)) ?? false;
   bool invalidatesProduct(AccountPlan? previous, DateTime now) =>
       !active(now) || !local || (previous != null && !previous.active(now));
 
-  int reserved(DateTime now) => devices.where((d) => d.reserved(now)).length;
+  int reserved(DateTime now) =>
+      devices.where((d) => d.reserved(estimatedNow(now))).length;
   String? reminder(DateTime now) {
-    if (paymentNotice != null) return paymentNotice;
+    if (paymentNotice != null && access['checkoutState'] != 'failed') {
+      return paymentNotice;
+    }
     if (paymentIssue) return billingLabel;
     if (eligible) return 'Finish free setup';
     if (trial == 'expired') return 'Your free VPN access has ended';
@@ -168,7 +181,7 @@ class AccountPlan {
           ? 'Connect to finish free setup'
           : 'Refresh to retry setup';
     }
-    final remaining = expires?.difference(now);
+    final remaining = expires?.difference(estimatedNow(now));
     if (remaining == null || remaining > const Duration(days: 7)) return null;
     if (remaining <= Duration.zero) return 'VPN access expired';
     if (storeCoverage && access['renewal'] != 'ending') return null;

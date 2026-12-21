@@ -42,7 +42,7 @@ class ConnectionHeader extends StatelessWidget {
                 child: Text(
                   disconnected
                       ? JourneyStrings.of(context).unprotected
-                      : status,
+                      : JourneyStrings.of(context).localize(status),
                   style: TextStyle(
                     color: color,
                     fontWeight: FontWeight.w800,
@@ -52,7 +52,8 @@ class ConnectionHeader extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: expanded ? 'Hide globe' : 'Show globe',
+              tooltip: JourneyStrings.of(context)
+                  .localize(expanded ? 'Hide globe' : 'Show globe'),
               onPressed: onToggle,
               style: IconButton.styleFrom(
                 backgroundColor: Palette.surface,
@@ -103,7 +104,7 @@ class ConnectionHeader extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-          child: Text(action),
+          child: Text(JourneyStrings.of(context).localize(action)),
         ),
       ],
     );

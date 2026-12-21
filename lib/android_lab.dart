@@ -672,12 +672,12 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             },
             child: Text(managed ? 'Verify exit again' : 'Retry HTTPS check'),
           ),
-        if (managed && const bool.fromEnvironment('dart.vm.product')) ...[
+        if (managed && AccountGate.present(context)) ...[
           Text(switch (policy) {
             'blockedOutside' => 'Android blocks connections outside the VPN.',
             'alwaysOn' =>
               'Always-on is enabled. Traffic outside the VPN is allowed.',
-            'optional' => 'Always-on and blocking are off.',
+            'optional' => 'Protection stops if Android closes the VPN. Always-on and blocking are off.',
             _ => 'Check Android settings for always-on and blocking status.',
           }),
           TextButton(
@@ -735,7 +735,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         Text(
           unconfigured || device == null
               ? (AccountGate.present(context)
-                    ? 'Choose a location to get started.'
+                    ? 'Quick Connect chooses an available server. You can also choose a country.'
                     : 'Open Device enrollment before connecting.')
               : managed
               ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'

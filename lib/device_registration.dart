@@ -49,6 +49,7 @@ Future<String> registerInstallation({
   }
   final result = await request('vpn/device/finish', {
     'device': device,
+    if (begin['deferSetup'] == true) 'deferSetup': true,
     'proof': signed!['proof'],
     'challenge': challenge,
     'binding': binding,

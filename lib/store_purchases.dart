@@ -12,7 +12,18 @@ Set<String> availableProducts(Object? catalogue, String platform) {
 
 /// The store owns unfinished transactions across restarts. Never persist receipts
 /// in app preferences, account diagnostics or exception messages.
+class WrongStoreOwner implements Exception {
+  const WrongStoreOwner();
+}
+
 class PurchaseInbox {
+  String? _owner;
+  final _rejected = <String>{};
+  void selectOwner(String? owner, {bool manual = false}) {
+    if (manual || owner != _owner) _rejected.clear();
+    _owner = owner;
+  }
+
   final _items = <String, PurchaseDetails>{};
   bool get isNotEmpty => _items.isNotEmpty;
 
@@ -39,6 +50,7 @@ class PurchaseInbox {
     Object? failure;
     for (final entry in _items.entries.toList()) {
       if (!sameSession()) break;
+      if (_rejected.contains(entry.key)) continue;
       try {
         await verify(entry.key);
         if (!sameSession()) break;
@@ -48,6 +60,7 @@ class PurchaseInbox {
         _items.remove(entry.key);
         verified++;
       } catch (error) {
+        if (error is WrongStoreOwner && sameSession()) _rejected.add(entry.key);
         failure ??= error;
       }
     }

@@ -238,17 +238,18 @@ extension _View on _AccountGateState {
                       value: hidden,
                       onChanged: busy ? null : setIpHidden,
                     ),
-                    if (reconnect case final enabled?)
-                      SwitchListTile(
+                    if (reconnect == true)
+                      ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Reconnect after restart'),
-                        subtitle: const Text(
-                          'Takes effect on your next connection. Disconnect stops automatic reconnection.',
+                        title: const Text(
+                          'Turn off legacy automatic reconnection',
                         ),
-                        value: enabled,
-                        onChanged: busy
+                        subtitle: const Text(
+                          'Tap to retry. If this fails, turn off Connect On Demand in system VPN settings.',
+                        ),
+                        onTap: busy
                             ? null
-                            : (value) => run(() => setReconnect(value)),
+                            : () => run(() => setReconnect(false)),
                       ),
                     const HistorySetting(),
                     Wrap(
@@ -317,6 +318,7 @@ extension _View on _AccountGateState {
                           onPressed: busy ? null : () => run(showEvents),
                           child: const Text('Recent security activity'),
                         ),
+                        ...storeManagement(data),
                         if (!guest) ...management(data),
                         if (pushProvider != null &&
                             (data.pushChannels.contains(pushProvider) ||
@@ -475,16 +477,34 @@ extension _View on _AccountGateState {
     summary(context, data),
     if (data.paymentNotice case final notice?)
       Semantics(liveRegion: true, child: Text(notice)),
-    if (guest && data.storeCoverage && pair == null) ...[
+    if (guest &&
+        (data.storeCoverage || data.access['recoveryRequired'] == true) &&
+        pair == null) ...[
       const Text(
         'Protect your purchase before changing phones or reinstalling. Link a passkey to recover this subscription on another device.',
       ),
       button('Protect my purchase with a passkey', requestQr),
     ],
-    if (data.pendingCheckout) button('Check payment status', refresh),
+    if (data.access['recoveryRequired'] == true && guest)
+      const Text(
+        'Your payment is recorded. Protect access before changing devices.',
+      ),
+    if (data.pendingCheckout) ...[
+      button('Check payment status', checkPayment),
+      if (_AccountGateState.purchasesEnabled &&
+          direct &&
+          !guest &&
+          data.access['checkoutId'] != null)
+        button(
+          data.access['checkoutProvider'] == 'stripe'
+              ? 'Continue or cancel checkout'
+              : 'Continue checkout',
+          checkout,
+        ),
+    ],
     if (data.access['retryAt'] case final String retry)
       Text(
-        'One more setup attempt is available after ${date(context, DateTime.parse(retry))}.',
+        'Setup can be retried after ${date(context, DateTime.parse(retry))}.',
       ),
     if (data.storeCoverage &&
         data.active(DateTime.now()) &&
@@ -497,7 +517,10 @@ extension _View on _AccountGateState {
     if (data.access['graceUntil'] case final String until)
       Text('Grace period ends ${date(context, DateTime.parse(until))}.'),
     if (data.eligible && !active && !stale && guest)
-      button('Retry connection setup', startDevice),
+      button(
+        'Retry connection setup',
+        directProduct ? () => activateDevice(trial: true) : startDevice,
+      ),
     if (directProduct &&
         data.accountTrialHours != null &&
         !active &&
@@ -537,8 +560,13 @@ extension _View on _AccountGateState {
         icon: const Icon(Icons.redeem),
         label: const Text('Claim voucher'),
       ),
-    if (data.canSubscribe &&
-        (!active || data.free) &&
+    if (!_AccountGateState.purchasesEnabled)
+      const Text('Test build · New purchases are disabled.'),
+    if (_AccountGateState.purchasesEnabled &&
+        data.canSubscribe &&
+        (!active ||
+            data.free ||
+            (store && data.access['exclusiveCoverage'] == false)) &&
         data.billing != 'scheduled' &&
         !data.paymentIssue) ...[
       if (direct && data.webCheckout && !guest)
@@ -551,16 +579,44 @@ extension _View on _AccountGateState {
         const Text('Sign in with an account that has VPN access.'),
       if (store && !data.portalOnly && offers.isEmpty)
         const Text('Subscriptions are currently unavailable in this store.'),
-      if (store && !data.portalOnly && offers.isNotEmpty) ...[
+      if (store &&
+          !data.portalOnly &&
+          offers.isNotEmpty &&
+          !data.supports('purchasePreflight'))
         const Text(
-          'FortisNet VPN · 3 simultaneous devices. Payment starts at purchase. Store access overlaps any remaining free time. Subscriptions renew automatically until cancelled in your store settings.',
+          'The account service needs an update before new purchases. Existing purchases can still be restored.',
+        ),
+      if (store &&
+          !data.portalOnly &&
+          offers.isNotEmpty &&
+          data.supports('purchasePreflight')) ...[
+        Wrap(
+          children: [
+            for (final page in const ['Privacy', 'Terms'])
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => run(
+                        () => external(
+                          Uri.https(
+                            'vpn.fortisnet.io',
+                            '/${page.toLowerCase()}.html',
+                          ),
+                        ),
+                      ),
+                child: Text('VPN $page'),
+              ),
+          ],
+        ),
+        const Text(
+          'FortisNet VPN · 3 simultaneous devices. Payment starts at purchase. Store access overlaps any remaining free or prepaid time. Subscriptions renew automatically until cancelled in your store settings.',
         ),
         if (guest && data.deviceProfile?.recoveryReady != true) ...[
           const Text(
             'Protect your purchase first. Save a recovery code or link a passkey. Your store receipt alone cannot recover a lost profile.',
           ),
-          button('Save recovery code before purchase', guestBackup),
-          button('Link a passkey instead', requestQr),
+          button('Protect with a passkey (recommended)', requestQr),
+          button('Use a recovery code instead', guestBackup),
         ] else
           for (final p in offers)
             button(
@@ -600,6 +656,7 @@ extension _View on _AccountGateState {
     ],
     if (store && !data.portalOnly)
       button('Restore purchases', () async {
+        pending.selectOwner(data.id, manual: true);
         await InAppPurchase.instance.restorePurchases(
           applicationUserName: data.id,
         );
@@ -614,7 +671,7 @@ extension _View on _AccountGateState {
     AccountPlan data,
     DeviceProfile profile,
   ) {
-    final now = DateTime.now();
+    final now = data.estimatedNow(DateTime.now());
     String timestamp(DateTime? t) => t == null ? 'Pending' : date(context, t);
     final identity = data.devices.where((d) => d.local).firstOrNull;
     final started = profile.startedAt;
@@ -664,11 +721,11 @@ extension _View on _AccountGateState {
           const SizedBox(height: 8),
           if (data.trial == 'exhausted')
             const Text(
-              'All three setup windows have ended. The free trial never started. Link an existing subscription or choose a plan.',
+              'Setup is paused. Your trial has not started. Check the retry time above or contact support.',
             )
           else if (data.eligible)
             const Text(
-              'The setup window ended. Retry setup to get another 15 minutes to connect. Your free time has not started.',
+              'Start setup to get 15 minutes to connect. Your free time has not started.',
             )
           else if (until != null && !until.isAfter(now))
             const Text(
@@ -695,7 +752,9 @@ extension _View on _AccountGateState {
               'Setup windows used',
               '${profile.attempts} of 3 · 15 minutes each',
             ),
-          if (started == null && profile.setupUntil != null)
+          if (started == null &&
+              profile.setupUntil != null &&
+              data.trial == 'setup')
             row('Setup deadline', timestamp(profile.setupUntil)),
           if (profile.hours != null) ...[
             row('First verified connection', timestamp(started)),
@@ -745,7 +804,7 @@ extension _View on _AccountGateState {
         ]),
         const SizedBox(height: 10),
         const Text(
-          'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Your existing trial deadline takes priority. You can also create an account for recovery and sharing across up to three approved devices.',
+          'Already have an account? Link this device using your passkey. It will appear alongside your other devices. The later active trial deadline is kept. You can also create an account for recovery and sharing across up to three approved devices.',
         ),
         if (pair == null) button('Link or create FortisNet account', requestQr),
         const Text(
@@ -807,7 +866,7 @@ extension _View on _AccountGateState {
     child: Text(label),
   );
 
-  List<Widget> management(AccountPlan data) => [
+  List<Widget> storeManagement(AccountPlan data) => [
     for (final provider in data.sources)
       if (provider == 'apple' || provider == 'google')
         TextButton(
@@ -828,6 +887,8 @@ extension _View on _AccountGateState {
                 : 'Manage Google Play subscription',
           ),
         ),
+  ];
+  List<Widget> management(AccountPlan data) => [
     if (!store)
       TextButton(
         onPressed: busy

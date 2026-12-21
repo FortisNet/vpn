@@ -42,7 +42,7 @@ fi
  fi
  flutter pub get --offline
  if test "$release" = yes; then
-   flutter build apk --release --target-platform android-arm64 --no-pub
+   sh tool/build-consumer.sh apk "${FW_TEST_CA_PEM:?Supply a disposable CA}" "${FW_TEST_CA_SHA256:?Supply its DER fingerprint}"
    exit 0
  fi
  sh tool/build-android-wire.sh
@@ -126,25 +126,36 @@ elif test "$1" = --aegis; then
 fi
 if test "$release" = yes; then
   device() { adb -s "$FW_EMULATOR" "$@"; }
+  device shell cmd connectivity airplane-mode enable
+  device shell svc wifi disable
+  device shell svc data disable
+  device shell cmd connectivity airplane-mode | grep -q enabled
+  for _ in $(seq 1 20); do
+    routes=$(device shell 'ip -4 route show table all && ip -6 route show table all')
+    if ! printf '%s\n' "$routes" | grep '^default ' | grep -v 'dev dummy0'; then break; fi
+    sleep 1
+  done
+  if printf '%s\n' "$routes" | grep '^default ' | grep -v 'dev dummy0'; then
+    echo 'Refusing to launch release with external routes' >&2
+    exit 1
+  fi
   device install "$tmp/smoke.apk"
   device shell am start -W -n io.fortisnet.vpn/.MainActivity
   for _ in $(seq 1 12); do
     sleep 1
     device shell uiautomator dump /sdcard/smoke.xml >/dev/null || continue
     device exec-out cat /sdcard/smoke.xml >"$tmp/screen"
-    # The phone dashboard places the collapsed enrollment panel below the globe.
-    if grep -q 'Full emulator' "$tmp/screen" || tr '<' '\n' <"$tmp/screen" |
-      grep -E '(text|content-desc)="Connect"' | grep -q 'enabled="true"'; then
-      echo 'Unexpected test mode or enabled Connect before enrollment' >&2
+    if grep -Eq 'Full emulator|No device profile|Simulate connection' "$tmp/screen"; then
+      echo 'Operator or simulation controls are exposed on first launch' >&2
       exit 1
     fi
-    if grep -q 'Device enrollment' "$tmp/screen" && grep -q 'No device profile' "$tmp/screen"; then
-      echo 'Release requires enrollment before Connect.'
+    if grep -Eq 'Quick Connect|Szybkie połączenie' "$tmp/screen" && grep -Eq 'Fortis VPN|Account and logs' "$tmp/screen"; then
+      echo 'Offline consumer dashboard is present. Device eligibility still needs an isolated online test.'
       exit 0
     fi
     device shell input swipe 30 1800 30 500 350
   done
-  echo 'Release enrollment screen unavailable' >&2
+  echo 'Release consumer dashboard unavailable' >&2
   exit 1
 fi
 adb -s "$FW_EMULATOR" install "$app/build/app/outputs/flutter-apk/app-debug.apk"

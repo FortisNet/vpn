@@ -441,16 +441,14 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           Semantics(
             liveRegion: true,
             child: Text(
-              phone.message ?? 'Checking protection…',
+              strings.localize(phone.message ?? 'Checking protection…'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
           if (clientIp != null && !AccountGate.hideIp(context))
             Text('IP · $clientIp'),
           if (!phone.active && period != null)
-            Text(
-              'No card or sign-in. Your $period start after we verify your connection. We use your device public key, integrity check and IP to verify eligibility. Allow VPN setup when prompted.',
-            ),
+            Text(strings.trialDetails(period)),
           const SizedBox(height: 8),
           FilledButton(
             onPressed: phone.busy
@@ -468,7 +466,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               phone.active
                   ? strings.disconnect
                   : period != null
-                  ? 'Try $period free'
+                  ? strings.tryFree(period)
                   : explicitChoice == null
                   ? strings.automatic
                   : strings.connectTo(explicitChoice!.city),
@@ -477,7 +475,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           if (explicitChoice != null && !phone.active)
             TextButton(
               onPressed: () => setState(() => explicitChoice = null),
-              child: const Text('Use automatic selection'),
+              child: Text(strings.localize('Use automatic selection')),
             ),
         ],
         Row(
@@ -535,14 +533,18 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             TextButton.icon(
               onPressed: loading ? null : refresh,
               icon: const Icon(Icons.refresh, size: 18),
-              label: Text(loading ? 'Checking…' : 'Refresh'),
+              label: Text(strings.localize(loading ? 'Checking…' : 'Refresh')),
             ),
           ],
         ),
         ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Text(
-            note ?? '',
+            consumer && note == 'Directory unavailable' && servers.isEmpty
+                ? strings.localize(
+                    'No servers available. Check your connection and tap Refresh.',
+                  )
+                : note ?? '',
             style: const TextStyle(color: Palette.secondary),
           ),
         ),
@@ -607,6 +609,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                     ),
                     subtitle: Text(
                       fresh ? '${s.ip} · ${s.loadLabel}' : s.ip,
+                      semanticsLabel: fresh
+                          ? s.loadLabel
+                          : strings.localize('Saved'),
                       style: const TextStyle(
                         color: Palette.secondary,
                         fontSize: 12,
@@ -619,7 +624,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                             (fresh || recheck)
                         ? TextButton(
                             onPressed: nodeAction(s),
-                            child: const Text('Connect'),
+                            child: Text(strings.localize('Connect')),
                           )
                         : vpn?.canSwitch(s, servers) == true
                         ? TextButton(
@@ -642,10 +647,11 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 ),
               ),
         ],
-        const Text(
-          'Your enrolled profile determines the VPN server.',
-          style: TextStyle(color: Palette.secondary, fontSize: 12),
-        ),
+        if (!consumer)
+          const Text(
+            'Your enrolled profile determines the VPN server.',
+            style: TextStyle(color: Palette.secondary, fontSize: 12),
+          ),
       ],
     );
   }

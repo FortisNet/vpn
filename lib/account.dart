@@ -86,6 +86,11 @@ class AccountClient {
           .timeout(const Duration(seconds: 10));
       if (result.statusCode == 401) {
         session = null;
+        if (text.contains('"profile_recovered"')) {
+          throw const AccountFailure(
+            'A recovery code was used on another device. This device was signed out. If this was unexpected, contact FortisNet support immediately.',
+          );
+        }
         throw const AccountFailure('Session expired. Sign in again.');
       }
       if (result.statusCode != 200) {
@@ -94,7 +99,16 @@ class AccountClient {
             'Too many attempts. Please try again in a minute.',
           );
         }
+        if (result.statusCode == 404) {
+          throw const AccountFailure(
+            'Update required. This service does not support this action yet.',
+          );
+        }
         final code = (jsonDecode(text) as Map)['error'];
+        if ((path == 'vpn/play' || path == 'vpn/apple') &&
+            (code == 'wrong_account' || code == 'bound_elsewhere')) {
+          throw const WrongStoreOwner();
+        }
         throw AccountFailure(switch (code) {
           'backup_expired' => 'The code was not activated. Create a new one and confirm within 10 minutes.',
           'recovery_required' =>
@@ -385,11 +399,18 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void setDirectoryRefresh(VoidCallback? callback) =>
       setState(() => refreshDirectory = callback);
 
+  static const purchasesEnabled = bool.fromEnvironment(
+    'FORTIS_PAYMENTS',
+    defaultValue: true,
+  );
   bool? reconnect;
   Future<void> readReconnect() async {
     try {
       final enabled = await native.invokeMethod<bool>('reconnectPreference');
-      if (mounted) setState(() => reconnect = enabled);
+      if (enabled == true) {
+        if (mounted) setState(() => reconnect = true);
+        await setReconnect(false);
+      }
     } catch (_) {
       /* Unsupported extension. */
     }
@@ -401,7 +422,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         'Could not update automatic connection. Check system VPN settings.',
       );
     }
-    reconnect = enabled;
+    if (mounted) setState(() => reconnect = enabled);
   }
 
   bool showingLogs = false;
@@ -630,6 +651,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     pair = null;
     offer = null;
     await loadPlan();
+    if (requested &&
+        guest &&
+        !active &&
+        plan?.eligible == true &&
+        directProduct) {
+      await activateDevice(trial: true);
+      await loadPlan();
+    }
     if (!requested || !active) await refresh();
   }
 
@@ -663,6 +692,19 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       }
     } finally {
       confirming = false;
+    }
+  }
+
+  Future<void> checkPayment() async {
+    if (plan?.supports('checkoutActions') != true) {
+      throw const AccountFailure(
+        'Payment checks require a newer account service.',
+      );
+    }
+    await api.request('vpn/payment-status', {});
+    await loadPlan();
+    if (plan?.pendingCheckout == true) {
+      message = 'Still awaiting provider confirmation. Do not pay again.';
     }
   }
 
@@ -990,6 +1032,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       }
       if (!mounted || api.session != session) return;
     }
+    pending.selectOwner(plan?.id);
     final delivery = await pending.deliver(
       sameSession: () => mounted && api.session == session,
       verify: (receipt) async {
@@ -1005,16 +1048,21 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (!mounted || api.session != session) return;
     if (delivery.verified > 0) await loadPlan();
     if (delivery.failure case final Object error) {
-      message = error is AccountFailure
+      message = error is WrongStoreOwner
+          ? 'This store purchase belongs to another profile. Sign in to that profile or recover it before buying again.'
+          : error is AccountFailure
           ? error.message
           : 'Purchase verification incomplete. Retry Restore purchases.';
-      if (delivery.verified == 0) return;
+      if (delivery.verified == 0 && error is! WrongStoreOwner) return;
     }
     final products = availableProducts(
       plan?.storeProducts,
       Platform.isAndroid ? 'play' : 'apple',
     );
-    if ((!active || plan?.free == true) &&
+    if (purchasesEnabled &&
+        (!active ||
+            plan?.free == true ||
+            plan?.access['exclusiveCoverage'] == false) &&
         products.isNotEmpty &&
         plan?.id != null &&
         plan?.canSubscribe == true &&
@@ -1217,7 +1265,18 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (d) => GuestRecoveryDialog(code: code),
+      builder: (d) => GuestRecoveryDialog(
+        code: code,
+        activate: () async {
+          if (!mounted || session != api.session || !guest || !foreground) {
+            return false;
+          }
+          final activated = await api.request('vpn/device/backup-confirm', {
+            'code': code,
+          });
+          return activated['recoveryReady'] == true && session == api.session;
+        },
+      ),
     );
     if (confirmed != true ||
         !mounted ||
@@ -1226,14 +1285,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         !foreground) {
       return;
     }
-    final activated = await api.request('vpn/device/backup-confirm', {
-      'code': code,
-    });
-    if (activated['recoveryReady'] != true) {
-      throw const AccountFailure('Could not verify your recovery code.');
-    }
-    await loadPlan();
     message = 'Recovery code activated. Keep it until you link your profile to a passkey.';
+    try {
+      await loadPlan();
+    } catch (_) {
+      message = 'Code activated. Refresh My Account to update your plan.';
+    }
   }
 
   Future<void> approveOther() async {
@@ -1337,7 +1394,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         builder: (d) => AlertDialog(
           title: const Text('Link this device?'),
           content: Text(
-            'Check the ID under Security in your browser. This moves this device and its VPN purchases to FortisNet account ${approved['target']}. Trials do not stack. If the destination has less coverage or no free slot, VPN access may stop.',
+            'Check the ID under Security in your browser. This moves this device and its VPN purchases to FortisNet account ${approved['target']}. Trials do not stack. ${approved['trialUntil'] == null ? 'No active trial reported.' : 'Trial ends ${date(context, DateTime.parse(approved['trialUntil']))}.'} Linking requires an available device slot.',
           ),
           actions: [
             TextButton(
@@ -1388,7 +1445,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   Future<void> activateDevice({bool trial = false}) async {
     final useProduct =
-        directProduct && (!trial || plan?.accountTrialHours != null);
+        directProduct && (!trial || guest || plan?.accountTrialHours != null);
     final issuer = Platform.isMacOS
         ? macEnrollmentIssuer(
             await native.invokeMethod<String>('bundledIssuer'),
@@ -1437,7 +1494,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         needsReissue = false;
         activationVersion++;
         if (!recovering) {
-          await loadPlan();
+          await loadPlan(freshProduct: true);
           if (!requested) closeAccount();
         }
       }
@@ -1511,7 +1568,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   void cancelApproval() => setState(() => approval = null);
 
-  Future<void> loadPlan() async {
+  Future<void> loadPlan({bool freshProduct = false}) async {
     try {
       final next = AccountPlan.fromJson(await api.request('vpn'));
       if (!next.devices.any((d) => d.id == approval?.id)) approval = null;
@@ -1519,7 +1576,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       // A failed account read must never invalidate an offline credential.
       if (directProduct &&
           productExpiry > 0 &&
-          next.invalidatesProduct(plan, DateTime.now())) {
+          next.invalidatesProduct(freshProduct ? null : plan, DateTime.now())) {
         productExpiry = 0;
         needsReissue = true;
         await storage.write(key: _productMarker, value: 'withdrawn');

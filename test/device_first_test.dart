@@ -86,6 +86,9 @@ class RecoveryAccount extends DeviceAccount {
     if (path == 'vpn/device/backup-confirm') {
       expect(body, {'code': code});
       confirmations++;
+      if (confirmations == 1) {
+        throw const SocketException('Lost acknowledgement');
+      }
       return {'recoveryReady': true};
     }
     final plan = await super.request(path, body);
@@ -150,11 +153,16 @@ void main() {
             .onPressed,
         isNull,
       );
-      await tester.enterText(find.byType(TextField).last, 'T3sT_z');
+      await tester.enterText(find.byType(TextField).last, api.code);
       await tester.pump();
       await tap('Activate code');
-      await tester.pumpAndSettle();
+      // The account drawer stays busy while the modal owns the operation.
+      await tester.pump(const Duration(milliseconds: 200));
       expect(api.confirmations, 1);
+      expect(find.textContaining('Activation unconfirmed'), findsOneWidget);
+      await tap('Retry activation');
+      await tester.pumpAndSettle();
+      expect(api.confirmations, 2);
       expect(find.text('Replace recovery code'), findsOneWidget);
       expect(find.text(api.code), findsNothing);
     },

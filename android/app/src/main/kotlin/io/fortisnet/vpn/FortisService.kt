@@ -211,7 +211,6 @@ class FortisService : VpnService() {
             watchTransport()
             val device = checkNotNull(builder.establish())
             tun = device
-            getSharedPreferences("protection", MODE_PRIVATE).edit().putBoolean("started", true).apply()
             protection = {
                 when {
                     Build.VERSION.SDK_INT < 29 -> "unknown"
@@ -363,7 +362,11 @@ class FortisService : VpnService() {
                             policy.ready()
                             suite = negotiated
                             currentIP = if (peer.temporary) peer.gateway else null
-                            if (since == 0L) since = SystemClock.elapsedRealtime()
+                            if (since == 0L) {
+                                since = SystemClock.elapsedRealtime()
+                                if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
+                                    .edit().putBoolean("started", true).apply()
+                            }
                             association = id
                             state = "active"
                         }
@@ -757,6 +760,7 @@ class FortisService : VpnService() {
     }
 
     override fun onRevoke() {
+        getSharedPreferences("protection", MODE_PRIVATE).edit().remove("started").apply()
         mainExecutor.execute { releaseTunnel(); stopSelf() }
     }
 

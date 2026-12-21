@@ -237,8 +237,8 @@ final class TunnelManager {
       }
       if call.method == "setReconnect" {
         guard let enabled = call.arguments as? Bool else { finish("invalid"); return }
-        // Enabling takes effect only on the next explicit Connect. Disabling
-        // also disarms an already installed rule before reporting success.
+        // Retire legacy rules until expired-access recovery passes device tests.
+        guard !enabled else { finish("denied"); return }
         if !enabled, let manager = existing, manager.isOnDemandEnabled {
           manager.isOnDemandEnabled = false
           manager.onDemandRules = nil
@@ -367,9 +367,8 @@ final class TunnelManager {
     manager.protocolConfiguration = config
     manager.localizedDescription = "FortisNet VPN"
     manager.isEnabled = true
-    let reconnect = UserDefaults.standard.bool(forKey: "reconnectAfterRestart")
-    manager.onDemandRules = reconnect ? [NEOnDemandRuleConnect()] : nil
-    manager.isOnDemandEnabled = reconnect
+    manager.onDemandRules = nil
+    manager.isOnDemandEnabled = false
     manager.saveToPreferences { error in
       guard error == nil else { finish("denied"); return }
       manager.loadFromPreferences { error in
@@ -379,7 +378,7 @@ final class TunnelManager {
               saved.serverAddress == profile.gateway,
               saved.providerConfiguration?["profile"] as? String == id,
               saved.includeAllNetworks, !saved.excludeLocalNetworks else { finish("unknown"); return }
-        if reconnect && [.connecting, .connected, .reasserting].contains(manager.connection.status) {
+        if [.connecting, .connected, .reasserting].contains(manager.connection.status) {
           finish("connecting")
           return
         }

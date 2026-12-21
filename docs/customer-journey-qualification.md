@@ -87,3 +87,49 @@ These measurements describe a development checkout. No public service, customer'
 | Node OS helper tests | 28 isolated enrollment, HTTPS API, policy and health tests passed with OpenSSL 3. The disposable issuer script also passed replay, malformed input, expiry and concurrent claim checks. The separate native mock issuer suite still requires nlohmann/json.hpp. |
 
 The recovery test used a simulated paid contract and a virtual passkey. The StoreKit test used Apple's local transaction fixture independently. A complete storefront-to-reinstalled-device purchase and restore still needs an isolated sandbox. The private gateway and Android loopback are separate tests. Neither demonstrates a changed public IP, physical radio behavior or host kernel forwarding.
+
+## Round three candidate
+
+These are local engineering checks. The independent review and decisions about release are still pending. Do not combine different test fixtures into one end-to-end result.
+
+| Area | Changes and remaining checks |
+|---|---|
+| Checkout | Review the pending order in the portal, continue it, request a provider check, or cancel an unpaid card session. Test delayed webhooks and a payment racing cancellation. Verify real provider behavior separately. |
+| Recovery | Link a passkey first. The fallback uses a full saved-code check and retries the same candidate on an uncertain response. The displaced VPN session can receive an alert on its next API request within seven days. Offline devices cannot receive this alert immediately. |
+| Store ownership | A mismatched receipt is skipped for the current profile in memory until manual restore or an account change. Relaunch can recheck it. Existing verified transactions still settle even if an older client missed preflight. Check simultaneous purchases in a real store sandbox. |
+| Trial | Updated registration reserves eligibility. The first signed bind opens setup. Only the first issued credential in each window counts. A lost response after issuance or a gateway fault can still count. Confirmation requires the signed exit receipt. Review the later active deadline before linking. |
+| Protection | An Android interruption marker follows an authenticated full-device tunnel. Android settings remain in the user's control. Apple automatic restart is disabled and the app attempts to disarm legacy preferences. Test revocation, expired coverage, system reboot, process termination and real lockdown on physical hardware. |
+| Compatibility | See account-page/docs/operations.md. Exercise migration before API rollout and verify old and new clients separately. Front-end capabilities do not grant access. |
+| Consumer build | Use the tester command below. There is no implicit issuer fallback. Eligibility also needs a compatible offer, valid attestation, available gateways and receipt pins. |
+| Renewals | The payment status control asks the provider through a throttled API. Retry periods use the original paid deadline. Deferred first charges remain pending until verified. |
+| Accessibility | Check status announcements, larger text, Polish and English, screen reader focus and two nodes with the same city name. Polish coverage is partial. Device IP and node IP are different. The city action omits the address. |
+| Release | Verify reviewed terms, retention periods, signed store builds, an isolated review environment, and real time from first tap to verified exit. The offline Android launch time measures none of the network steps. |
+
+### Isolated Android tester
+
+Use a disposable self-signed CA for local validation. A distribution build needs its own independently authenticated public gateway CA and fingerprint. The helper rejects private keys, an unexpected fingerprint, a non-CA and certificates expiring within seven days. It selects direct access, hybrid identity and adaptive sessions. It disables new purchases while retaining restoration. The manual enrollment issuer is a different key. Never distribute a build using a lab CA.
+
+```sh
+sh tool/build-consumer.sh check "$FW_TEST_CA_PEM" "$FW_TEST_CA_SHA256"
+sh tool/build-consumer.sh appbundle "$FW_TEST_CA_PEM" "$FW_TEST_CA_SHA256"
+python3 -B tool/check-android-release.py
+```
+
+The release smoke harness needs a network-denied process sandbox, a disposable ARM64 emulator and the two exported variables above. It switches the emulator offline before installing the app. The release still has fixed service origins. Never press Connect or sign in against live services during local qualification. Use the independent loopback API tests and isolated gateway harness for those layers.
+
+### Local evidence for the third audit
+
+Measured against the working trees based on vpn `91a3b673ca8a` and account-page `9c57a13f2862`. No production services were used. The tester used a disposable CA. Do not use it for distribution.
+
+| Check | Result | Boundary |
+|---|---|---|
+| Account and portal | 92 passed, zero skipped | Disposable PostgreSQL, loopback Flutter client, native receipt signer, simulated provider responses. Includes failed cancellation, deferred invoice, renewal grace, ownership and recovery. |
+| Upgrade | Passed | Seeded a prior-schema setup row, applied the new schema twice, checked preservation and exercised the updated API role. A full rollback with queued live provider events remains untested. |
+| Flutter | Analyzer clean, 186 passed, five skipped in the ordinary run | Five FFI tests passed separately with native libraries. |
+| Android | 56 JVM tests, unsigned ARM64 bundle inspection and offline release smoke passed | On the first run a separate ADB server missed the disposable emulator. The assertions passed manually and the complete smoke script passed on a fresh run. The first bundle included unsupported ABIs. Restricting the tester to ARM64 fixed it. |
+| Android local transport | Passed | A separate debug APK authenticated an AEGIS-128L loopback peer and delivered an inner packet through the disposable Android TUN with external routes disabled. |
+| Native | Passed | Debug and release codecs, platform-key DTLS, Apple loopback signing, MTU, overlap and cutover. The Apple manager passed syntax parsing. No native macOS application launch or device reboot test. |
+| Docker gateway | 12 Flutter link tests passed, isolated IPv4 and routed IPv6 checks passed | Separate Linux lab with internal networks. No live London or public internet verification. |
+| Companion services | 11 website and 28 Node OS helper tests passed | Local Python test suites. |
+
+Remaining work includes the independent [third review](audits/mythos-5.2-vpn-journey-round-3.md), an isolated hosted store review path, actual provider transactions and notifications, physical device integrity, accessibility, termination and reboot testing, and a timed first connection with the same purchased or trial identity. Do not enable public purchases based on this table.
