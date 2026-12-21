@@ -112,7 +112,7 @@ void main() {
         await t.pumpWidget(
           AccountGate(
             client: api,
-            directDistribution: true,
+            directDistribution: true,enablePurchases:true,
             openExternal: (uri) async {
               opened = uri;
               return true;

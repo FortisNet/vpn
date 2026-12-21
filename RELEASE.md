@@ -1,5 +1,9 @@
 # FortisNet VPN release checklist
 
+**Local qualification only through audit four.** The consumer helper defaults to `FORTIS_ENV=tester` with billing off. `FORTIS_ENV=review` builds for isolated store sandbox verification. Both require an independently authenticated CA pin. Neither mode provisions a host or installs a certificate. The service names are reserved configuration values. Use a fresh device profile per environment. Never install one over a customer build. The store bundle identifier is shared. The build script writes the same artifact path for both variants, so archive and identify each output before starting the next job.
+
+The script copies mobile sources to a fresh directory, scopes service URLs, credential aliases and cache names, and resolves previously cached Flutter dependencies offline. The CI signing fixture only validates packaging. Raw Flutter launches still use the normal service endpoints. Do not launch one for isolated tests. See the [fourth audit qualification record](docs/customer-journey-qualification.md).
+
 Development status on 14 December 2026. No platform is approved for public distribution. The stock Node OS image starts no VPN gateway. The [protocol qualification plan](https://github.com/FortisNet/fortiswire/blob/main/docs/security/fortiswire-qualification.md) tracks the separate protocol and gateway tests.
 
 ## Priorities in order
@@ -33,7 +37,7 @@ flutter test
 sh tool/test-native.sh
 sh tool/test-ios-wire.sh
 sh tool/build-android-wire.sh
-flutter build appbundle --release --target-platform android-arm64
+sh tool/build-consumer.sh appbundle "$FW_TEST_CA_PEM" "$FW_TEST_CA_SHA256"
 python3 -B tool/check-android-release.py
 sh tool/fortiswire-android.sh --release-smoke
 (cd android && ./gradlew :app:testDebugUnitTest)

@@ -132,4 +132,21 @@ Measured against the working trees based on vpn `91a3b673ca8a` and account-page 
 | Docker gateway | 12 Flutter link tests passed, isolated IPv4 and routed IPv6 checks passed | Separate Linux lab with internal networks. No live London or public internet verification. |
 | Companion services | 11 website and 28 Node OS helper tests passed | Local Python test suites. |
 
-Remaining work includes the independent [third review](audits/mythos-5.2-vpn-journey-round-3.md), an isolated hosted store review path, actual provider transactions and notifications, physical device integrity, accessibility, termination and reboot testing, and a timed first connection with the same purchased or trial identity. Do not enable public purchases based on this table.
+At round three the remaining work included the independent [third review](audits/mythos-5.2-vpn-journey-round-3.md), an isolated hosted store review path, actual provider transactions and notifications, physical device integrity, accessibility, termination and reboot testing, and a timed first connection with the same purchased or trial identity. Do not enable public purchases based on this table.
+
+## Round four local candidate — 21 December 2026
+
+The [third audit](audits/mythos-5.2-vpn-journey-round-3-report.md) assessed an earlier working tree. The local baseline commits are d66db846d26a in vpn and 379d30794b13 in account-page. The candidate also changes fortiswire from b849d0f79797. See the [fourth audit brief](audits/mythos-5.2-vpn-journey-round-4.md) for content identifiers. Keep the three changes together for review. No Node OS image was updated.
+
+| Check | Result | What remains unproven |
+|---|---|---|
+| Account and portal | TypeScript build and 97 tests passed, none skipped. Includes loopback Flutter, native receipt fixture, trial linking and simulated billing under restricted roles | Live payment, delivery and refund behavior |
+| Database | Synthetic prior database dump restored, migration repeated, grants applied. Startup denied with a missing required privilege | Customer backup restore, rollback and production permissions |
+| Flutter | Analyzer clean, 189 tests passed and five skipped. Five native cases passed separately | A single device completing all steps against an isolated fleet |
+| Android | 56 JVM tests passed. Unsigned ARM64 tester and review bundles passed inspection. Final offline tester launch reached dashboard in a disposable emulator. Android reported 3,327 ms cold activity launch | This is one launch sample. Time to verified protection has no end-to-end sample. Process death, reboot and lockdown need physical devices |
+| Tunnel | Separate Android debug lab authenticated AEGIS-128L and delivered an inner packet. Private Docker lab passed 12 link tests and IPv4 and IPv6 routing checks | The Docker run preceded the final UDP length check. No public traffic, production trust or London verification |
+| FortisWire | Linux make check, local hybrid and encrypted admission checks, platform-key DTLS sanitizer test passed. Includes restricted admission and authorized forwarding | No integrated release kernel test, dedicated service addresses or independent review of the new policy |
+| Apple | Native loopback signing, MTU, renewal, cutover and generated Swift syntax checks passed | Xcode could not resolve a package under the nested sandbox. The simulator run was blocked. No Apple app qualification |
+| Companion services | Website 11 and Node OS helper 28 passed locally | No deployment or repinning |
+
+The two Android variants used disposable test trust. Review and tester services have not been provisioned. Keep credentials, gateways, database and devices separate. The account reconciliation unit files were not installed. Simulated callbacks cannot substitute for provider sandbox receipts. Require approved terms, privacy and retention text, device testing and independent review before release. Keep the server purchase switch off for testers.

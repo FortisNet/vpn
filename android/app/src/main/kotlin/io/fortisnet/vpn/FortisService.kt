@@ -127,6 +127,7 @@ class FortisService : VpnService() {
         stopWatching = { manager.unregisterNetworkCallback(callback) }
     }
 
+    private var restartMode = START_NOT_STICKY
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "disconnect") {
             // Android may keep a VpnService bound until the TUN closes.
@@ -135,7 +136,12 @@ class FortisService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (tun != null) return START_NOT_STICKY
+        if (tun != null) return restartMode
+        // A sticky restart has no Intent. Never revive an explicitly stopped profile.
+        if (intent == null && !getSharedPreferences("protection", MODE_PRIVATE).getBoolean("started", false)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val managed = ManagedDevice(this)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
@@ -158,6 +164,7 @@ class FortisService : VpnService() {
         try {
             check(provisioned(this) && prepare(this) == null)
             System.loadLibrary("fortis_client")
+            if (intent == null) check(managed.hasProduct())
             val target = if (managed.hasProduct()) {
                 managed.productSession(intent?.getStringExtra("gateway"))
             } else if (managed.present()) {
@@ -214,6 +221,7 @@ class FortisService : VpnService() {
             protection = {
                 when {
                     Build.VERSION.SDK_INT < 29 -> "unknown"
+                    isLockdownEnabled && isAlwaysOn -> "continuous"
                     isLockdownEnabled -> "blockedOutside"
                     isAlwaysOn -> "alwaysOn"
                     else -> "optional"
@@ -235,7 +243,11 @@ class FortisService : VpnService() {
                 }
             }
             startWorker(device, target, RetryPolicy())
-            if (managed.hasProduct()) scheduleProduct(managed, device, 1)
+            if (managed.hasProduct()) {
+                scheduleProduct(managed, device, 1)
+                if (full) restartMode = START_STICKY
+            }
+            return restartMode
         } catch (_: Exception) {
             releaseTunnel()
             state = "failed"
@@ -365,7 +377,8 @@ class FortisService : VpnService() {
                             if (since == 0L) {
                                 since = SystemClock.elapsedRealtime()
                                 if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
-                                    .edit().putBoolean("started", true).apply()
+                                    .edit().putBoolean("started", true)
+                                    .putLong("lastAdmission", System.currentTimeMillis()).apply()
                             }
                             association = id
                             state = "active"
@@ -754,6 +767,7 @@ class FortisService : VpnService() {
         tun?.close()
         tun = null
         statusNotice = null
+        restartMode = START_NOT_STICKY
         protection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         state = "down"

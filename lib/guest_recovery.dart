@@ -1,5 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+
+class RecoveryRejected implements Exception {
+  const RecoveryRejected(this.reason);
+  final String reason;
+}
+
 /// The candidate stays in memory. Only a confirmed replacement is activated.
 class GuestRecoveryDialog extends StatefulWidget {
   const GuestRecoveryDialog({
@@ -16,18 +23,28 @@ class GuestRecoveryDialog extends StatefulWidget {
 
 class _GuestRecoveryDialogState extends State<GuestRecoveryDialog> {
   bool sending = false, unknown = false;
+  String? rejected;
   Future<void> confirm() async {
     if (sending || !matches) return;
     setState(() => sending = true);
     var ok = false;
     try {
       ok = await widget.activate();
+    } on RecoveryRejected catch (e) {
+      if (mounted) {
+        setState(() {
+          sending = false;
+          unknown = false;
+          rejected = e.reason;
+        });
+      }
+      return;
     } catch (_) {
       /* Retry the same candidate after a lost reply. */
     }
     if (!mounted) return;
     if (ok) {
-      Navigator.pop(context, true);
+      Navigator.pop(context, 'active');
       return;
     }
     setState(() {
@@ -40,7 +57,7 @@ class _GuestRecoveryDialogState extends State<GuestRecoveryDialog> {
   bool matches = false;
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !sending,
+    canPop: !sending && !unknown,
     child: AlertDialog(
       title: Text(
         checking ? 'Check your saved code' : 'Save your recovery code',
@@ -50,6 +67,8 @@ class _GuestRecoveryDialogState extends State<GuestRecoveryDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (rejected != null)
+              Semantics(liveRegion: true, child: Text(rejected!)),
             if (unknown)
               Semantics(
                 liveRegion: true,
@@ -57,17 +76,32 @@ class _GuestRecoveryDialogState extends State<GuestRecoveryDialog> {
                   'Activation unconfirmed. Keep both codes and retry this same code. Do not rely on the new code until confirmed.',
                 ),
               ),
-            if (!checking) ...[
+            if (rejected == null && !checking) ...[
               const Text(
-                'Save this code in a password manager. Anyone with it can take over your VPN profile. Never share it with support.',
+                'Save this code in a password manager. Paid profiles also require approval from an enrolled device. Keep a separate passkey. Never share it with support.',
               ),
               const SizedBox(height: 12),
               SelectableText(widget.code),
+              TextButton(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: widget.code));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Copied. Clear your clipboard after saving.',
+                        ),
+                      ),
+                    );
+                  }
+                },
+                child: const Text('Copy code'),
+              ),
               const SizedBox(height: 12),
               const Text(
                 'Confirm within 10 minutes. Your previous code stays active until you confirm.',
               ),
-            ] else ...[
+            ] else if (rejected == null) ...[
               const Text('Paste or enter the full code from your saved copy.'),
               TextField(
                 maxLength: 43,
@@ -90,10 +124,17 @@ class _GuestRecoveryDialogState extends State<GuestRecoveryDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: sending ? null : () => Navigator.pop(context, false),
+          onPressed: sending
+              ? null
+              : () => Navigator.pop(context, unknown ? 'unknown' : 'cancel'),
           child: const Text('Cancel'),
         ),
-        if (!checking)
+        if (rejected != null)
+          FilledButton(
+            onPressed: () => Navigator.pop(context, "replace"),
+            child: const Text("Create a new code"),
+          )
+        else if (!checking)
           FilledButton(
             onPressed: () => setState(() => checking = true),
             child: const Text('I saved it'),

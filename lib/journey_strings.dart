@@ -21,11 +21,19 @@ class JourneyStrings {
       : period;
   String trialDetails(String period) => polish
       ? 'Bez karty i logowania. Okres próbny (${duration(period)}) zacznie się po potwierdzeniu połączenia. Do sprawdzenia uprawnień używamy klucza publicznego urządzenia, wyniku kontroli integralności i adresu IP. Zezwól na konfigurację VPN.'
-      : 'No card or sign-in. Your $period start after we verify your connection. We use your device public key, integrity check and IP to verify eligibility. Allow VPN setup when prompted.';
+      : 'No card or sign-in. Free access lasts $period from your first verified connection. We use your device public key, integrity check and IP to verify eligibility. Allow VPN setup when prompted.';
   String get automatic => polish ? 'Szybkie połączenie' : 'Quick Connect';
   String localize(String value) => !polish
       ? value
+      : value.startsWith('Protected · Verified exit · ')
+      ? value.replaceFirst(
+          'Protected · Verified exit · ',
+          'Połączenie chronione · Potwierdzony adres IP · ',
+        )
       : const {
+              'Unexpected exit IP · Check connection':
+                  'Nieoczekiwany adres IP · Sprawdź połączenie',
+              'You are not protected': 'Brak ochrony',
               'Protected': 'Połączenie chronione',
               'Disconnected': 'Rozłączono',
               'Checking protection…': 'Sprawdzanie ochrony…',

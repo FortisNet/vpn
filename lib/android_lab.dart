@@ -189,12 +189,19 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   int switchID = 0;
 
   String? policy;
+  DateTime? lastAdmission;
   Future<void> readProtection() async {
     if (!AccountGate.present(context)) return;
     final revision = lifecycle;
     String? value;
     try {
       value = await channel.invokeMethod<String>('protectionPolicy');
+      if (value == 'interrupted') {
+        final t = await channel.invokeMethod<int>('lastAdmission');
+        if (t != null && t > 0 && mounted && revision == lifecycle) {
+          lastAdmission = DateTime.fromMillisecondsSinceEpoch(t);
+        }
+      }
     } catch (_) {
       value = null;
     }
@@ -492,13 +499,23 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   Future<void> check(int current) async {
     if (managed) {
       final peer = gatewayIP;
-      final evidence = await verifyExit(peer);
+      var evidence = await verifyExit(peer);
       if (mounted &&
           current == generation &&
           peer == gatewayIP &&
           foreground &&
           !switching) {
-        if (evidence == ExitEvidence.matched) AccountGate.verifiedExit(context);
+        if (evidence == ExitEvidence.matched &&
+            !await AccountGate.verifiedExit(context)) {
+          evidence = ExitEvidence.unavailable;
+        }
+        if (!mounted ||
+            current != generation ||
+            peer != gatewayIP ||
+            !foreground ||
+            switching) {
+          return;
+        }
         unawaited(readProtection());
         setState(() {
           proofAge
@@ -586,7 +603,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         busy: updating,
         message:
             error ??
-            (unconfigured && !running ? 'You are not protected' : message),
+            (unconfigured && !running && policy != 'interrupted'
+                ? 'You are not protected'
+                : message),
       ),
       controls: [
         if (!AccountGate.present(context)) ...[
@@ -672,12 +691,18 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             },
             child: Text(managed ? 'Verify exit again' : 'Retry HTTPS check'),
           ),
-        if (managed && AccountGate.present(context)) ...[
+        if (policy == 'interrupted' && !running && lastAdmission != null)
+          Text(
+            'Last tunnel started ${lastAdmission.toString().split(".").first}. Traffic may have left the VPN since then.',
+          ),
+        if ((managed || policy == 'interrupted') &&
+            AccountGate.present(context)) ...[
           Text(switch (policy) {
+            'continuous' => 'Android Always-on VPN and blocking are enabled.',
             'blockedOutside' => 'Android blocks connections outside the VPN.',
             'alwaysOn' =>
               'Always-on is enabled. Traffic outside the VPN is allowed.',
-            'optional' => 'Protection stops if Android closes the VPN. Always-on and blocking are off.',
+            'optional' => 'If Android stops the VPN, traffic can leave the tunnel before it restarts.',
             _ => 'Check Android settings for always-on and blocking status.',
           }),
           TextButton(

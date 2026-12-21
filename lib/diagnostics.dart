@@ -30,6 +30,8 @@ class Diagnostics extends ChangeNotifier {
     notifyListeners();
   }
 
+  Trace trialStart() => Trace._(this, 'Free start tap to verified gateway');
+
   Trace account(String path, bool post) {
     final route = path.split('?').first;
     final safe =

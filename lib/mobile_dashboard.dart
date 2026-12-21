@@ -400,8 +400,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final points = servers.map(directoryMarker).whereType<VpnNode>().toList();
     if (widget.tablet case final vpn?) {
+      final best =
+          leastBusy(servers) ?? servers.where((s) => s.canRecheck).firstOrNull;
+      final free = AccountGate.freePeriod(context) != null;
       return _TabletDashboard(
         vpn: vpn,
+        quick:
+            vpn.busy ||
+                vpn.active ||
+                best == null ||
+                loading ||
+                (!fresh && !recheck)
+            ? null
+            : () => connectCountry(best.country, null, free),
         connectCountry: connectCountry,
         canCheck:
             checkingSwitch == null && (loading ? vpn.active : fresh || recheck),

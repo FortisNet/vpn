@@ -35,7 +35,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
 
   Future<void> checkExit(String peer) async {
     final token = ++proofEpoch;
-    final evidence = await verifyExit(peer);
+    var evidence = await verifyExit(peer);
     if (!mounted ||
         !foreground ||
         !active ||
@@ -44,7 +44,18 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         peer != gatewayIP) {
       return;
     }
-    if (evidence == ExitEvidence.matched) AccountGate.verifiedExit(context);
+    if (evidence == ExitEvidence.matched &&
+        !await AccountGate.verifiedExit(context)) {
+      evidence = ExitEvidence.unavailable;
+    }
+    if (!mounted ||
+        token != proofEpoch ||
+        !foreground ||
+        !active ||
+        switching ||
+        peer != gatewayIP) {
+      return;
+    }
     setState(() {
       verifiedPeer = evidence == ExitEvidence.matched ? peer : null;
       proofAge

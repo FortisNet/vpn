@@ -48,7 +48,8 @@ const _productMarker = 'fortis.vpn.product.v1';
 
 class AccountFailure implements Exception {
   final String message;
-  const AccountFailure(this.message);
+  final String? code;
+  const AccountFailure(this.message, [this.code]);
 }
 
 class AccountClient {
@@ -89,6 +90,7 @@ class AccountClient {
         if (text.contains('"profile_recovered"')) {
           throw const AccountFailure(
             'A recovery code was used on another device. This device was signed out. If this was unexpected, contact FortisNet support immediately.',
+            'profile_recovered',
           );
         }
         throw const AccountFailure('Session expired. Sign in again.');
@@ -99,7 +101,17 @@ class AccountClient {
             'Too many attempts. Please try again in a minute.',
           );
         }
-        if (result.statusCode == 404) {
+        if (result.statusCode >= 500) {
+          throw const AccountFailure(
+            'Service temporarily unavailable. Retry in a moment.',
+          );
+        }
+        if (result.statusCode == 404 &&
+            const {
+              'vpn/purchase-check',
+              'vpn/payment-status',
+              'vpn/device/backup-confirm',
+            }.contains(path)) {
           throw const AccountFailure(
             'Update required. This service does not support this action yet.',
           );
@@ -110,7 +122,9 @@ class AccountClient {
           throw const WrongStoreOwner();
         }
         throw AccountFailure(switch (code) {
-          'backup_expired' => 'The code was not activated. Create a new one and confirm within 10 minutes.',
+          'backup_expired' => 'This code expired or was replaced. Discard this copy. Any previously active code is unchanged.',
+          'passkey_required' =>
+            'Link your profile with a passkey before purchasing.',
           'recovery_required' =>
             'Save a recovery code or link a passkey before purchasing.',
           'voucher_unavailable' => 'This voucher is invalid or unavailable.',
@@ -133,11 +147,12 @@ class AccountClient {
             'Free access is unavailable. Refresh your account.',
           'exit_required' =>
             'Connect through your registered gateway and try again.',
+          'purchase_in_progress' => 'Check the store where you started the purchase. Retry after five minutes if you did not pay.',
           'manage_subscription' => 'You already have a subscription or checkout in progress. Refresh My Account.',
           'offer_unavailable' => 'This offer has changed. Refresh My Account.',
           'subscription_required' => 'An active VPN plan is required.',
           _ => 'Request declined. Check your account and try again.',
-        });
+        }, code is String ? code : null);
       }
       final decoded = jsonDecode(text) as Map<String, dynamic>;
       trace.success();
@@ -178,8 +193,11 @@ class AccountGate extends StatefulWidget {
   static void showAccount(BuildContext context) =>
       context.findAncestorStateOfType<_AccountGateState>()?.openAccount();
 
-  static void verifiedExit(BuildContext context) {
-    context.findAncestorStateOfType<_AccountGateState>()?.confirmTrial();
+  static Future<bool> verifiedExit(BuildContext context) async {
+    return await context
+            .findAncestorStateOfType<_AccountGateState>()
+            ?.confirmTrial() ??
+        true;
   }
 
   static bool allowConnection(
@@ -236,6 +254,7 @@ class AccountGate extends StatefulWidget {
     super.key,
     required this.child,
     this.client,
+    this.enablePurchases = const bool.fromEnvironment('FORTIS_PAYMENTS'),
     this.directDistribution = const bool.fromEnvironment(
       'FORTIS_DIRECT_DISTRIBUTION',
     ),
@@ -245,7 +264,7 @@ class AccountGate extends StatefulWidget {
   final Future<bool> Function(String)? confirmOwner;
   final Future<bool> Function(Uri)? openExternal;
   final AccountClient? client;
-  final bool directDistribution;
+  final bool directDistribution, enablePurchases;
   final Widget child;
   @override
   State<AccountGate> createState() => _AccountGateState();
@@ -399,10 +418,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void setDirectoryRefresh(VoidCallback? callback) =>
       setState(() => refreshDirectory = callback);
 
-  static const purchasesEnabled = bool.fromEnvironment(
-    'FORTIS_PAYMENTS',
-    defaultValue: true,
-  );
+  bool get purchasesEnabled => widget.enablePurchases;
   bool? reconnect;
   Future<void> readReconnect() async {
     try {
@@ -460,6 +476,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     final quick = login && devicePeriod != null;
     if (freeStart && quick && requested && !busy) {
+      finishTrialMeasurement(false);
+      trialMeasurement = diagnostics.trialStart();
+      measurementDeadline = Timer(
+        const Duration(minutes: 10),
+        () => finishTrialMeasurement(false),
+      );
       prompting = false;
       openAccount();
       await WidgetsBinding.instance.endOfFrame;
@@ -550,7 +572,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   // Direct distribution must be explicitly selected at build time.
   bool get direct => !Platform.isIOS && widget.directDistribution;
   bool get store =>
-      !direct && (Platform.isIOS || Platform.isAndroid || Platform.isMacOS);
+      purchasesEnabled &&
+      !direct &&
+      (Platform.isIOS || Platform.isAndroid || Platform.isMacOS);
   VoidCallback? resumeConnection;
   Stopwatch? intentAge;
   bool foreground = true;
@@ -602,6 +626,19 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool get requested =>
       resumeConnection != null &&
       intentAge!.elapsed < const Duration(minutes: 10);
+  Trace? trialMeasurement;
+  Timer? measurementDeadline;
+  void finishTrialMeasurement(bool success) {
+    measurementDeadline?.cancel();
+    final sample = trialMeasurement;
+    trialMeasurement = null;
+    if (success) {
+      sample?.success();
+    } else {
+      sample?.failure(StateError('incomplete'));
+    }
+  }
+
   bool confirming = false;
   bool verificationDelayed = false;
   bool welcomeDismissed = false;
@@ -663,27 +700,52 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   static const welcomeKey = 'fortis.vpn.welcome.v1';
-  Future<void> confirmTrial() async {
-    if (plan?.trial != 'setup' ||
-        confirming ||
-        api.session == null ||
-        !foreground) {
-      return;
+  Future<bool> confirmTrial() async {
+    final starting = plan?.trial == 'setup';
+    if (!starting && plan?.setupRestricted != true) {
+      return plan != null || api.session == null;
     }
+    if (confirming || api.session == null || !foreground) return false;
     confirming = true;
     final session = api.session;
     try {
-      final body = <String, dynamic>{};
-      if (plan!.receiptRequired) {
-        final challenge = await api.request('vpn/trial/challenge', {});
-        if (!mounted || session != api.session || !foreground) return;
-        body['receipt'] = await gatewayReceipt(challenge['nonce'] as String);
+      if (starting) {
+        final body = <String, dynamic>{};
+        if (plan!.receiptRequired) {
+          final challenge = await api.request('vpn/trial/challenge', {});
+          if (!mounted || session != api.session || !foreground) return false;
+          body['receipt'] = await gatewayReceipt(challenge['nonce'] as String);
+        }
+        if (!mounted || session != api.session || !foreground) return false;
+        await api.request('vpn/trial/confirm', body);
       }
-      if (!mounted || session != api.session || !foreground) return;
-      await api.request('vpn/trial/confirm', body);
+      final cached = plan?.setupActivations;
+      if (!starting && cached != null && cached.isNotEmpty) {
+        await activateSetup(cached.first);
+      } else {
+        for (var i = 0; i < 10; i++) {
+          if (!mounted || session != api.session || !foreground) return false;
+          final current = await api.request('vpn');
+          if (!mounted || session != api.session || !foreground) return false;
+          if (current['setupRestricted'] != true) break;
+          final proofs = current['setupActivations'] as List?;
+          if (proofs != null && proofs.isNotEmpty) {
+            await activateSetup(proofs.first as String);
+            break;
+          }
+          if (i == 9) {
+            throw const AccountFailure('Waiting for gateway approval.');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+        }
+      }
       if (mounted && session == api.session) {
         setState(() => verificationDelayed = false);
-        sync();
+        if (starting || plan?.setupRestricted == true) {
+          finishTrialMeasurement(true);
+        }
+        if (starting) sync();
+        return true;
       }
     } catch (_) {
       if (mounted && session == api.session) {
@@ -693,6 +755,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     } finally {
       confirming = false;
     }
+    return false;
   }
 
   Future<void> checkPayment() async {
@@ -701,8 +764,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         'Payment checks require a newer account service.',
       );
     }
-    await api.request('vpn/payment-status', {});
+    final check = await api.request('vpn/payment-status', {});
     await loadPlan();
+    if (check['checked'] == 0) {
+      message = 'Account refreshed. No new provider check was available. For store payments use Restore purchases.';
+      return;
+    }
     if (plan?.pendingCheckout == true) {
       message = 'Still awaiting provider confirmation. Do not pay again.';
     }
@@ -974,6 +1041,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     timer?.cancel();
     checkoutTimer?.cancel();
     pairingTimer?.cancel();
+    measurementDeadline?.cancel();
     listener?.cancel();
     super.dispose();
   }
@@ -998,6 +1066,17 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     } on AccountFailure catch (e) {
       if (!automatic && pair == null) resumeConnection = null;
       message = e.message;
+      if (!automatic) finishTrialMeasurement(false);
+      if (e.code == 'profile_recovered') {
+        recoveryWarning = e.message;
+        message = '';
+        try {
+          await native.invokeMethod('disconnect');
+        } catch (_) {
+          recoveryWarning =
+              '${e.message} Check system VPN settings to confirm disconnection.';
+        }
+      }
       if (signedInBefore && api.session == null) {
         clearAccount();
         await storage.delete(key: _key);
@@ -1235,6 +1314,51 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     );
   }
 
+  void dismissRecoveryWarning() => setState(() => recoveryWarning = null);
+  String? recoveryWarning;
+  Future<void> showRecoveryApproval() async {
+    await requireOwner(
+      'Approve replacement of your account passkeys and sign out all devices',
+    );
+    final challenge = (await api.request(
+      'vpn/device/recovery-challenge',
+      {},
+    ))['challenge'];
+    final signed = await native.invokeMapMethod<String, String>(
+      'accountProof',
+      challenge,
+    );
+    if (signed == null) throw const AccountFailure('Device key unavailable.');
+    final result = await api.request('vpn/device/recovery-approval', {
+      'challenge': challenge,
+      'proof': signed['proof'],
+      'device': signed['device'],
+    });
+    final context = navigator.currentState?.overlay?.context;
+    if (context == null || !context.mounted || !foreground) return;
+    await showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Approve account recovery'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Use only on the FortisNet recovery page within five minutes. This replaces your passkeys and signs out every device. Never share this approval.',
+            ),
+            SelectableText(result['approval'] as String),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> guestBackup() async {
     if (!guest) return;
     await requireOwner('Create a one-time VPN recovery code');
@@ -1262,7 +1386,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     final context = navigator.currentState?.overlay?.context;
     if (context == null || !context.mounted || session == null) return;
-    final confirmed = await showDialog<bool>(
+    AccountFailure? signedOut;
+    final confirmed = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (d) => GuestRecoveryDialog(
@@ -1271,18 +1396,35 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           if (!mounted || session != api.session || !guest || !foreground) {
             return false;
           }
-          final activated = await api.request('vpn/device/backup-confirm', {
-            'code': code,
-          });
-          return activated['recoveryReady'] == true && session == api.session;
+          try {
+            final activated = await api.request('vpn/device/backup-confirm', {
+              'code': code,
+            });
+            return activated['recoveryReady'] == true && session == api.session;
+          } on AccountFailure catch (e) {
+            if (api.session == null) {
+              signedOut = e;
+              if (d.mounted) Navigator.pop(d, 'signed-out');
+              return false;
+            }
+            if (e.code == null) rethrow;
+            throw RecoveryRejected(e.message);
+          }
         },
       ),
     );
-    if (confirmed != true ||
-        !mounted ||
-        session != api.session ||
-        !guest ||
-        !foreground) {
+    if (signedOut != null) throw signedOut!;
+    if (!mounted || session != api.session || !guest || !foreground) return;
+    if (confirmed == 'replace') return guestBackup();
+    if (confirmed != 'active') {
+      message = confirmed == 'unknown'
+          ? 'Activation is uncertain. Keep both copies until you confirm a replacement.'
+          : 'No new code was activated. Keep any previous active code.';
+      try {
+        await loadPlan();
+      } catch (_) {
+        /* preserve the recovery advice */
+      }
       return;
     }
     message = 'Recovery code activated. Keep it until you link your profile to a passkey.';
@@ -1394,7 +1536,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         builder: (d) => AlertDialog(
           title: const Text('Link this device?'),
           content: Text(
-            'Check the ID under Security in your browser. This moves this device and its VPN purchases to FortisNet account ${approved['target']}. Trials do not stack. ${approved['trialUntil'] == null ? 'No active trial reported.' : 'Trial ends ${date(context, DateTime.parse(approved['trialUntil']))}.'} Linking requires an available device slot.',
+            'Check the ID under Security in your browser. This moves this device and its VPN purchases to FortisNet account ${approved['target']}. Trials do not stack. ${approved['discardsGuestTrial'] == true ? 'This account already used or reserved a trial. Linking removes any remaining guest free time or setup reservation. ' : ''}${approved['trialUntil'] == null ? 'No active trial reported.' : 'Trial ends ${date(context, DateTime.parse(approved['trialUntil']))}.'} Linking requires an available device slot.',
           ),
           actions: [
             TextButton(
@@ -1536,6 +1678,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void clearAccount() {
+    finishTrialMeasurement(false);
     if (guest) pair = null;
     resumeConnection = null;
     api.session = null;

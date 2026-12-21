@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 // The gateway intercepts this datagram on the authenticated inner route.
@@ -21,6 +22,42 @@ Future<String> gatewayReceipt(
   for (var i = 0; i < 32; i++) {
     probe[8 + i] = int.parse(nonce.substring(i * 2, i * 2 + 2), radix: 16);
   }
+  return _exchange(probe, endpoint, port, false);
+}
+
+Future<void> activateSetup(
+  String proof, {
+  InternetAddress? loopback,
+  int? testPort,
+}) async {
+  if ((loopback != null && !loopback.isLoopback) ||
+      (testPort != null && loopback == null) ||
+      proof.length != 139) {
+    throw const FormatException();
+  }
+  final bytes = base64Url.decode(base64Url.normalize(proof));
+  if (bytes.length != 104 ||
+      String.fromCharCodes(bytes.take(8)) != 'FWOPEN01') {
+    throw const FormatException();
+  }
+  final random = Random.secure();
+  final probe = Uint8List(136)
+    ..setAll(0, bytes)
+    ..setAll(104, List.generate(32, (_) => random.nextInt(256)));
+  await _exchange(
+    probe,
+    loopback ?? InternetAddress('159.65.209.165'),
+    testPort ?? 41972,
+    true,
+  );
+}
+
+Future<String> _exchange(
+  Uint8List probe,
+  InternetAddress endpoint,
+  int port,
+  bool opening,
+) async {
   final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
   try {
     socket.writeEventsEnabled = false;
@@ -33,6 +70,14 @@ Future<String> gatewayReceipt(
             packet.address != endpoint ||
             packet.port != port ||
             packet.data.length != 136) {
+          return;
+        }
+        if (opening) {
+          if (String.fromCharCodes(packet.data.take(8)) != 'FWOPENOK') return;
+          for (var i = 8; i < 136; i++) {
+            if (packet.data[i] != probe[i]) return;
+          }
+          reply.complete('ok');
           return;
         }
         for (var i = 0; i < 40; i++) {

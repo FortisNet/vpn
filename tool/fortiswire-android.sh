@@ -83,7 +83,7 @@ if test "$release" = yes; then
   "$JAVA_HOME/bin/keytool" -genkeypair -alias smoke -keyalg RSA -validity 1 -dname CN=FortisLab \
     -keystore "$tmp/key.p12" -storepass:env FW_TEST_PASS
   "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$tmp/key.p12" --ks-pass env:FW_TEST_PASS \
-    --out "$tmp/smoke.apk" "$app/build/app/outputs/apk/release/app-release-unsigned.apk"
+    --out "$tmp/smoke.apk" "$app/build/app/outputs/flutter-apk/app-release.apk"
   unset FW_TEST_PASS
 fi
 echo no | avdmanager create avd -n FortisLab -k 'system-images;android-35;google_apis_playstore;arm64-v8a' -d pixel_6
@@ -149,7 +149,7 @@ if test "$release" = yes; then
       echo 'Operator or simulation controls are exposed on first launch' >&2
       exit 1
     fi
-    if grep -Eq 'Quick Connect|Szybkie połączenie' "$tmp/screen" && grep -Eq 'Fortis VPN|Account and logs' "$tmp/screen"; then
+    if grep -Eq 'Quick Connect|Szybkie połączenie' "$tmp/screen" && grep -Eq 'FortisNet VPN' "$tmp/screen"; then
       echo 'Offline consumer dashboard is present. Device eligibility still needs an isolated online test.'
       exit 0
     fi

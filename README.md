@@ -8,7 +8,7 @@
 
 [From signup to renewal](docs/subscription-journey.md) · [Production acceptance checklist](docs/subscription-journey.md#production-acceptance-checklist)
 
-Where offered, new accounts get **3 days of free VPN access** starting at registration. All devices share one deadline. No payment method is required and the trial ends without a charge.
+Eligible device-first installations get **72 hours of free VPN access** after the account service verifies the first gateway connection. Registration alone does not start this trial. No card is required and it ends without a charge. Linked devices share the account deadline. See the [customer journey](docs/subscription-journey.md) and [local qualification limits](docs/customer-journey-qualification.md).
 
 **A high-performance VPN built for AI agents and humans.**
 

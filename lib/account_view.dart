@@ -12,11 +12,13 @@ String delegationUrl(String code) {
 enum _MenuDestination { account, refresh, logs }
 
 extension _View on _AccountGateState {
-  String? get accountNotice => api.session == null
-      ? null
-      : stale
-      ? 'Account sync failed'
-      : reminder;
+  String? get accountNotice =>
+      recoveryWarning ??
+      (api.session == null
+          ? null
+          : stale
+          ? 'Account sync failed'
+          : reminder);
 
   Widget accountApp() => MaterialApp(
     navigatorKey: navigator,
@@ -276,6 +278,15 @@ extension _View on _AccountGateState {
                         'Sync failed. Account details may be out of date.',
                         style: TextStyle(color: Palette.muted),
                       ),
+                    if (recoveryWarning != null)
+                      ListTile(
+                        title: Text(recoveryWarning!),
+                        trailing: IconButton(
+                          tooltip: 'Dismiss security alert',
+                          icon: const Icon(Icons.close),
+                          onPressed: dismissRecoveryWarning,
+                        ),
+                      ),
                     if (message.isNotEmpty)
                       Semantics(
                         liveRegion: true,
@@ -421,7 +432,7 @@ extension _View on _AccountGateState {
         'You can create an account in the browser. Return here after approval. No password is needed.',
       ),
       const Text(
-        'Use your recovery code in the browser to restore account access.',
+        'Use another passkey or your saved recovery code. Paid profiles also require approval from an enrolled device.',
       ),
       securityLink('Recover account', 'recover'),
       if (directProduct && _AccountGateState.hybridIdentity)
@@ -491,7 +502,7 @@ extension _View on _AccountGateState {
       ),
     if (data.pendingCheckout) ...[
       button('Check payment status', checkPayment),
-      if (_AccountGateState.purchasesEnabled &&
+      if (purchasesEnabled &&
           direct &&
           !guest &&
           data.access['checkoutId'] != null)
@@ -560,9 +571,9 @@ extension _View on _AccountGateState {
         icon: const Icon(Icons.redeem),
         label: const Text('Claim voucher'),
       ),
-    if (!_AccountGateState.purchasesEnabled)
+    if (!purchasesEnabled)
       const Text('Test build · New purchases are disabled.'),
-    if (_AccountGateState.purchasesEnabled &&
+    if (purchasesEnabled &&
         data.canSubscribe &&
         (!active ||
             data.free ||
@@ -611,12 +622,11 @@ extension _View on _AccountGateState {
         const Text(
           'FortisNet VPN · 3 simultaneous devices. Payment starts at purchase. Store access overlaps any remaining free or prepaid time. Subscriptions renew automatically until cancelled in your store settings.',
         ),
-        if (guest && data.deviceProfile?.recoveryReady != true) ...[
+        if (guest) ...[
           const Text(
-            'Protect your purchase first. Save a recovery code or link a passkey. Your store receipt alone cannot recover a lost profile.',
+            'Link a passkey before buying. A receipt or recovery code alone cannot recover a paid profile.',
           ),
           button('Protect with a passkey (recommended)', requestQr),
-          button('Use a recovery code instead', guestBackup),
         ] else
           for (final p in offers)
             button(
@@ -741,7 +751,8 @@ extension _View on _AccountGateState {
           const Text(
             'No free trial is available for this installation. Restore a purchase or link a subscription.',
           ),
-        if (data.trial == 'setup' && verificationDelayed)
+        if ((data.trial == 'setup' || data.setupRestricted) &&
+            verificationDelayed)
           const Text(
             'Waiting for gateway confirmation. Refresh your plan or reconnect to retry. Check the start time before leaving the app.',
           ),
@@ -765,7 +776,7 @@ extension _View on _AccountGateState {
           ),
           if (data.trial == 'setup')
             const Text(
-              'The gateway signs a one-time challenge. FortisNet checks the signature, device permission and exit IP. Keep the app open until the first connection is verified. If no start time appears, refresh, then reconnect before the setup deadline. Changing servers never restarts the clock.',
+              'Only setup services are reachable until verification. The gateway signs a one-time challenge. FortisNet checks the signature, device permission and exit IP. Keep the app open until the first connection is verified. If no start time appears, refresh, then reconnect before the setup deadline. Changing servers never restarts the clock.',
             ),
         ]),
         details('Registration details', Icons.devices_outlined, [
@@ -794,6 +805,8 @@ extension _View on _AccountGateState {
           ),
         ]),
         details('Purchases and recovery', Icons.shield_outlined, [
+          if (profile.recoveryReady)
+            button('Approve account recovery', showRecoveryApproval),
           const Text(
             'Save a recovery code or link a passkey now. Losing this installation without either can permanently lock you out. After linking, use the recovery settings for your account.',
           ),
@@ -804,7 +817,7 @@ extension _View on _AccountGateState {
         ]),
         const SizedBox(height: 10),
         const Text(
-          'Already have an account? Link this device using your passkey. It will appear alongside your other devices. The later active trial deadline is kept. You can also create an account for recovery and sharing across up to three approved devices.',
+          'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Accounts with a trial history keep their original deadline. You can also create an account for recovery and sharing across up to three approved devices.',
         ),
         if (pair == null) button('Link or create FortisNet account', requestQr),
         const Text(
@@ -904,6 +917,7 @@ extension _View on _AccountGateState {
       onPressed: busy ? null : () => run(approveOther),
       child: const Text('Approve another device'),
     ),
+    button('Approve account recovery', showRecoveryApproval),
     securityLink('Recovery settings', 'recovery-settings'),
     securityLink('Delete FortisNet account', 'delete-account'),
   ];
@@ -975,7 +989,9 @@ extension _View on _AccountGateState {
               ? 'Finish setup by ${date(context, data.expires!)}'
               : '${data.trial == 'active' ? 'Free VPN until' : 'Access until'} ${date(context, data.expires!)}',
         ),
-      if ((active || data.paymentIssue) && reminder != null)
+      if ((active || data.paymentIssue) &&
+          reminder != null &&
+          reminder != data.paymentNotice)
         Text(reminder!, style: const TextStyle(color: Palette.muted)),
       const SizedBox(height: 16),
       Text('$count / ${data.limit} connections reserved'),

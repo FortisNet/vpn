@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fortis_vpn/guest_recovery.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -98,6 +100,29 @@ class RecoveryAccount extends DeviceAccount {
 }
 
 void main() {
+  testWidgets('expired activation cannot loop on the same recovery code', (
+    tester,
+  ) async {
+    final code = 'a' * 43;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: GuestRecoveryDialog(
+            code: code,
+            activate: () async => throw const RecoveryRejected('Code expired'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('I saved it'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), code);
+    await tester.pump();
+    await tester.tap(find.text('Activate code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create a new code'), findsOneWidget);
+    expect(find.text('Activate code'), findsNothing);
+  });
   testWidgets(
     'guest recovery keeps the old code until the saved copy is checked',
     (tester) async {

@@ -81,6 +81,10 @@ class AccountPlan {
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
       billing = data['billing'] as String?,
       trial = data['trial'] as String?,
+      setupActivations = List<String>.from(
+        data['setupActivations'] ?? const [],
+      ),
+      setupRestricted = data['setupRestricted'] == true,
       receiptRequired =
           data['receiptRequired'] == true || data['deviceAccount'] != null,
       deviceProfile = data['deviceAccount'] == null
@@ -126,6 +130,9 @@ class AccountPlan {
     if (access['renewal'] == 'grace') {
       return 'Payment needs attention. Check your subscription with the provider.';
     }
+    if (access['checkoutState'] == 'renewal_pending') {
+      return 'Your provider is processing the renewal. Your current access deadline still applies.';
+    }
     if (access['checkoutState'] == 'failed' && billing == null) {
       return 'Your last checkout did not complete. Check payment history.';
     }
@@ -135,7 +142,8 @@ class AccountPlan {
   final int? accountTrialHours;
   final String? id, trial, billing;
   final DeviceProfile? deviceProfile;
-  final bool receiptRequired;
+  final List<String> setupActivations;
+  final bool receiptRequired, setupRestricted;
   bool get paymentIssue => billing == 'grace' || billing == 'past_due';
   String? get billingLabel => switch (billing) {
     'grace' => 'Payment failed. Update your card before access ends.',
