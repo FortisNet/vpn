@@ -1,0 +1,150 @@
+# Fortis VPN app navigation and debugging
+
+Use this map to find the code behind a user action. Paths are relative to the VPN
+repository. Follow the linked symbols in the current branch when behavior differs
+from a screenshot or an older benchmark.
+
+## Find the running screen
+
+[main.dart](../lib/main.dart) chooses the platform and wraps supported builds
+with [AccountGate](../lib/account.dart) when `FORTIS_ACCOUNT` is enabled.
+The account shell and platform dashboards have separate widget trees.
+
+| What you see | Start here | What to check |
+| --- | --- | --- |
+| Mac dashboard with Quick Connect | [DiscoveryDashboard](../lib/discovery_dashboard.dart), [ConnectionHeader](../lib/connection_header.dart) | Check the `discovery` flag and debug control path. A preview or link harness can bypass this dashboard. |
+| Android or iPhone | [AndroidLab](../lib/android_lab.dart), [IosVpnApp](../lib/ios_vpn.dart), [ServerAtlas](../lib/mobile_dashboard.dart) | Trace the platform callbacks supplied to the shared directory. A directory-only view can browse without a VPN controller. |
+| Tablet sidebar | [Tablet layout](../lib/tablet_dashboard.dart) | This file is part of the mobile dashboard library. Check both the available width and shortest side. |
+| Cog, login, device details, privacy or logs | [Account view](../lib/account_view.dart), [account state](../lib/account.dart), [log drawer](../lib/log_drawer.dart) | The cog opens My Account and Logs. The Mac dashboard registers Refresh with `bindDirectory`. Hide public IP is available under My Account before login. |
+| Sample nodes or simulated connections | [Preview service](../lib/Service/preview_vpn_service.dart) | The preview also supplies local map coordinates. Its connection result cannot establish that internet traffic used a gateway. |
+
+## Follow a click
+
+```mermaid
+flowchart TD
+    A[Directory and saved locations] --> B[Country list and globe]
+    B --> C[Country arrow]
+    C --> D[Expand or collapse]
+    B --> E[City marker]
+    E --> F[Clear filter, expand country and reveal city]
+    B --> G[Quick Connect or country body]
+    G --> H[Check access, refresh and rank candidates]
+    B --> I[City card]
+    I --> J[Keep the exact selected IP]
+    H --> K[Check selected gateway and device access]
+    J --> K
+    K --> L[Native connection or eligible switch]
+    L --> M[Confirm observed exit]
+```
+
+**Example with two London nodes.** The globe shows one marker labelled 2.
+Click it to see both IP cards. On Mac this can preselect a candidate without
+starting a tunnel. Clicking the UK country body asks for the best eligible
+gateway in that country. Clicking a London IP requests that specific gateway.
+If it becomes ineligible, surface the failure instead of silently choosing a
+different IP for that click. Automatic recovery has separate rules.
+
+### Where selection happens
+
+- [CountryHeader and CountryNodeRow](../lib/country_header.dart) separate the
+  country action from the disclosure arrow. A continuous background spans the
+  header and lazily built rows. Only the last row rounds the lower corners.
+- [NodeLoad, byCountry, leastBusy and directoryView](../lib/Service/node_load.dart)
+  handle city parsing, alphabetical display order, ranking and scoped refresh.
+  Sorting the display must leave the original directory order untouched.
+  A sole eligible node needs no CPU comparison. With several candidates,
+  missing measurements must never count as zero load. Follow `selectionCost`
+  in [RegisteredNode](../lib/Service/directory.dart) for current scoring.
+- On Mac, `connectCountry(null)` ranks across countries. The header can also
+  connect an existing selection directly. `cityCard` wires the entire
+  [CityCard](../lib/city_card.dart) to `change(true)` or an eligible `switchTo`.
+  The hover label is part of the same tap target. Keep the gateway IP through
+  `AccountGate.allowConnection` and check the selection again after async work.
+- On phones, `nodeAction` passes an exact node to `connectCountry`. On tablets,
+  `serverRow` calls `connectNode`. Check stale data, busy state and switch
+  eligibility on both paths. A signed-in account can still need activation.
+
+### What updates on screen
+
+[NetworkGlobe](../lib/network_globe.dart) groups markers by country code and
+normalized city name. `directoryMarker` requires a known city and country.
+A missing coordinate can leave a valid list entry without a pin. Check
+[the coordinate list](../lib/Service/preview_vpn_service.dart) before debugging
+the API. The land dots come from [land_points.csv](../assets/land_points.csv).
+
+The globe painter and interactive markers use the same projection. Zoom changes
+the radius and keeps the hit targets readable. The reset control restores scale
+and orientation. The link in `GlobeHeader` opens [FortisNet Nodes](https://blockchain.fortisnet.io/).
+[CityScroll](../lib/city_scroll.dart) waits for the expanded list to lay out.
+A distant row can be unmounted until the list reaches it. Keep the target key
+on only one row, even when several servers share a city.
+
+On Mac, inspect `fetchListing` for a loading issue. The fixed strip below search
+shows progress for a full refresh. A country lookup still sets `busy` but runs
+silently. Check the request generation before applying a delayed result.
+[Cached nodes](../lib/Service/directory_cache.dart) restore browsing while the
+network catches up. Saved status alone grants no access.
+
+The Mac sidebar pins warnings in `_SidebarNotice`. Account reminders remain
+clickable. If the IP is masked, check My Account settings first. For an
+unavailable profile, inspect activation and account state before blaming the
+directory. For stale charts compare [TrafficChart](../lib/traffic_chart.dart)
+and [DesktopTray](../lib/desktop_tray.dart). The Mac dashboard publishes tray
+updates from `_update` because a hidden window can stop rendering frames.
+
+## Trace a real connection
+
+Start with [account setup](account.md) and [subscription states](subscription-journey.md).
+Follow [product directory lookup](../lib/product_directory.dart) and the
+[managed and direct connection paths](connection-flow.md) for the active build.
+Trace each platform from the Flutter call to the code that owns packets.
+
+- **Apple.** [MacTunnel](../lib/Service/mac_tunnel.dart) sends calls over
+  `fortiswire/macos`. Both Apple targets use [TunnelManager.swift](../ios/Runner/TunnelManager.swift)
+  and [PacketTunnelProvider.swift](../ios/PacketTunnel/PacketTunnelProvider.swift).
+  The [Mac Xcode project](../macos/Runner.xcodeproj/project.pbxproj) includes
+  these files from the iOS tree. Check platform conditionals and both builds
+  when changing shared code.
+- **Android.** Start at [MainActivity](../android/app/src/main/kotlin/io/fortisnet/vpn/MainActivity.kt)
+  and follow [FortisService](../android/app/src/main/kotlin/io/fortisnet/vpn/FortisService.kt)
+  into [GatewaySession](../android/app/src/main/kotlin/io/fortisnet/vpn/GatewaySession.kt).
+  For standby issues inspect [StandbyAdmission](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyAdmission.kt)
+  and [StandbyPolicy](../android/app/src/main/kotlin/io/fortisnet/vpn/StandbyPolicy.kt).
+  Check [ExitProbe](../android/app/src/main/kotlin/io/fortisnet/vpn/ExitProbe.kt)
+  before interpreting recovery times.
+
+Separate the user's request, native tunnel status, observed exit IP and
+successful HTTPS traffic in a report. Check `verifyExit` in
+[directory.dart](../lib/Service/directory.dart). An unavailable IP check is
+inconclusive. Recovery must preserve one reader of OS packets. Use the
+[change-to-test map](connection-flow.md#how-to-verify-a-change) for standby,
+renewal and failure tests. Live route changes require separate coordination.
+
+## Verify an edit
+
+Run these commands from the VPN checkout after resolving dependencies with
+`flutter pub get` if needed.
+
+```sh
+flutter test --no-pub test/mac_session_test.dart test/dashboard_paint_test.dart
+flutter test --no-pub test/mobile_dashboard_test.dart test/tablet_dashboard_test.dart
+flutter test --no-pub test/node_load_test.dart test/directory_cache_test.dart
+flutter analyze --no-pub
+flutter test --no-pub --reporter expanded
+git diff --check
+```
+
+| Regression | Test and observable result |
+| --- | --- |
+| Wrong server or double connect | [Mac session tests](../test/mac_session_test.dart) check the requested IP using a fake tunnel. Test the row body, hover label and switch separately. |
+| Moving list or lost search result | In the same suite, hold a refresh pending and compare row coordinates. Collapse a country, filter another city and tap the original marker. |
+| Zoom, clipping or repeated painting | [Globe tests](../test/dashboard_paint_test.dart) check pin selection, reset, repainting and the vertical zoom controls above Rotate east. |
+| Narrow or tablet layout | [Phone tests](../test/mobile_dashboard_test.dart) and [tablet tests](../test/tablet_dashboard_test.dart) cover browsing, expiry and choosing an IP. |
+| Drawer or login regression | [Device and drawer tests](../test/account_devices_test.dart) and [subscription tests](../test/subscription_journey_test.dart) exercise account state and resuming setup. |
+
+For Mac UI verification see [macOS debug reload](../DEVELOPMENT.md#macos-debug-reload).
+Use **Save and Hot Reload** after external Dart edits. The
+[debug launcher](../tool/flutter-macos-debug) keeps sandbox protections intact.
+A startup change can require hot restart. Rebuild after Swift, entitlement or
+extension edits. A screenshot verifies layout only. Use an isolated device
+for routing tests and report skipped cases explicitly.
