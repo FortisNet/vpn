@@ -66,7 +66,7 @@ Expand a country on iPad to see each city, its IPv4 address and Connect. iOS che
 
 ### Country selection and CPU readings
 
-Each gateway signs its host CPU usage over the last heartbeat interval. The header shows the unweighted mean for ready servers with measurements, including coverage when incomplete. CPU is a proxy for host demand and does not measure ping, bandwidth or free enrollment slots. Expand a country to refresh immediately. Collapsed countries show Connect beside the country name on mobile and on hover or keyboard focus on Mac. Expanding a country hides its country-level Connect button.
+Each gateway signs its host CPU usage over the last heartbeat interval. Expand a country to see individual CPU readings. Screen readers also announce the country average when available. CPU is a proxy for host demand and does not measure ping, bandwidth or free enrollment slots. Tap the flag, country name or arrows to connect automatically. Hovering over the country or focusing it with the keyboard highlights the row and replaces the arrows with Connect. The separate chevron expands or collapses the server list without connecting. Expanding refreshes the country immediately.
 
 Choosing a country refreshes the directory before comparing eligible nodes. Among measured candidates prefer nodes without sustained CPU pressure, then lower weighted cost, younger readings, IP and node ID. See [the ranking rules](docs/connection-flow.md#1-discover-and-select). Readings aged 30 seconds or more are ignored. A sole ready node requires no comparison. With multiple unmeasured nodes choose one directly. The selected server must be authorized by the enrolled profile. Automatic migration between issuers or device profiles is unsupported.
 
@@ -266,8 +266,20 @@ The executable must match /gateway inside the guest. The launcher checks for the
 
 ### Capture connection diagnostics
 
-Restart the native app after building. Open **Logs** in the top bar. Clear the history before reproducing a problem, close the drawer, and press **Connect** once. After the status settles, reopen **Logs** and choose **Save logs**. The view shows the newest events first. The exported UTF-8 file is chronological with UTC timestamps. Review it before sharing.
+Restart the native app after building. Choose **⚙ → Logs** in the top bar. The **Hide public IP** switch is under **⚙ → My Account → Settings**, even before sign-in. Clear the history before reproducing a problem, close the drawer, and press **Connect** once. After the status settles, reopen **Logs** and choose **Save logs**. The view shows the newest events first. The exported UTF-8 file is chronological with UTC timestamps. Review it before sharing.
 
 The app retains up to 500 events in memory. Request numbers pair starts with results. Account and directory requests include the method, sanitized route, HTTP status when available, and duration. The logger excludes request and response bodies, headers, query strings, IP addresses, credentials and user traffic. A successful directory response only confirms discovery. Check the tunnel state and exit verification separately.
 
 On Apple platforms the packet tunnel runs in a separate process. It buffers up to 32 native request results for delivery on connection. When setup fails before that point, those individual results may be unavailable. On macOS 13 and iOS 16 or newer, the app can also retrieve a startup failure category from the OS. A lease failure occurs before the encrypted handshake. A handshake failure alone does not identify whether a firewall, gateway or client caused it. Clearing the view removes the app history. A new result from an in-flight native operation may still arrive.
+
+### macOS debug reload
+
+Open the VPN repository in VS Code, select **Fortis VPN (macOS)** and press F5. Use **Save and Hot Reload** in the debug toolbar after editing a Flutter widget. For edits made outside VS Code, use the same button explicitly. A hot reload preserves application state. Changes to startup logic may need a hot restart. Native Swift, entitlements and packet tunnel changes still require a rebuild.
+
+The macOS desktop runner in Flutter 3.50.1 normally copies the incremental Dart file into the app's container. macOS can deny this write even when the debug session is connected. The [project launcher](tool/flutter-macos-debug) selects Flutter's built-in VM service DevFS transport for macOS. The sandboxed process receives the update over the existing debug connection. No additional filesystem permission or change to the SDK installation is required.
+
+The launcher requires Python 3 and an initialized Flutter SDK on PATH or in FLUTTER_ROOT. It compiles an isolated copy of the Flutter tool into the ignored `.dart_tool/fortis-devfs/` directory. The first start takes longer. Changes to the SDK stamp, tool package configuration, desktop writer or launcher invalidate the cache. If the SDK's writer implementation changes, review the compatibility check before updating the launcher. Profile and release builds use stock Flutter.
+
+When opening the parent FortisNet folder, its own launch configuration needs `"customTool": "${workspaceFolder}/vpn/tool/flutter-macos-debug"` with the VPN folder as the working directory. From the VPN directory the equivalent terminal command is `tool/flutter-macos-debug run -d macos --dart-define=FORTIS_ACCOUNT=true`. Press `r` for a hot reload.
+
+If the debug console reports a write denial for `main.dart.incremental.dill`, confirm the selected configuration uses the project launcher. Stop an older session once with Shift+F5 while disconnected, then press F5. Closing only the window leaves the tray app running.

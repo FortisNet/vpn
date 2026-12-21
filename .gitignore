@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Optional local agent instructions. Shared guidance lives in docs/app-navigation.md.
+/SKILL.md

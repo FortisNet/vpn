@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/network_globe.dart';
+import 'package:fortis_vpn/Service/preview_vpn_service.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,6 +41,64 @@ void main() {
       await tester.tap(find.byTooltip('Rotate east'));
       await tester.pumpAndSettle();
       expect(painter(tester, NetworkGlobe).shouldRepaint(unchanged), isTrue);
+    },
+  );
+
+  testWidgets(
+    'zoom keeps pins interactive, respects limits and resets the view',
+    (tester) async {
+      final node = previewLocations.first;
+      String? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 216,
+              height: 260,
+              child: NetworkGlobe(
+                nodes: [node],
+                selected: null,
+                onSelect: (n) => chosen = n.id,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final plus = tester.getCenter(find.byTooltip('Zoom in'));
+      final minus = tester.getCenter(find.byTooltip('Zoom out'));
+      final east = tester.getCenter(find.byTooltip('Rotate east'));
+      expect(plus.dx, east.dx);
+      expect(minus.dx, east.dx);
+      expect(plus.dy, lessThan(minus.dy));
+      expect(minus.dy, lessThan(east.dy));
+      expect(tester.getCenter(find.byTooltip('Rotate west')).dy, east.dy);
+      final pin = find.byKey(ValueKey('globe-node-${node.id}'));
+      final origin = tester.getCenter(pin);
+      final initial = painter(tester, NetworkGlobe);
+      Future<void> press(String label) async {
+        await tester.tap(find.byTooltip(label));
+        await tester.pumpAndSettle();
+      }
+
+      await press('Zoom in');
+      expect(tester.getCenter(pin).dx, greaterThan(origin.dx));
+      expect(painter(tester, NetworkGlobe).shouldRepaint(initial), isTrue);
+      await tester.tap(pin);
+      expect(chosen, node.id);
+      await press('Zoom out');
+      expect(tester.getCenter(pin), origin);
+      for (var i = 0; i < 3; i++) {
+        await press('Zoom out');
+      }
+      expect(tester.getCenter(pin).dx, lessThan(origin.dx));
+      for (var i = 0; i < 9; i++) {
+        await press('Zoom in');
+      }
+      await press('Rotate east');
+      await press('Reset globe view');
+      expect(tester.getCenter(pin), origin);
+      expect(tester.takeException(), isNull);
     },
   );
 

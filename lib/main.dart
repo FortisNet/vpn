@@ -435,13 +435,7 @@ class _VpnDashboardState extends State<VpnDashboard> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Text(
-                              'Network globe',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 17,
-                              ),
-                            ),
+                            const GlobeHeader(),
                             const SizedBox(height: 4),
                             const Text(
                               'Drag to rotate · Select a marker to view its node',

@@ -129,6 +129,32 @@ class AccountClient {
 }
 
 class AccountGate extends StatefulWidget {
+  static VoidCallback? bindDirectory(
+    BuildContext context,
+    VoidCallback refresh,
+  ) {
+    final account = context.findAncestorStateOfType<_AccountGateState>();
+    if (account == null) return null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (account.mounted && context.mounted) {
+        account.setDirectoryRefresh(refresh);
+      }
+    });
+    return () {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (account.mounted && account.refreshDirectory == refresh) {
+          account.setDirectoryRefresh(null);
+        }
+      });
+    };
+  }
+
+  static String? notice(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.notice;
+
+  static void showAccount(BuildContext context) =>
+      context.findAncestorStateOfType<_AccountGateState>()?.openAccount();
+
   static void verifiedExit(BuildContext context) {
     context.findAncestorStateOfType<_AccountGateState>()?.confirmTrial();
   }
@@ -341,6 +367,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool prompting = false, hidden = false;
   static const privacyKey = 'fortis.vpn.hide-ip.v1';
 
+  VoidCallback? refreshDirectory;
+  void setDirectoryRefresh(VoidCallback? callback) =>
+      setState(() => refreshDirectory = callback);
+
   bool showingLogs = false;
   void openLogs() {
     setState(() => showingLogs = true);
@@ -437,47 +467,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> settings(BuildContext context) async {
-    final account = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => StatefulBuilder(
-        builder: (dialog, update) => AlertDialog(
-          title: const Text('Settings'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Hide public IP'),
-                subtitle: const Text('Mask your address on the dashboard.'),
-                value: hidden,
-                onChanged: (value) {
-                  setState(() => hidden = value);
-                  update(() {});
-                  run(
-                    () async =>
-                        storage.write(key: privacyKey, value: value.toString()),
-                  );
-                },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.person_outline),
-                title: Text(api.session == null ? 'Sign in' : 'My Account'),
-                onTap: () => Navigator.pop(dialog, true),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Done'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (mounted && account == true) openAccount();
+  void setIpHidden(bool value) {
+    setState(() => hidden = value);
+    run(() => storage.write(key: privacyKey, value: value.toString()));
   }
 
   ({String id, String ticket})? approval;
@@ -1440,16 +1432,19 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
 class _Privacy extends InheritedWidget {
   const _Privacy({
+    required this.notice,
     required this.activationVersion,
     required this.hidden,
     required this.signedOut,
     required super.child,
   });
+  final String? notice;
   final int activationVersion;
   final bool signedOut;
   final bool hidden;
   @override
   bool updateShouldNotify(_Privacy oldWidget) =>
+      notice != oldWidget.notice ||
       activationVersion != oldWidget.activationVersion ||
       hidden != oldWidget.hidden ||
       signedOut != oldWidget.signedOut;

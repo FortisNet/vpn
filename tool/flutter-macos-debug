@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Run the sandboxed macOS debug target with Flutter's VM Service DevFS writer."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urljoin
+
+
+def sdk_root():
+    if os.environ.get("FLUTTER_ROOT"):
+        return Path(os.environ["FLUTTER_ROOT"]).resolve()
+    executable = shutil.which("flutter")
+    if not executable:
+        sys.exit("Set FLUTTER_ROOT to the Flutter SDK used by VS Code.")
+    return Path(executable).resolve().parents[1]
+
+
+def prepare(tools, original, scratch):
+    # The SDK's default for desktop is a direct file copy. Selecting no
+    # device-specific writer lets DevFS use the same VM transport as mobile.
+    config = json.loads(original.read_text())
+    for pkg in config["packages"]:
+        if pkg["name"] == "flutter_tools":
+            pkg["rootUri"] = scratch.as_uri() + "/"
+        else:
+            pkg["rootUri"] = urljoin(original.as_uri(), pkg["rootUri"])
+    shutil.copytree(tools / "lib", scratch / "lib")
+    desktop = scratch / "lib/src/desktop_device.dart"
+    source = desktop.read_text()
+    signature = "DevFSWriter createDevFSWriter("
+    local = "return LocalDevFSWriter(fileSystem: _fileSystem);"
+    if source.count(signature) != 1 or source.count(local) != 1:
+        sys.exit("Flutter desktop DevFS changed. Review tool/flutter-macos-debug for this SDK.")
+    desktop.write_text(source.replace(signature, "DevFSWriter? createDevFSWriter(")
+                       .replace(local, "if (id == 'macos') return null;\n    " + local))
+    packages = scratch / "package_config.json"
+    packages.write_text(json.dumps(config))
+    return packages
+
+
+def main(args):
+    root = sdk_root()
+    if sys.platform != "darwin" or args[:1] != ["run"] or any(
+        mode in args for mode in ("--release", "--profile")
+    ):
+        os.execv(root / "bin/flutter", ["flutter", *args])
+    tools = root / "packages/flutter_tools"
+    dart = root / "bin/cache/dart-sdk/bin/dart"
+    original = tools / ".dart_tool/package_config.json"
+    if not original.is_file():
+        sys.exit("Run flutter doctor once to initialize the Flutter SDK.")
+    os.environ["FLUTTER_ROOT"] = str(root)
+
+    # Build once per SDK and launcher revision. Publish only complete kernels,
+    # even if two VS Code windows start a session at the same time.
+    cache = Path(__file__).resolve().parents[1] / ".dart_tool/fortis-devfs"
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    revision = hashlib.sha256(os.fsencode(root))
+    for path in (Path(__file__), original, root / "bin/cache/flutter_tools.stamp",
+                 tools / "lib/src/desktop_device.dart"):
+        revision.update(path.read_bytes())
+    kernel = cache / (revision.hexdigest() + ".dill")
+    if not kernel.exists():
+        with tempfile.TemporaryDirectory(dir=cache) as directory:
+            scratch = Path(directory)
+            packages = prepare(tools, original, scratch)
+            output = scratch / "runner.dill"
+            subprocess.run([dart, f"--packages={packages}", "--snapshot-kind=kernel",
+                            f"--snapshot={output}", tools / "bin/flutter_tools.dart"],
+                           stdout=sys.stderr, check=True)
+            output.replace(kernel)
+
+    # Preserve the debugger's process, signals and --machine streams.
+    os.execv(dart, [dart, f"--packages={original}", kernel, *args])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

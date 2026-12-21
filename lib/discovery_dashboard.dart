@@ -6,7 +6,11 @@ import 'dart:io' show HttpException, SocketException;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'copyable_value.dart';
+import 'connection_header.dart';
+
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException;
+
 import 'traffic_chart.dart';
 import 'network_globe.dart';
 import 'Service/vpn_service.dart';
@@ -14,6 +18,8 @@ import 'Service/directory.dart';
 import 'palette.dart';
 import 'Service/node_load.dart';
 import 'country_header.dart';
+import 'city_scroll.dart';
+import 'city_card.dart';
 import 'desktop_tray.dart';
 import 'Service/mac_tunnel.dart';
 
@@ -36,6 +42,11 @@ class DiscoveryDashboard extends StatefulWidget {
 
 class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     with WidgetsBindingObserver {
+  static const _searchBorder = OutlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(12)),
+    borderSide: BorderSide(color: Palette.line),
+  );
+
   final gate = DirectoryRefreshGate();
   bool foreground = true;
   Timer? expiry;
@@ -76,9 +87,23 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   DirectorySnapshot? snapshot;
   int? _activation;
+  VoidCallback? _unbindDirectory;
+
+  void _refreshDirectory() {
+    if (mounted) unawaited(load());
+  }
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    _unbindDirectory ??= AccountGate.bindDirectory(context, _refreshDirectory);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _unbindDirectory ??= AccountGate.bindDirectory(context, _refreshDirectory);
+    if (hiddenAtWidth != MediaQuery.sizeOf(context).width) hiddenAtWidth = null;
     final version = AccountGate.activationVersion(context);
     if (_activation != null && _activation != version) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -92,7 +117,35 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   }
 
   final history = TrafficHistory();
+  final _search = TextEditingController();
+  final _list = ScrollController();
+  final _city = CityScroll();
   String search = '';
+
+  void _focusCity(VpnNode pin, List<RegisteredNode> nodes) {
+    final city =
+        nodes
+            .where(
+              (n) =>
+                  n.country == pin.country &&
+                  n.city.toLowerCase() == pin.city.toLowerCase(),
+            )
+            .toList()
+          ..sort((a, b) => a.id.compareTo(b.id));
+    if (city.isEmpty) return;
+    _update(() {
+      _search.clear();
+      search = '';
+      collapsed.remove(pin.country);
+      if (!active && !changing) {
+        selected =
+            leastBusy(city) ?? city.where((n) => n.canRecheck).firstOrNull;
+        failure = null;
+      }
+      _city.reveal(city.first.id, _list);
+    });
+  }
+
   Timer? refresh;
   void scheduleRefresh() {
     refresh?.cancel();
@@ -112,6 +165,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   String? message;
   bool busy = false;
+  bool _countryLookup = false;
   DateTime? updated;
   RegisteredNode? selected;
   Timer? polling;
@@ -119,6 +173,23 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   String? gateway;
   String? failure;
   final collapsed = <String>{};
+  // Match the compact content width in MainFlutterWindow. A full-screen
+  // window cannot resize, so a manual hide lasts until the width changes.
+  static const compactWidth = 408.0;
+  double? hiddenAtWidth;
+  Future<void> setGlobe(bool show, {bool initial = false}) async {
+    if (!initial) {
+      final width = MediaQuery.sizeOf(context).width;
+      setState(() => hiddenAtWidth = show ? null : width);
+    }
+    try {
+      await const MethodChannel('io.fortisnet.vpn/window')
+          .invokeMethod<void>('globe', show);
+    } on MissingPluginException {
+      // In widget tests the Flutter view has a fixed size.
+    }
+  }
+
   bool changing = false;
   bool querying = false;
   int generation = 0;
@@ -276,7 +347,39 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     }
   }
 
-  Future<void> connectCountry(String country) async {
+  Widget cityCard(RegisteredNode node) {
+    final connect = state == 'disconnected' && node.canRecheck;
+    final canSwitch =
+        state == 'connected' &&
+        node.canRecheck &&
+        gateway != node.ip &&
+        selected?.location == node.location;
+    return CityCard(
+      key: ValueKey(node.id),
+      node: node,
+      selected: selected?.id == node.id,
+      action: connect
+          ? 'Connect'
+          : canSwitch
+          ? (switching == node.ip ? 'Switching…' : 'Switch')
+          : null,
+      onTap: busy || changing || switching != null
+          ? null
+          : connect
+          ? () {
+              _update(() {
+                selected = node;
+                failure = null;
+              });
+              unawaited(change(true));
+            }
+          : canSwitch
+          ? () => switchTo(node)
+          : null,
+    );
+  }
+
+  Future<void> connectCountry(String? country) async {
     if (!AccountGate.allowConnection(
       context,
       resume: () async {
@@ -300,7 +403,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     _update(() {
       selected = best;
       failure = best == null
-          ? 'No current CPU samples for $country. Select a server directly.'
+          ? country == null
+                ? 'No current server measurements. Select a server directly.'
+                : 'No current CPU samples for $country. Select a server directly.'
           : null;
     });
     if (best != null) await change(true);
@@ -378,6 +483,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   @override
   void initState() {
     super.initState();
+    unawaited(setGlobe(false, initial: true));
     WidgetsBinding.instance.addObserver(this);
     if (widget.fetch == fetchDirectory) unawaited(restore());
     unawaited(widget.tray?.start((_) => change(!active)));
@@ -394,6 +500,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   @override
   void dispose() {
+    _search.dispose();
+    _list.dispose();
+    _unbindDirectory?.call();
     warmup.cancel();
     refresh?.cancel();
     polling?.cancel();
@@ -412,7 +521,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   Future<void> fetchListing(bool afterDisconnect, String? country) async {
     final epoch = generation;
-    _update(() => busy = true);
+    _update(() {
+      busy = true;
+      _countryLookup = country != null;
+    });
     DirectorySnapshot? next;
     String? error;
     final elapsed = Stopwatch()..start();
@@ -562,98 +674,128 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     final data = snapshot;
     const muted = TextStyle(color: Palette.secondary);
     final nodes = data?.nodes ?? const <RegisteredNode>[];
+    final notice = AccountGate.notice(context);
+    final warnings = <String>{
+      ?failure,
+      ?message,
+      if (data != null && nodes.isEmpty && message == null)
+        'No nodes have checked in during the last 90 seconds.',
+    };
     final filtered = nodes.where(
       (n) =>
           '${n.country} ${n.location} ${n.ip}'.toLowerCase().contains(search),
     );
-    final pins = nodes.map(directoryMarker).whereType<VpnNode>().toList();
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width > compactWidth && hiddenAtWidth != width;
+    final details = wide && width >= 720;
+    // Keep the country list steady while the map slides into view.
+    final sidebar = wide ? compactWidth - 32 : width - 32;
+    final panelWidth = width - compactWidth;
+    final gap = (panelWidth * .10).clamp(0.0, 18.0);
+    const minMap = 244.0;
+    final mapWidth = panelWidth - gap;
+    final pins = wide
+        ? nodes.map(directoryMarker).whereType<VpnNode>().toList()
+        : const <VpnNode>[];
+    final ready =
+        state == 'disconnected' &&
+        !busy &&
+        (nodes.any((n) => n.canRecheck) ||
+            (data?.profileUnavailable == true &&
+                context.findAncestorWidgetOfExactType<AccountGate>() != null));
+    final quick = selected == null || nodes.length == 1;
+    final ip = data?.clientIp;
     return Scaffold(
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
             SizedBox(
-              width: 354,
+              width: sidebar,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      if (context
-                              .findAncestorWidgetOfExactType<AccountGate>() !=
-                          null)
-                        const Expanded(
-                          child: Text(
-                            'Servers',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 21,
-                            ),
-                          ),
-                        )
-                      else ...[
-                        Image.asset(
-                          'assets/fortis_mark.png',
-                          width: 30,
-                          height: 30,
+                  ConnectionHeader(
+                    status: label,
+                    verified: verified,
+                    disconnected: state == 'disconnected',
+                    publicIp: ip == '' ? null : ip,
+                    hideIp: AccountGate.hideIp(context),
+                    expanded: wide,
+                    onToggle: () => setGlobe(!wide),
+                    action: changing
+                        ? 'Please wait…'
+                        : stopping
+                        ? 'Disconnecting…'
+                        : active
+                        ? 'Disconnect'
+                        : quick
+                        ? 'Quick Connect'
+                        : 'Connect',
+                    onPressed: changing || stopping
+                        ? null
+                        : active
+                        ? () => change(false)
+                        : canConnect
+                        ? () => change(true)
+                        : ready && selected == null
+                        ? () => connectCountry(null)
+                        : null,
+                  ),
+                  if (selected != null && !active && !quick)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Selected · ${selected!.city}',
+                        style: const TextStyle(
+                          color: Palette.accent,
+                          fontSize: 12,
                         ),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'Fortis VPN',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 21,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      TextButton.icon(
+                      ),
+                    ),
+                  if (context.findAncestorWidgetOfExactType<AccountGate>() ==
+                      null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
                         onPressed: busy || stopping ? null : load,
                         icon: const Icon(Icons.refresh, size: 18),
                         label: const Text('Refresh'),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
+                    ),
+                  const SizedBox(height: 16),
                   TextField(
+                    controller: _search,
                     onChanged: (v) =>
                         setState(() => search = v.trim().toLowerCase()),
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       isDense: true,
                       hintText: 'Search countries, cities or IP',
-                      prefixIcon: const Icon(Icons.search),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
+                      prefixIcon: Icon(Icons.search),
+                      enabledBorder: _searchBorder,
+                      focusedBorder: _searchBorder,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 10,
+                    child: Center(
+                      child: busy && !_countryLookup
+                          ? const LinearProgressIndicator(minHeight: 2)
+                          : null,
+                    ),
+                  ),
                   if (nodes.isNotEmpty && filtered.isEmpty)
                     const Text('No matching servers', style: muted),
                   Expanded(
                     child: ListView(
+                      controller: _list,
                       children: [
-                        if (busy) const LinearProgressIndicator(minHeight: 2),
-                        if (message != null)
-                          Text(
-                            message!,
-                            style: const TextStyle(color: Palette.muted),
-                          ),
-                        if (data != null && data.nodes.isEmpty)
-                          const Text(
-                            'No nodes have checked in during the last 90 seconds.',
-                            style: muted,
-                          ),
+                        if (!details && state == 'connected')
+                          TrafficChart(history, cpu),
                         for (final group in byCountry(filtered).entries) ...[
                           CountryHeader(
                             name: group.key,
                             nodes: group.value,
-                            desktop: true,
                             expanded: !collapsed.contains(group.key),
                             onToggle: () {
                               _update(() {
@@ -675,264 +817,125 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                           ),
                           if (!collapsed.contains(group.key))
                             for (final n in group.value)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: Material(
-                                  color: selected?.id == n.id
-                                      ? Palette.surface
-                                      : Palette.sidebar,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                    side: BorderSide(
-                                      color: selected?.id == n.id
-                                          ? Palette.accent
-                                          : Palette.line,
-                                    ),
-                                  ),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: !n.canRecheck || active || changing
-                                        ? null
-                                        : () => _update(() {
-                                            selected = n;
-                                            failure = null;
-                                          }),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            Icons.location_on_outlined,
-                                            color: selected?.id == n.id
-                                                ? Palette.accent
-                                                : Palette.secondary,
-                                            size: 18,
-                                          ),
-                                          const SizedBox(width: 9),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  n.location,
-                                                  style: const TextStyle(
-                                                    fontSize: 15,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                                Text(n.ip, style: muted),
-                                              ],
-                                            ),
-                                          ),
-                                          if (state == 'connected' &&
-                                              n.canRecheck &&
-                                              gateway != n.ip &&
-                                              selected?.location == n.location)
-                                            TextButton(
-                                              onPressed:
-                                                  switching != null ||
-                                                      busy ||
-                                                      changing
-                                                  ? null
-                                                  : () => switchTo(n),
-                                              child: Text(
-                                                switching == n.ip
-                                                    ? 'Switching…'
-                                                    : 'Switch',
-                                              ),
-                                            ),
-
-                                          Flexible(
-                                            child: FittedBox(
-                                              fit: BoxFit.scaleDown,
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.end,
-                                                children: [
-                                                  Text(
-                                                    n.vpnReady
-                                                        ? 'FortisWire'
-                                                        : n.saved
-                                                        ? 'Saved'
-                                                        : 'Discovery only',
-                                                    style: TextStyle(
-                                                      color: n.vpnReady
-                                                          ? Palette.accent
-                                                          : Palette.muted,
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                  Text(
-                                                    n.loadLabel,
-                                                    style: const TextStyle(
-                                                      color: Palette.secondary,
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                              CountryNodeRow(
+                                key: _city.keyFor(n.id),
+                                last: n == group.value.last,
+                                child: cityCard(n),
                               ),
                         ],
                       ],
                     ),
                   ),
-
-                  const Divider(),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.shield_outlined,
-                        color: verified ? Palette.accent : Palette.muted,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        label,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          failure ??
-                              (active
-                                  ? verified
-                                        ? 'Verified exit · $gateway'
-                                        : 'Expected exit · $gateway'
-                                  : null) ??
-                              (selected == null
-                                  ? 'Select a test node'
-                                  : 'Selected · ${selected!.location}'),
-                          style: TextStyle(
-                            color: failure != null
-                                ? Palette.muted
-                                : Palette.accent,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(132, 44),
-                          backgroundColor: Palette.accent,
-                          foregroundColor: Palette.darkInk,
-                        ),
-                        onPressed:
-                            changing || stopping || (!active && !canConnect)
-                            ? null
-                            : () => change(!active),
-                        icon: const Icon(Icons.power_settings_new),
-                        label: Text(
-                          changing
-                              ? 'Please wait…'
-                              : stopping
-                              ? 'Disconnecting…'
-                              : active
-                              ? 'Disconnect'
-                              : 'Connect',
-                        ),
-                      ),
-                    ],
-                  ),
+                  if (warnings.isNotEmpty || notice != null)
+                    _SidebarNotice(warnings: warnings, accountNotice: notice),
                 ],
               ),
             ),
-            const SizedBox(width: 18),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Palette.map,
-                  border: Border.all(color: Palette.line),
-                  borderRadius: BorderRadius.circular(18),
+            if (wide) ...[
+              SizedBox(width: gap),
+              Expanded(
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.center,
+                    minWidth: minMap,
+                    maxWidth: mapWidth.clamp(minMap, double.infinity),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Palette.map,
+                        border: Border.all(color: Palette.line),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (mapWidth >= minMap) const GlobeHeader(),
+                          Expanded(
+                            child: RepaintBoundary(
+                              child: NetworkGlobe(
+                                showControls: mapWidth >= minMap,
+                                nodes: pins,
+                                selected: pins
+                                    .where((p) => p.id == selected?.id)
+                                    .firstOrNull,
+                                onSelect: (pin) => _focusCity(pin, nodes),
+                              ),
+                            ),
+                          ),
+                          if (details && state == 'connected')
+                            TrafficChart(history, cpu),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarNotice extends StatelessWidget {
+  const _SidebarNotice({required this.warnings, required this.accountNotice});
+
+  final Set<String> warnings;
+  final String? accountNotice;
+
+  @override
+  Widget build(BuildContext context) {
+    const style = TextStyle(color: Palette.muted, fontSize: 12, height: 1.35);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        color: Palette.sidebar,
+        border: Border.all(color: Palette.line),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline, color: Palette.muted, size: 16),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .2,
+              ),
+              child: SingleChildScrollView(
+                primary: false,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Network globe',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            const Text('Your Mac’s public IP', style: muted),
-                            if (AccountGate.hideIp(context))
-                              const Text('••••••••')
-                            else
-                              CopyableValue(
-                                data?.clientIp == '' ? null : data?.clientIp,
-                                label: 'public IP',
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    Expanded(
-                      child: RepaintBoundary(
-                        child: NetworkGlobe(
-                          nodes: pins,
-                          selected: pins
-                              .where((p) => p.id == selected?.id)
-                              .firstOrNull,
-                          onSelect: (pin) {
-                            final node = nodes.firstWhere(
-                              (n) => n.id == pin.id,
-                            );
-                            if (active || changing || !node.canRecheck) return;
-                            _update(() {
-                              selected = node;
-                              failure = null;
-                              collapsed.remove(node.country);
-                            });
-                          },
-                        ),
+                    if (warnings.isNotEmpty)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(warnings.join('\n'), style: style),
                       ),
-                    ),
-                    if (state == 'connected')
-                      TrafficChart(history, cpu)
-                    else
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Palette.surface,
-                          borderRadius: BorderRadius.circular(12),
+                    if (accountNotice case final text?)
+                      TextButton(
+                        onPressed: () => AccountGate.showAccount(context),
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        child: const Text(
-                          'Connect routes Mac internet traffic and DNS through the selected node. This test gateway blocks IPv6. Disconnect to restore normal routing.',
-                          style: muted,
+                        child: Text(
+                          text,
+                          style: style.copyWith(
+                            decoration: TextDecoration.underline,
+                          ),
                         ),
                       ),
                   ],
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

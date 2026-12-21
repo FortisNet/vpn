@@ -1,6 +1,10 @@
 # FortisWire tasks
 
-Start with the [managed connection flow](docs/connection-flow.md) and its
+For Flutter app work, start with the [dashboard and navigation guide](docs/app-navigation.md).
+If present, read the optional local `SKILL.md` in this folder for checkout-specific guidance.
+The shared guide works without it.
+
+For tunnel work, start with the [managed connection flow](docs/connection-flow.md) and its
 [change-to-test map](docs/connection-flow.md#how-to-verify-a-change).
 Check the current branch and working tree before editing. Treat dated
 measurements as evidence for their recorded builds. Recheck current timers

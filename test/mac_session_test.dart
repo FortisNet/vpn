@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/desktop_tray.dart';
+import 'package:fortis_vpn/country_header.dart';
 import 'package:fortis_vpn/network_globe.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
 
@@ -87,6 +88,336 @@ void main() {
   const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
   const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
   testWidgets(
+    'compact header keeps IP and selection while toggling the globe',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(408, 610);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final worker = FakeWorker();
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: worker,
+            fetch: () async =>
+                const DirectorySnapshot('198.51.100.50', [one, two]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsNothing);
+      expect(
+        t.getTopLeft(find.text('198.51.100.50')).dy,
+        lessThan(t.getTopLeft(find.text('Quick Connect')).dy),
+      );
+      await t.tap(find.byTooltip('Show globe'));
+      t.view.physicalSize = const Size(900, 610);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Connect routes Mac internet'), findsNothing);
+      expect(
+        t.getTopRight(find.text('FortisNet VPN Nodes')).dx,
+        lessThan(t.getTopLeft(find.byIcon(Icons.link)).dx),
+      );
+      expect(find.byTooltip('Open blockchain.fortisnet.io'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('globe-node-one')));
+      await t.pumpAndSettle();
+      // Drag both ways without touching the arrow, including partial reveals.
+      for (final w in [409, 450, 560, 670, 719, 720, 900, 600, 408, 390, 408]) {
+        t.view.physicalSize = Size(w.toDouble(), 610);
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        expect(
+          find.byType(NetworkGlobe),
+          w > 408 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byTooltip(w > 408 ? 'Hide globe' : 'Show globe'),
+          findsOneWidget,
+        );
+        expect(find.text('Selected · London'), findsOneWidget);
+      }
+      await t.tap(find.byTooltip('Show globe'));
+      t.view.physicalSize = const Size(900, 610);
+      await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsOneWidget);
+      expect(
+        t.getTopLeft(find.text('198.51.100.50')).dx,
+        lessThan(t.getTopLeft(find.byType(NetworkGlobe)).dx),
+      );
+      await t.tap(find.byTooltip('Hide globe'));
+      await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsNothing);
+      expect(find.text('Selected · London'), findsOneWidget);
+      expect(worker.peer, isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('only full refresh shows progress and the list stays fixed', (
+    t,
+  ) async {
+    final reply = Completer<DirectorySnapshot>();
+    final lookup = Completer<DirectorySnapshot>();
+    const data = DirectorySnapshot('198.51.100.50', [one, two]);
+    var reads = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          tunnel: FakeWorker(),
+          fetch: () async => switch (++reads) {
+            1 => data,
+            2 => await reply.future,
+            _ => await lookup.future,
+          },
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final country = find.text('United Kingdom');
+    final origin = t.getTopLeft(country);
+    await t.tap(find.text('Refresh'));
+    await t.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(t.getTopLeft(country), origin);
+    reply.complete(data);
+    await t.pumpAndSettle();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(t.getTopLeft(country), origin);
+    final toggle = find.byKey(const ValueKey('expand-United Kingdom'));
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    await t.tap(toggle);
+    await t.pump();
+    expect(reads, 3);
+    expect(find.text(one.ip), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(t.getTopLeft(country), origin);
+    lookup.complete(data);
+    await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('expanded country background continues through the final node', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          tunnel: FakeWorker(),
+          fetch: () async => const DirectorySnapshot('198.51.100.50', [
+            one,
+            RegisteredNode('lon2', 'London, UK', '198.51.100.3', 1, true),
+          ]),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final header = find.byKey(const ValueKey('country-group-United Kingdom'));
+    Color? fill() =>
+        (t.widget<DecoratedBox>(header).decoration as BoxDecoration).color;
+    expect(fill(), isNot(Colors.transparent));
+    final rows = find.byType(CountryNodeRow);
+    expect(rows, findsNWidgets(2));
+    expect(t.getBottomLeft(header), t.getTopLeft(rows.first));
+    expect(t.getBottomLeft(rows.first), t.getTopLeft(rows.last));
+    expect(t.widget<CountryNodeRow>(rows.first).last, isFalse);
+    expect(t.widget<CountryNodeRow>(rows.last).last, isTrue);
+    await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
+    await t.pumpAndSettle();
+    expect(rows, findsNothing);
+    expect(fill(), Colors.transparent);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'full-width city hover connects the exact node without ranking its neighbours',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 640);
+      addTearDown(t.view.reset);
+      final worker = FakeWorker();
+      const other = RegisteredNode(
+        'other',
+        'London, UK',
+        '198.51.100.3',
+        1,
+        true,
+        false,
+        3,
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: worker,
+            fetch: () async =>
+                const DirectorySnapshot('198.51.100.50', [one, other]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final action = find.byKey(const ValueKey('connect-node-one'));
+      final label = find.descendant(of: action, matching: find.text('Connect'));
+      final icon = find.descendant(
+        of: action,
+        matching: find.byIcon(Icons.swap_horiz),
+      );
+      expect(icon, findsOneWidget);
+      final row = find.byKey(const ValueKey('one'));
+      expect(t.getSize(row).width, t.getSize(find.byType(CountryHeader)).width);
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(t.getCenter(find.text(one.ip)));
+      await t.pumpAndSettle();
+      expect(label, findsOneWidget);
+      expect(icon, findsNothing);
+      expect(worker.peer, isNull);
+      await mouse.moveTo(Offset.zero);
+      await t.pumpAndSettle();
+      expect(icon, findsOneWidget);
+      await mouse.moveTo(t.getCenter(action));
+      await t.pumpAndSettle();
+      await t.tap(label);
+      await t.pumpAndSettle();
+      expect(worker.peer, one.ip);
+      await mouse.removePointer();
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'one London marker reveals both IPs in a distant sorted country list',
+    (t) async {
+      final worker = FakeWorker();
+      final nodes = [
+        const RegisteredNode('man', 'Manchester, UK', '198.51.100.4', 1, true),
+        for (var i = 0; i < 24; i++)
+          RegisteredNode('abc$i', 'ABC $i, UK', '192.0.2.${i + 1}', 1, true),
+        one,
+        const RegisteredNode('lon2', 'London, UK', '198.51.100.3', 1, true),
+        two,
+      ];
+      await t.pumpWidget(
+        MaterialApp(
+          home: DiscoveryDashboard(
+            tunnel: worker,
+            fetch: () async => DirectorySnapshot('198.51.100.50', nodes),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final cluster = find.byKey(const ValueKey('globe-node-one'));
+      expect(cluster, findsOneWidget);
+      expect(
+        find.descendant(of: cluster, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('globe-node-lon2')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'Paris');
+      await t.pumpAndSettle();
+      await t.tap(cluster);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+      expect(find.text('London').hitTestable(), findsNWidgets(2));
+      expect(
+        t.getTopLeft(find.text(one.ip)).dy,
+        lessThan(t.getTopLeft(find.text('Manchester')).dy),
+      );
+      expect(worker.peer, isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('Quick Connect refreshes and ranks across eligible countries', (
+    t,
+  ) async {
+    final worker = FakeWorker();
+    var reads = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          tunnel: worker,
+          fetch: () async => DirectorySnapshot('198.51.100.50', [
+            RegisteredNode(
+              'lon',
+              'London, UK',
+              one.ip,
+              1,
+              true,
+              false,
+              ++reads == 1 ? 5 : 90,
+            ),
+            const RegisteredNode(
+              'par',
+              'Paris, FR',
+              '198.51.100.2',
+              1,
+              true,
+              false,
+              15,
+            ),
+            const RegisteredNode(
+              'off',
+              'Tokyo, Japan',
+              '198.51.100.3',
+              1,
+              false,
+              false,
+              1,
+            ),
+          ]),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Quick Connect'));
+    await t.pumpAndSettle();
+    expect(worker.peer, two.ip);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+    'directory refresh lives in the cog and clears the footer warning',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(360, 640);
+      addTearDown(t.view.reset);
+      FlutterSecureStorage.setMockInitialValues({});
+      var reads = 0;
+      await t.pumpWidget(
+        AccountGate(
+          child: MaterialApp(
+            home: DiscoveryDashboard(
+              tunnel: FakeWorker(),
+              fetch: () async => DirectorySnapshot('198.51.100.50', [
+                one,
+              ], profileUnavailable: ++reads == 1),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Servers'), findsNothing);
+      expect(find.text('Refresh'), findsNothing);
+      final warning = find.textContaining('device profile is unavailable');
+      expect(
+        t.getTopLeft(warning).dy,
+        greaterThan(t.getBottomLeft(find.text(one.ip)).dy),
+      );
+      expect(t.widget<Text>(warning).style?.fontSize, 12);
+      await t.tap(find.byTooltip('Account and logs'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Refresh'));
+      await t.pumpAndSettle();
+      expect(reads, 2);
+      expect(warning, findsNothing);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
     'public browsing and Settings work before login, connect cannot start a tunnel',
     (t) async {
       FlutterSecureStorage.setMockInitialValues({});
@@ -103,23 +434,28 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Fortis VPN'), findsOneWidget);
       expect(find.text(one.ip), findsOneWidget);
-      await t.tap(find.text('Settings'));
+      await t.tap(find.byTooltip('Account and logs'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('My Account'));
+      await t.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Continue and sign in'), findsOneWidget);
       await t.pumpAndSettle();
       await t.tap(find.text('Hide public IP'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Done'));
+      await t.tap(find.byTooltip('Close account'));
       await t.pumpAndSettle();
       expect(find.text('198.51.100.50'), findsNothing);
-      await t.tap(find.text('Connect'));
+      await t.tap(find.text('Quick Connect'));
       await t.pumpAndSettle();
       expect(find.text('Sign in to connect'), findsOneWidget);
       expect(worker.peer, isNull);
       await t.tap(find.text('Cancel'));
       await t.pumpAndSettle();
       expect(find.text(one.ip), findsOneWidget);
-      await t.tap(find.text('Connect'));
+      await t.tap(find.text('Quick Connect'));
       await t.pumpAndSettle();
       await t.tap(
         find.descendant(
@@ -229,6 +565,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      expect(find.byTooltip('Hide globe'), findsOneWidget);
       expect(
         t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected?.id,
         'lon',
@@ -307,7 +644,9 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Switch'), findsOneWidget);
       await t.ensureVisible(find.text('Switch'));
-      await t.tap(find.text('Switch'));
+      await t.tap(
+        outcome == 'switched' ? find.text(b.ip) : find.text('Switch'),
+      );
       await t.pumpAndSettle();
       expect(fake.targets, [b.ip]);
       expect(fake.stopped, isFalse);
@@ -323,7 +662,7 @@ void main() {
       await t.pumpAndSettle();
       if (outcome == 'cancel') {
         expect(
-          find.text('VPN disconnected', skipOffstage: false),
+          find.text('You are not protected', skipOffstage: false),
           findsOneWidget,
         );
       } else {
@@ -399,7 +738,7 @@ void main() {
     },
   );
   for (final multiple in [false, true]) {
-    testWidgets('select, connect, verify and disconnect multiple=$multiple', (
+    testWidgets('tap city, verify and disconnect multiple=$multiple', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(850, 585);
@@ -420,24 +759,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       final node = multiple ? two : one;
-      if (multiple) {
-        await tester.scrollUntilVisible(
-          find.text('Connect'),
-          75,
-          scrollable: find
-              .descendant(
-                of: find.byType(ListView),
-                matching: find.byType(Scrollable),
-              )
-              .first,
-        );
-        await tester.tap(find.text('Connect'));
-        await tester.pumpAndSettle();
-        expect(fake.peer, isNull);
-        expect(find.text('Select a test node'), findsOneWidget);
-      } else {
-        expect(find.text('Selected · London'), findsOneWidget);
-      }
+      expect(find.text('Quick Connect'), findsOneWidget);
+      expect(find.text('You are not protected'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text(node.location),
         65,
@@ -451,18 +774,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(node.location));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Connect'),
-        75,
-        scrollable: find
-            .descendant(
-              of: find.byType(ListView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      await tester.tap(find.text('Connect'));
-      await tester.pumpAndSettle();
       expect(fake.peer, node.ip);
       fake.reply = 'connected ${node.ip}';
       await tester.pump(const Duration(seconds: 5));
@@ -474,7 +785,7 @@ void main() {
       expect(fake.stopped, isTrue);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text('Connect'), findsOneWidget);
+      expect(find.text(multiple ? 'Connect' : 'Quick Connect'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -518,14 +829,48 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Connect'));
-    await t.tap(find.text('Connect'));
+    await t.ensureVisible(find.text('Quick Connect'));
+    await t.tap(find.text('Quick Connect'));
     await t.pumpAndSettle();
     expect(find.textContaining('did not allow'), findsOneWidget);
-    expect(find.text('VPN disconnected', skipOffstage: false), findsOneWidget);
+    expect(
+      find.text('You are not protected', skipOffstage: false),
+      findsOneWidget,
+    );
     await t.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'unavailable country still shows hover feedback without enabling a connection',
+    (t) async {
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: CountryHeader(
+              name: 'United Kingdom',
+              nodes: [],
+              onConnect: null,
+            ),
+          ),
+        ),
+      );
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      expect(find.byIcon(Icons.swap_horiz), findsOneWidget);
+      await mouse.moveTo(t.getCenter(find.text('United Kingdom')));
+      await t.pumpAndSettle();
+      expect(find.text('Connect'), findsOneWidget);
+      expect(
+        t
+            .widget<InkWell>(
+              find.byKey(const ValueKey('country-United Kingdom')),
+            )
+            .onTap,
+        isNull,
+      );
+      await mouse.removePointer();
+    },
+  );
   testWidgets('desktop hover connects with refreshed country load', (t) async {
     var reads = 0;
     final fake = FakeWorker();
@@ -553,17 +898,38 @@ void main() {
     );
     await t.pumpAndSettle();
     final button = find.byKey(const ValueKey('country-United Kingdom'));
-    expect(button, findsNothing);
+    final background = find.byKey(
+      const ValueKey('country-background-United Kingdom'),
+    );
+    Color? fill() =>
+        (t.widget<AnimatedContainer>(background).decoration as BoxDecoration)
+            .color;
+    expect(fill(), Colors.transparent);
+    expect(find.text('London'), findsWidgets);
+    expect(find.text('London, UK'), findsNothing);
+    final arrows = find.descendant(
+      of: button,
+      matching: find.byIcon(Icons.swap_horiz),
+    );
+    final label = find.descendant(of: button, matching: find.text('Connect'));
+    expect(arrows, findsOneWidget);
+    expect(find.text('🇬🇧'), findsWidgets);
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(t.getCenter(find.text('United Kingdom')));
     await t.pumpAndSettle();
-    expect(find.text('Avg CPU 15%'), findsOneWidget);
-    expect(button, findsNothing);
-    await t.tap(find.text('United Kingdom'));
+    expect(find.text('Avg CPU 15%'), findsNothing);
+    expect(fill(), isNot(Colors.transparent));
+    expect(arrows, findsNothing);
+    expect(label, findsOneWidget);
+    await mouse.moveTo(
+      t.getCenter(find.byKey(const ValueKey('expand-United Kingdom'))),
+    );
     await t.pumpAndSettle();
-    expect(button, findsOneWidget);
-    await t.tap(button);
+    expect(label, findsNothing);
+    expect(fill(), Colors.transparent);
+    expect(arrows, findsOneWidget);
+    await t.tap(find.text('United Kingdom'));
     await t.pumpAndSettle();
     expect(fake.peer, two.ip);
     await mouse.removePointer();

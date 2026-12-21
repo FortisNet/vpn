@@ -14,7 +14,7 @@ flowchart TD
     F -->|No| G[Retry within the setup limits]
     G --> E
     F -->|Yes| H[Server records start and deadline once]
-    H --> I[My device shows trial progress]
+    H --> I[My Account shows trial progress]
     D -->|No| J[Restore an eligible purchase or choose a plan]
     I --> J
     I --> K[Optional passkey link]
@@ -23,8 +23,8 @@ flowchart TD
     L --> M[Manage devices with your personal account]
 ```
 
-1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. The service grants a short setup window to verify the exit. Three 15-minute windows are available. An unsuccessful connection consumes setup time only. Retry from **My device** if the window expires.
-2. Open **My device → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
+1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. The service grants a short setup window to verify the exit. Three 15-minute windows are available. An unsuccessful connection consumes setup time only. Retry from **⚙ → My Account** if the window expires.
+2. Open **⚙ → My Account → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
 3. Expand **Registration details** for the platform, verification method and support identifiers. Keep those IDs private. FortisNet records a pseudonymous VPN profile. Your private signing key stays on the device.
 4. Under **Purchases and recovery**, review how to keep access. You can purchase through a supported store on this installation. Restore checks ownership. Browser checkout and sharing across devices require a personal account.
 5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account**. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. An existing trial history takes precedence and trials never stack. A new account created through linking keeps the original deadline.
@@ -32,7 +32,7 @@ flowchart TD
 
 ### Adding this installation to an existing account
 
-Suppose your laptop is already registered and you have used a phone as a guest. Open **My device → Link or create FortisNet account**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Confirm with biometrics or the device screen lock. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An existing account trial takes priority, even if it has expired. If all three places are occupied, review your registered devices first.
+Suppose your laptop is already registered and you have used a phone as a guest. Open **⚙ → My Account → Link or create FortisNet account**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Confirm with biometrics or the device screen lock. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An existing account trial takes priority, even if it has expired. If all three places are occupied, review your registered devices first.
 
 The browser approval records an authorized public key. The phone must still sign the transfer to move the guest profile and its eligible purchases. Cancelling the final dialog leaves the guest profile in place. If you approved the key in error, remove that authorization in the account portal. A web login alone cannot move a profile.
 
@@ -42,7 +42,7 @@ To approve from an existing device, open **Approve another device**. Enter the 1
 
 ### Recovery before you create a personal account
 
-Choose **My device → Create recovery code**, verify locally and save the code in a password manager. It replaces the previous code. Anyone holding it can take over the profile. No code is sent by email. On a replacement device, choose **Recover account**, use the code to create a new passkey and approve the replacement device. Recovery invalidates the old sessions and retires product credentials. Existing coverage keeps its deadline. After linking, use the destination account's recovery settings.
+Choose **⚙ → My Account → Create recovery code**, verify locally and save the code in a password manager. It replaces the previous code. Anyone holding it can take over the profile. No code is sent by email. On a replacement device, choose **Recover account**, use the code to create a new passkey and approve the replacement device. Recovery invalidates the old sessions and retires product credentials. Existing coverage keeps its deadline. After linking, use the destination account's recovery settings.
 
 **Recent security activity** shows the latest 30 account events in local time, including approvals, registrations, recovery, trial activation and linking. No browsing destinations or packet contents are recorded in this history.
 

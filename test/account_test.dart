@@ -151,7 +151,9 @@ void main() {
       addTearDown(
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
-      await click('Sign in');
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
+      await click('My Account');
       await click('Recover account');
       expect(links.single.toString(), 'https://account.fortisnet.io/#recover');
       await click('Continue and sign in');
@@ -232,7 +234,9 @@ void main() {
       expect(client.session, isNull);
       await click('Open VPN controls');
       expect(find.text('Tunnel'), findsOneWidget);
-      await click('Sign in');
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
+      await click('My Account');
       expect(find.text('Continue and sign in'), findsOneWidget);
     },
   );

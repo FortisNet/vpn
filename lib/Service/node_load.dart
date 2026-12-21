@@ -3,6 +3,8 @@ import 'directory.dart';
 import 'preview_vpn_service.dart';
 
 extension NodeLoad on RegisteredNode {
+  String get city => location.split(',').first.trim();
+
   String get country {
     final parts = location.split(',');
     final region = parts.last.trim();
@@ -29,11 +31,27 @@ Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
   for (final n in nodes) {
     (groups[n.country] ??= []).add(n);
   }
+  for (final group in groups.values) {
+    group.sort((a, b) {
+      final city = a.city.toLowerCase().compareTo(b.city.toLowerCase());
+      return city != 0 ? city : a.id.compareTo(b.id);
+    });
+  }
   return groups;
 }
 
 bool _measured(RegisteredNode n) =>
     n.vpnReady && n.age < 30 && n.cpuPercent != null;
+String countryFlag(String country) {
+  for (final location in previewLocations) {
+    if (location.country == country) return location.flag;
+  }
+  if (RegExp(r'^[A-Z]{2}$').hasMatch(country)) {
+    return String.fromCharCodes(country.codeUnits.map((c) => c + 0x1F1A5));
+  }
+  return '🌐';
+}
+
 String countryLoad(List<RegisteredNode> nodes) {
   final ready = nodes.where((n) => n.vpnReady && n.age < n.lifetime);
   final measured = ready.where(_measured);
@@ -46,9 +64,14 @@ String countryLoad(List<RegisteredNode> nodes) {
   return 'Avg CPU ${avg.round()}%$coverage';
 }
 
-RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
+RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, [String? country]) {
   final ready = nodes
-      .where((n) => n.country == country && n.vpnReady && n.age < n.lifetime)
+      .where(
+        (n) =>
+            (country == null || n.country == country) &&
+            n.vpnReady &&
+            n.age < n.lifetime,
+      )
       .toList();
   // A sole endpoint needs no load comparison. Unknown is never treated as zero.
   if (ready.length == 1) return ready.single;
@@ -66,7 +89,7 @@ RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, String country) {
 }
 
 VpnNode? directoryMarker(RegisteredNode s) {
-  final city = s.location.split(',').first.trim().toLowerCase();
+  final city = s.city.toLowerCase();
   final geo = previewLocations
       .where((p) => p.city.toLowerCase() == city && p.country == s.country)
       .firstOrNull;

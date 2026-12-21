@@ -94,18 +94,19 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('country button shows mean and picks lower CPU server', (
-    t,
-  ) async {
+  testWidgets('single-line country row picks lower CPU server', (t) async {
     await show(t, const Size(1024, 1366));
-    expect(find.text('Avg CPU 45%'), findsOneWidget);
+    expect(find.text('Avg CPU 45%'), findsNothing);
     expect(find.text('CPU 10%'), findsOneWidget);
     final countryButton = find.byKey(const ValueKey('country-United Kingdom'));
-    expect(countryButton, findsNothing);
+    expect(
+      find.descendant(
+        of: countryButton,
+        matching: find.byIcon(Icons.swap_horiz),
+      ),
+      findsOneWidget,
+    );
     await t.tap(find.text('United Kingdom'));
-    await t.pumpAndSettle();
-    expect(countryButton, findsOneWidget);
-    await t.tap(countryButton);
     await t.pumpAndSettle();
     expect(requests, [other.ip]);
     await t.pumpWidget(const SizedBox.shrink());
@@ -119,14 +120,15 @@ void main() {
     await t.pump(const Duration(seconds: 61));
     expect(find.text('Saved'), findsWidgets);
     final countryButton = find.byKey(const ValueKey('country-United Kingdom'));
-    expect(countryButton, findsNothing);
-    await t.tap(find.text('United Kingdom'));
-    await t.pumpAndSettle();
-    expect(countryButton, findsOneWidget);
-    await t.tap(countryButton);
+    await t.tap(
+      find.descendant(
+        of: countryButton,
+        matching: find.byIcon(Icons.swap_horiz),
+      ),
+    );
     await t.pumpAndSettle();
     expect(requests, [other.ip]);
-    expect(find.text('Avg CPU 45%'), findsOneWidget);
+    expect(find.text('Avg CPU 45%'), findsNothing);
     await t.pumpWidget(const SizedBox.shrink());
   });
   for (final size in [const Size(1366, 1024), const Size(744, 1133)]) {
@@ -134,17 +136,18 @@ void main() {
       t,
     ) async {
       await show(t, size);
-      await t.tap(find.text('United Kingdom'));
+      await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
       await t.pumpAndSettle();
       expect(find.text(other.ip), findsNothing);
-      await t.tap(find.text('United Kingdom'));
+      await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
       await t.pumpAndSettle();
       expect(find.text(london.ip), findsNWidgets(2));
       expect(find.text(other.ip), findsOneWidget);
       expect(
         find.byKey(const ValueKey('country-United Kingdom')),
-        findsNothing,
+        findsOneWidget,
       );
+      expect(requests, isEmpty);
       expect(find.text('Connect'), findsNWidgets(2));
       await t.tap(find.text(other.ip));
       await t.pumpAndSettle();
@@ -152,9 +155,6 @@ void main() {
         t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected!.id,
         other.id,
       );
-      expect(requests, isEmpty);
-      await t.tap(find.text('Connect').last);
-      await t.pumpAndSettle();
       expect(requests, [other.ip]);
       await t.enterText(find.byType(TextField), 'tokyo');
       await t.pumpAndSettle();

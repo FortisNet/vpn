@@ -11,6 +11,7 @@ import 'network_globe.dart';
 import 'palette.dart';
 import 'Service/node_load.dart';
 import 'country_header.dart';
+import 'city_scroll.dart';
 
 part 'tablet_dashboard.dart';
 
@@ -103,6 +104,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   String query = '';
   bool searching = false;
   final collapsed = <String>{};
+  final _city = CityScroll();
   TabletVpn? get vpn => widget.tablet ?? widget.phone;
 
   bool recheck = false;
@@ -119,6 +121,21 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       recheck = true;
       note = 'Saved list · Connect checks availability';
     });
+  }
+
+  VoidCallback? nodeAction(RegisteredNode node) {
+    final session = vpn;
+    if (session == null) return () => setState(() => selected = node.id);
+    if (session.busy || checkingSwitch != null) return null;
+    if (session.active) {
+      if (!session.canSwitch(node, servers) ||
+          (!loading && !fresh && !recheck)) {
+        return null;
+      }
+    } else if (loading || !node.canRecheck || (!fresh && !recheck)) {
+      return null;
+    }
+    return () => connectCountry(node.country, node);
   }
 
   Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
@@ -422,7 +439,13 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           child: NetworkGlobe(
             nodes: points,
             selected: focus,
-            onSelect: (p) => setState(() => selected = p.id),
+            onSelect: (p) => setState(() {
+              searching = false;
+              query = '';
+              collapsed.remove(p.country);
+              selected = p.id;
+              _city.reveal(p.id);
+            }),
           ),
         ),
         Row(
@@ -481,26 +504,31 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           ),
           if (!collapsed.contains(group.key))
             for (final s in group.value)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+              CountryNodeRow(
+                key: _city.keyFor(s.id),
+                last: s == group.value.last,
                 child: Material(
-                  color: Palette.surface,
+                  color: s.id == selected
+                      ? Palette.selectedNode
+                      : Palette.sidebar,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(9),
                     side: BorderSide(
                       color: s.id == selected ? Palette.accent : Palette.line,
                     ),
                   ),
                   child: ListTile(
-                    onTap: () => setState(() => selected = s.id),
+                    onTap: nodeAction(s),
                     selected: s.id == selected,
-                    leading: Text(
-                      directoryMarker(s)?.flag ?? '🌐',
-                      style: const TextStyle(fontSize: 23),
-                    ),
+                    dense: true,
+                    minVerticalPadding: 4,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
                     title: Text(
-                      s.location,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      s.city,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     subtitle: Text(
                       fresh ? '${s.ip} · ${s.loadLabel}' : s.ip,
@@ -515,19 +543,12 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                             s.canRecheck &&
                             (fresh || recheck)
                         ? TextButton(
-                            onPressed: loading || vpn!.busy
-                                ? null
-                                : () => connectCountry(s.country, s),
+                            onPressed: nodeAction(s),
                             child: const Text('Connect'),
                           )
                         : vpn?.canSwitch(s, servers) == true
                         ? TextButton(
-                            onPressed:
-                                checkingSwitch != null ||
-                                    (!loading && !fresh && !recheck) ||
-                                    vpn!.busy
-                                ? null
-                                : () => connectCountry(s.country, s),
+                            onPressed: nodeAction(s),
                             child: Text(
                               checkingSwitch == s.id ? 'Checking…' : 'Switch',
                             ),
