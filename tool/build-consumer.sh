@@ -19,8 +19,9 @@ openssl x509 -in "$2" -noout -text | grep -q 'CA:TRUE'
 openssl verify -CAfile "$2" "$2"
 openssl x509 -in "$2" -checkend 604800 -noout
 pin=$(openssl base64 -A -in "$tmp/ca.der")
+probe=$(python3 -c 'import ipaddress,sys; print(ipaddress.IPv4Address(sys.argv[1]))' "${FORTIS_TRIAL_ACCOUNT_IP:?Set the fleet account IPv4 address}")
 cat >"$tmp/tester.json" <<JSON
-{"FORTIS_ACCOUNT":true,"FORTIS_DIRECT_PRODUCT":true,"FORTIS_GATEWAY_CA":"$pin","FORTIS_HYBRID_IDENTITY":true,"FORTIS_ADAPTIVE_SESSION":true,"FORTIS_PAYMENTS":$payments}
+{"FORTIS_TRIAL_ACCOUNT_IP":"$probe","FORTIS_ACCOUNT":true,"FORTIS_DIRECT_PRODUCT":true,"FORTIS_GATEWAY_CA":"$pin","FORTIS_HYBRID_IDENTITY":true,"FORTIS_ADAPTIVE_SESSION":true,"FORTIS_PAYMENTS":$payments}
 JSON
 test "$1" != check || exit 0
 cd "$(dirname "$0")/.."

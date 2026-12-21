@@ -8,12 +8,23 @@ import 'package:material_ui/material_ui.dart';
 
 class JourneyApi extends AccountClient {
   String trial = 'expired';
+  bool offline = false, restricted = false;
+  bool stall = false;
   int confirmed = 0;
+  int activations = 0;
+  @override
+  Future<void> activateTrial(String proof) async {
+    expect(proof, 'fixture-proof');
+    activations++;
+    if (stall) throw const AccountFailure('No acknowledgement');
+  }
+
   @override
   Future<Map<String, dynamic>> request(
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    if (offline) throw const AccountFailure('offline');
     if (path == 'vpn/challenge') return {'challenge': 'challenge'};
     if (path == 'vpn/bind') {
       expect(body?['trial'], true);
@@ -24,12 +35,19 @@ class JourneyApi extends AccountClient {
     if (path == 'vpn/checkout') return {'ticket': 'a' * 43};
     if (path == 'vpn/trial/confirm') {
       confirmed++;
+      if (stall) restricted = true;
       trial = 'active';
       return {};
     }
     if (path != 'vpn') throw StateError(path);
     return {
       'trial': trial,
+      'setupRestricted': restricted,
+      if (restricted && confirmed > 0) 'setupActivations': ['fixture-proof'],
+      'access': {
+        'capabilities': ['checkoutActions'],
+        if (restricted) 'checkoutState': 'pending',
+      },
       'webCheckout': true,
       'portalOnly': true,
       'deviceActions': trial == 'setup',
@@ -44,6 +62,88 @@ class JourneyApi extends AccountClient {
 }
 
 void main() {
+  testWidgets(
+    'N39 activation stall explains clock and retries without reconfirming',
+    (t) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'signed',
+      });
+      final api = JourneyApi()
+        ..trial = 'setup'
+        ..stall = true;
+      await t.pumpWidget(AccountGate(client: api, child: const Text('Tunnel')));
+      await t.pumpAndSettle();
+      final context = t.element(find.text('Tunnel'));
+      var rechecks = 0;
+      expect(
+        await AccountGate.verifiedExit(
+          context,
+          recheck: () async {
+            rechecks++;
+            expect(await AccountGate.verifiedExit(context), true);
+          },
+        ),
+        false,
+      );
+      await t.pumpAndSettle();
+      expect(find.textContaining('trial clock is running'), findsOneWidget);
+      expect(api.activations, 1);
+      api.stall = false;
+      await t.tap(find.text('Retry activation'));
+      await t.pumpAndSettle();
+      expect(find.text('Retry activation'), findsNothing);
+      expect(api.confirmed, 1);
+      expect(rechecks, 1);
+      expect(api.activations, 2);
+    },
+  );
+  testWidgets('N37 purchases off hides even advertised billing actions', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'fortis.vpn.session.v1': 'signed',
+    });
+    await t.pumpWidget(
+      AccountGate(
+        client: JourneyApi()..restricted = true,
+        directDistribution: true,
+        child: const Text('Tunnel'),
+      ),
+    );
+    await t.pumpAndSettle();
+    AccountGate.showAccount(t.element(find.text('Tunnel')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('New purchases are disabled'), findsOneWidget);
+    for (final label in [
+      'Claim voucher',
+      'Manage FortisNet account',
+      'Check payment status',
+    ]) {
+      expect(find.text(label), findsNothing);
+    }
+  });
+  for (final restricted in [false, true]) {
+    testWidgets('N31 signed in offline, known restriction=$restricted', (
+      t,
+    ) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'signed',
+      });
+      final api = JourneyApi()
+        ..trial = 'customer'
+        ..restricted = restricted
+        ..offline = !restricted;
+      await t.pumpWidget(AccountGate(client: api, child: const Text('Tunnel')));
+      await t.pumpAndSettle();
+      expect(api.session, 'signed');
+      api.offline = true;
+      final allowed = await AccountGate.verifiedExit(
+        t.element(find.text('Tunnel')),
+      );
+      expect(allowed, !restricted);
+      await t.pumpAndSettle();
+    });
+  }
   testWidgets(
     'free setup enrolls after consent and resumes once before confirmation',
     (t) async {
@@ -112,7 +212,8 @@ void main() {
         await t.pumpWidget(
           AccountGate(
             client: api,
-            directDistribution: true,enablePurchases:true,
+            directDistribution: true,
+            enablePurchases: true,
             openExternal: (uri) async {
               opened = uri;
               return true;

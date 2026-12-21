@@ -150,3 +150,44 @@ The [third audit](audits/mythos-5.2-vpn-journey-round-3-report.md) assessed an e
 | Companion services | Website 11 and Node OS helper 28 passed locally | No deployment or repinning |
 
 The two Android variants used disposable test trust. Review and tester services have not been provisioned. Keep credentials, gateways, database and devices separate. The account reconciliation unit files were not installed. Simulated callbacks cannot substitute for provider sandbox receipts. Require approved terms, privacy and retention text, device testing and independent review before release. Keep the server purchase switch off for testers.
+
+## Round five local candidate after the fourth audit
+
+No hosted services, real transactions or device journeys. The prior audit and its evidence remain separate. Pass/skip/fail below describes the final run of each suite. Focused runs overlap the full suites.
+
+| Finding | Change and regression evidence |
+|---|---|
+| N31 | In test/subscription_journey_test.dart the signed-in offline widget previously rejected a verified exit. The gate now allows a missing plan and still withholds approval for a known restriction. |
+| N37 | The same widget suite caught a visible voucher action. Payments off hides voucher, web management and checkout status even for an advertised pending order. In account-page/test/mobile_stores.test.ts the tester summary previously advertised purchasing. It now retains only staged recovery and disables subscription starts. |
+| N32 | Same-session plan switching previously returned 409. Apple and Play fixtures found a leftover reservation. mobile_stores.test.ts now checks all three, plus another session, another store, web checkout and expiry. A store-sheet cancellation still reserves that store against competing channels for up to five minutes. |
+| N33 | vpn/tests/admission.cpp in FortisWire originally rejected the production tier. A reserved probe also failed encrypted routing. The gateway now reads both addresses and the app targets the configured account IP. test/trial_receipt_test.dart catches hardcoded destinations. The address check is source evidence. UDP loopback and encrypted admission are separate tests. No extra resolver or forwarding exception. |
+| N39 | test/subscription_journey_test.dart originally found no waiting message. A simulated missing acknowledgement now shows the running clock and Retry activation. A mock recheck retries the activation once without repeating confirmation. Clock policy unchanged. |
+| N38 | tool/test_release_guide.py failed on the missing production section. It checks the documented inputs and release gates only. |
+| F2 / B12 | test/consumer_journey_test.dart lost Tokyo after drawer close. Both open and closed paths now resume once. Closing during checkout still cancels the request. |
+| F1 / B21 | The same suite found the revocation button before expansion. It now checks Advanced before and after expansion. test/ios_vpn_test.dart checks display and background clearing using a mocked channel. |
+| N16 | account-page/test/trial.test.ts previously got already_active. A seven-day voucher now allows card checkout with the first charge deferred to its expiry in the Stripe stub. The existing threshold of more than 49 hours still applies. Shorter remaining time can overlap billing. |
+
+| Final local suite | Pass | Skip | Fail |
+|---|---:|---:|---:|
+| Account and portal, disposable PostgreSQL, Flutter loopback and native receipt fixture | 100 | 0 | 0 |
+| Account mobile stores / trial focused reruns | 10 / 17 | 0 / 0 | 0 / 0 |
+| Flutter full suite | 195 | 5 | 0 |
+| Flutter focused N31 / N37 / N39 / receipt / consumer journey | 2 / 1 / 1 / 4 / 5 | 0 each | 0 each |
+| Flutter with native libraries, including three of the five skips | 5 | 0 | 0 |
+| Native CTest release / debug | 1 / 1 | 0 / 0 | 0 / 0 |
+| Platform-key DTLS / encrypted admission / hybrid admission, one command each | 1 / 1 / 1 | 0 each | 0 each |
+| Release guide / consumer helper inputs with disposable CA | 1 / 4 | 0 / 0 | 0 / 0 |
+
+TypeScript build, Flutter analysis and Linux supervisor syntax check passed. The helper accepted tester and review fixtures and refused missing and malformed IPs. No release artifact was built. Native tests did not run the two Linux control and TUN cases. No physical devices, emulator, simulator, native macOS app, release kernel, private Docker routing lab, live billing or hosted tiers were exercised. Private DNS, a different resolver, IPv6-only, captive portals, Android process death and lockdown, setup failover and measured tap-to-protection all require separate runs. No evidence here establishes a complete journey.
+
+### Owner decisions still open
+
+| Decision | Options and costs |
+|---|---|
+| N36 tester identity | Separate IDs isolate app data but require separate signing, entitlements, links and platform setup. Shared IDs with a warning reduce setup but require dedicated devices and risk replacement and shared trial state. |
+| N35 paid recovery | Keep self-service blocked without a passkey or enrolled device and accept lockouts, or fund manual identity review with fraud controls, evidence handling and an appeal process. Separately keep broad purchase history checks, or exclude unpaid open orders and set a post-expiry cutoff. Narrowing needs a cutoff policy and tests for delayed settlement, refunds and restored purchases. |
+| N39 trial start | Confirmation provides one durable timestamp but consumes time during delays. First successful forwarding requires authenticated gateway evidence, retries, offline reconciliation and a bounded pre-start policy. |
+| Android blocking | Recommend blocking and retain simpler onboarding with possible exposure during interruptions, or gate Protected on verified OS blocking and add settings guidance, compatibility checks and offline recovery. |
+| N34 / N12 ownership and timing | Assign internal operations before invitations and payments engineering before review, or contract separate isolated hosting with handover and recurring costs. Deferral keeps both audiences blocked. Name accountable owners and dates for each tier. |
+| Terms, privacy and retention | Assign a policy owner and reviewer to approve retention by data class, validate deletion and publish before release, or defer publication and hold release. Review, translation and implementation require time. |
+| F3 linking | Keep the disclosed loss of guest time for accounts with trial history, or preserve remaining time with a bounded transfer or delayed link. The alternatives add eligibility, abuse-prevention and ledger work. |

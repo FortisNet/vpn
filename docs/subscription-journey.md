@@ -6,7 +6,7 @@ Browse servers without signing in. If **Try 3 days free** appears, choose it to 
 
 ## First connection without a personal account
 
-During setup the gateway permits only the account and catalogue connections needed to verify the exit. It blocks general forwarding until the issuer signs a separate activation for that grant. If confirmation succeeds but activation is delayed, the displayed trial clock can already be running. Keep the app open or reconnect. The Logs drawer measures an explicit free-start tap through verified gateway approval with a local monotonic timer. It includes time spent in permission prompts. A process exit can leave an unfinished sample.
+During setup the gateway permits only the account and catalogue connections needed to verify the exit. It blocks general forwarding until the issuer signs a separate activation for that grant. If confirmation succeeds but activation is delayed, the displayed trial clock can already be running. Choose **Retry activation** to reload the plan and check the connected gateway again. Reconnect if the tunnel is down. The Logs drawer measures an explicit free-start tap through verified gateway approval with a local monotonic timer. It includes time spent in permission prompts. A process exit can leave an unfinished sample.
 
 On Android, **Protected** describes a verified active exit. Android can still stop the service. The system may restart an interrupted managed product connection. To block traffic during a gap, enable **Always-on VPN** and **Block connections without VPN** in Android settings. Blocking also applies after manual disconnect. A restart is never guaranteed.
 
@@ -110,7 +110,7 @@ flowchart TD
 ## First connection with a personal account
 
 1. Choose a country for weighted selection or expand it and choose a specific server. Use **Sign in** if you just want to manage the account.
-2. Review the disclosure, choose **Continue and sign in**, open FortisNet in the system browser and approve the code shown in your app. Return and choose **Finish sign-in**.
+2. Review the disclosure, choose **Continue and sign in**, open FortisNet in the system browser and approve the code shown in your app. Return to the app. It checks approval automatically. **Finish sign-in** also checks manually.
 3. Only the separate signup offer starts a trial at account creation. Look under **My Account** for the server-provided expiry. Activate the device if prompted. Allow the operating system to add the VPN configuration when you are ready.
 4. Wait for the app to verify the selected exit. If permission is denied, retry from the same account. A failed connection, reinstall or new device cannot reset or pause the clock.
 5. Sign in on your other devices with the same account. They share the expiry. The standard plan permits three simultaneous reservations. [Manage devices and payment history](account.md).
@@ -121,8 +121,8 @@ The tester build and tester service disable purchases. The review build is for a
 
 - Open **My Account** or tap the countdown. Store builds use the platform purchase sheet and support **Restore purchases**. Check the localized price, billing period and first charge before approval.
 - Eligible direct builds show **View plans on FortisNet**. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. The app refreshes on resume, checks up to ten times at three-second intervals after opening checkout, then resumes two-minute foreground refreshes. **Refresh account** checks immediately.
-- Closing the drawer or signing out cancels a pending connection. A new connection request is valid for up to ten minutes in memory. After a restart or a longer checkout, press **Connect** again. A purchase made through My Account alone never requests a tunnel.
-- A card subscription can be scheduled to follow the trial. Store terms and the checkout confirmation govern when billing starts. Verified prepaid USDC and voucher terms can extend the trial. A voucher does not cancel a recurring plan.
+- Closing the drawer during a pending sign-in preserves the selected gateway while approval is pending. Cancel sign-in to stop that request. Closing during checkout or signing out cancels the pending connection. A new connection request is valid for up to ten minutes in memory. After a restart or a longer checkout, press **Connect** again. A purchase made through My Account alone never requests a tunnel.
+- A card subscription can be scheduled to follow a trial or voucher with more than 49 hours left. With less time remaining, checkout can charge immediately. Check the first billing date before paying. Store terms and the checkout confirmation govern when billing starts. Verified prepaid USDC and voucher terms can extend the trial. A voucher does not cancel a recurring plan.
 - Manage or cancel with the original store or use **Manage FortisNet account** for card billing. Check the access end date after cancellation. For failed renewals, update the payment method. The app displays account status while open. There are no new background marketing notifications.
 - If access has ended, a new lease requires renewed coverage. Inspect the tunnel status before browsing. A blocked tunnel can prevent payment pages from loading. Disconnecting can restore ordinary, unprotected routing depending on the OS kill-switch settings. You can also renew on another device.
 

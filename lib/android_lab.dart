@@ -506,7 +506,11 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           foreground &&
           !switching) {
         if (evidence == ExitEvidence.matched &&
-            !await AccountGate.verifiedExit(context)) {
+            !await AccountGate.verifiedExit(context, recheck: () async {
+              if (mounted && foreground && state == RouteState.active && !switching) {
+                await check(++generation);
+              }
+            })) {
           evidence = ExitEvidence.unavailable;
         }
         if (!mounted ||

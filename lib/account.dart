@@ -54,6 +54,7 @@ class AccountFailure implements Exception {
 
 class AccountClient {
   String? session;
+  Future<void> activateTrial(String proof) => activateSetup(proof);
   Future<Map<String, dynamic>> request(
     String path, [
     Map<String, dynamic>? body,
@@ -193,10 +194,10 @@ class AccountGate extends StatefulWidget {
   static void showAccount(BuildContext context) =>
       context.findAncestorStateOfType<_AccountGateState>()?.openAccount();
 
-  static Future<bool> verifiedExit(BuildContext context) async {
+  static Future<bool> verifiedExit(BuildContext context, {Future<void> Function()? recheck}) async {
     return await context
             .findAncestorStateOfType<_AccountGateState>()
-            ?.confirmTrial() ??
+            ?.confirmTrial(recheck) ??
         true;
   }
 
@@ -700,14 +701,35 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   static const welcomeKey = 'fortis.vpn.welcome.v1';
-  Future<bool> confirmTrial() async {
+  Future<void> Function()? retryExit;
+  bool trialConfirmed = false;
+  Future<void> retryTrial() async {
+    final session = api.session;
+    if (session == null || confirming || !foreground) return;
+    await loadPlan();
+    if (!mounted || session != api.session || !foreground) return;
+    // Recheck the current exit, including any switch while approval was pending.
+    final check = retryExit;
+    if (check != null) {
+      await check();
+    } else {
+      await confirmTrial(null);
+    }
+  }
+
+  Future<bool> confirmTrial(Future<void> Function()? recheck) async {
     final starting = plan?.trial == 'setup';
     if (!starting && plan?.setupRestricted != true) {
-      return plan != null || api.session == null;
+      // The caller already verified the exit. A missing plan alone is not a setup grant.
+      if (verificationDelayed && mounted) setState(() => verificationDelayed = false);
+      return true;
     }
     if (confirming || api.session == null || !foreground) return false;
     confirming = true;
+    retryExit = recheck;
+    trialConfirmed = !starting;
     final session = api.session;
+    Timer? waiting;
     try {
       if (starting) {
         final body = <String, dynamic>{};
@@ -718,10 +740,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         }
         if (!mounted || session != api.session || !foreground) return false;
         await api.request('vpn/trial/confirm', body);
+        if (!mounted || session != api.session) return false;
+        trialConfirmed = true;
       }
+      waiting = Timer(const Duration(seconds: 2), () {
+        if (mounted && session == api.session) setState(() => verificationDelayed = true);
+      });
       final cached = plan?.setupActivations;
       if (!starting && cached != null && cached.isNotEmpty) {
-        await activateSetup(cached.first);
+        await api.activateTrial(cached.first);
       } else {
         for (var i = 0; i < 10; i++) {
           if (!mounted || session != api.session || !foreground) return false;
@@ -730,7 +757,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           if (current['setupRestricted'] != true) break;
           final proofs = current['setupActivations'] as List?;
           if (proofs != null && proofs.isNotEmpty) {
-            await activateSetup(proofs.first as String);
+            await api.activateTrial(proofs.first as String);
             break;
           }
           if (i == 9) {
@@ -753,7 +780,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         sync(); // A response may have been lost after the server committed.
       }
     } finally {
+      waiting?.cancel();
       confirming = false;
+      if (mounted && verificationDelayed) setState(() {});
     }
     return false;
   }
@@ -791,14 +820,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         'Return here after checkout. Access updates once payment is verified.';
   }
 
-  Future<void> continueRequest() async {
+  Future<void> continueRequest({bool signedInNow = false}) async {
     if (!mounted ||
         !foreground ||
         !requested ||
         !active ||
         stale ||
         api.session == null ||
-        !shell.currentState!.isEndDrawerOpen) {
+        (!signedInNow && !shell.currentState!.isEndDrawerOpen)) {
       return;
     }
     final resume = resumeConnection!;
@@ -818,7 +847,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     resumeConnection = null;
     closeAccount();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      // Let the profile-change listeners refresh the native gateway list first.
+      // A closed drawer has no animation to schedule the next frame.
+      // Let profile-change listeners refresh the gateway list before resuming.
+      WidgetsBinding.instance.scheduleFrame();
       await WidgetsBinding.instance.endOfFrame;
       if (mounted && foreground && active && !stale) resume();
     });
@@ -988,7 +1019,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           api.session != null ||
           showingLogs ||
           pairingRemaining <= Duration.zero ||
-          shell.currentState?.isEndDrawerOpen != true) {
+          (!requested && shell.currentState?.isEndDrawerOpen != true)) {
         return;
       }
       if (!busy) await run(redeem, automatic: true);
@@ -1062,7 +1093,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         purchaseArrived = false;
         await refresh();
       }
-      await continueRequest();
+      await continueRequest(signedInNow: !signedInBefore && api.session != null);
     } on AccountFailure catch (e) {
       if (!automatic && pair == null) resumeConnection = null;
       message = e.message;
@@ -1687,6 +1718,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     checkoutChecks = 0;
     checkoutTimer?.cancel();
     plan = null;
+    verificationDelayed = trialConfirmed = false;
+    retryExit = null;
     payments = null;
     cursor = null;
     approval = null;
@@ -1705,7 +1738,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   );
 
   void closeAccount() {
-    resumeConnection = null;
+    if (pair == null || api.session != null) resumeConnection = null;
     shell.currentState?.closeEndDrawer();
   }
 

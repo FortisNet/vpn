@@ -125,6 +125,7 @@ void main() {
             return true;
           },
           directDistribution: true,
+          enablePurchases: true,
           child: const MaterialApp(home: Text('Tunnel')),
         ),
       );

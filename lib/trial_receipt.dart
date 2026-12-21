@@ -6,6 +6,9 @@ import 'dart:typed_data';
 
 // The gateway intercepts this datagram on the authenticated inner route.
 // Off-tunnel it contains only an opaque, single-use random challenge.
+const _accountIp = String.fromEnvironment('FORTIS_TRIAL_ACCOUNT_IP');
+final _trialProbe = InternetAddress(_accountIp, type: InternetAddressType.IPv4);
+
 Future<String> gatewayReceipt(
   String nonce, {
   InternetAddress? loopback,
@@ -16,7 +19,7 @@ Future<String> gatewayReceipt(
       (testPort != null && loopback == null)) {
     throw const FormatException('Invalid trial challenge');
   }
-  final endpoint = loopback ?? InternetAddress('159.65.209.165');
+  final endpoint = loopback ?? _trialProbe;
   final port = testPort ?? 41972;
   final probe = Uint8List(136)..setAll(0, ascii.encode('FWTRIAL1'));
   for (var i = 0; i < 32; i++) {
@@ -46,7 +49,7 @@ Future<void> activateSetup(
     ..setAll(104, List.generate(32, (_) => random.nextInt(256)));
   await _exchange(
     probe,
-    loopback ?? InternetAddress('159.65.209.165'),
+    loopback ?? _trialProbe,
     testPort ?? 41972,
     true,
   );

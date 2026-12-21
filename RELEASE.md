@@ -1,8 +1,33 @@
 # FortisNet VPN release checklist
 
-**Local qualification only through audit four.** The consumer helper defaults to `FORTIS_ENV=tester` with billing off. `FORTIS_ENV=review` builds for isolated store sandbox verification. Both require an independently authenticated CA pin. Neither mode provisions a host or installs a certificate. The service names are reserved configuration values. Use a fresh device profile per environment. Never install one over a customer build. The store bundle identifier is shared. The build script writes the same artifact path for both variants, so archive and identify each output before starting the next job.
+**Local qualification only pending audit five.** The consumer helper defaults to `FORTIS_ENV=tester` with billing off. `FORTIS_ENV=review` builds for isolated store sandbox verification. Both require an independently authenticated CA pin. Neither mode provisions a host or installs a certificate. The service names are reserved configuration values. Use a fresh device profile per environment. Never install one over a customer build. The store bundle identifier is shared. The build script writes the same artifact path for both variants, so archive and identify each output before starting the next job.
 
 The script copies mobile sources to a fresh directory, scopes service URLs, credential aliases and cache names, and resolves previously cached Flutter dependencies offline. The CI signing fixture only validates packaging. Raw Flutter launches still use the normal service endpoints. Do not launch one for isolated tests. See the [fourth audit qualification record](docs/customer-journey-qualification.md).
+
+## Production build path — blocked pending qualification
+
+A raw build points at customer services but lacks the verified gateway CA and trial endpoint, and defaults to purchases off. The consumer helper intentionally refuses production. Do not promote its rewritten tester or review output. The following describes the separate release process for a future approved build. It is not a deployment instruction.
+
+1. Use the audited unmodified production source tree and matching native libraries. Verify the gateway CA public certificate chain, validity, CA constraints and DER SHA-256 fingerprint through an independent channel. Keep all private keys outside the app.
+2. Prepare an external JSON file containing only these public inputs. Replace both placeholders. The gateway's FW_TRIAL_ACCOUNT_IP must equal the app value. Verify directory DNS against FW_TRIAL_DIRECTORY_IP. Changes require a coordinated rebuild and gateway rollout.
+
+```json
+{
+  "FORTIS_ACCOUNT": true,
+  "FORTIS_DIRECT_PRODUCT": true,
+  "FORTIS_GATEWAY_CA": "<base64 DER public gateway CA>",
+  "FORTIS_TRIAL_ACCOUNT_IP": "<dedicated account IPv4>",
+  "FORTIS_HYBRID_IDENTITY": true,
+  "FORTIS_ADAPTIVE_SESSION": true,
+  "FORTIS_PAYMENTS": true,
+  "FORTIS_DIRECT_DISTRIBUTION": false
+}
+```
+
+3. For store releases use the account and direct product gates, hybrid identity and adaptive sessions as shown. Enable payments only after provider sandbox verification, legal approval and server readiness. Disable direct distribution for stores. A separately approved direct channel can enable the web flow where supported. Never package provider credentials.
+4. After the platform prerequisites below, build Android with `flutter build appbundle --release --target-platform android-arm64 --dart-define-from-file="$RELEASE_CONFIG"`. For iOS first prepare the native library with `sh tool/build-ios-wire.sh`, then archive using `flutter build ipa --release --dart-define-from-file="$RELEASE_CONFIG"`. Release signing, entitlements, receipt environments and final bundle inspection are separate gates. The isolated bundle checker expects test hosts and cannot qualify production. Verify expected service hosts, trust, app identity and store products in the signed artifact before any rollout.
+
+## Earlier platform checklist
 
 Development status on 14 December 2026. No platform is approved for public distribution. The stock Node OS image starts no VPN gateway. The [protocol qualification plan](https://github.com/FortisNet/fortiswire/blob/main/docs/security/fortiswire-qualification.md) tracks the separate protocol and gateway tests.
 
@@ -37,6 +62,7 @@ flutter test
 sh tool/test-native.sh
 sh tool/test-ios-wire.sh
 sh tool/build-android-wire.sh
+export FORTIS_TRIAL_ACCOUNT_IP="${TESTER_ACCOUNT_IPV4:?Supply the isolated fleet address}"
 sh tool/build-consumer.sh appbundle "$FW_TEST_CA_PEM" "$FW_TEST_CA_SHA256"
 python3 -B tool/check-android-release.py
 sh tool/fortiswire-android.sh --release-smoke

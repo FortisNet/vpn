@@ -45,7 +45,11 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       return;
     }
     if (evidence == ExitEvidence.matched &&
-        !await AccountGate.verifiedExit(context)) {
+        !await AccountGate.verifiedExit(context, recheck: () async {
+          if (mounted && foreground && active && !switching && gatewayIP != null) {
+            await checkExit(gatewayIP!);
+          }
+        })) {
       evidence = ExitEvidence.unavailable;
     }
     if (!mounted ||
@@ -376,12 +380,6 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       if (message != null && !configuredShell)
         Text(message!, textAlign: TextAlign.center),
       const SizedBox(height: 12),
-      if (revocationID != null) SelectableText(revocationID!),
-      if (observed && !active)
-        TextButton(
-          onPressed: pending ? null : () => run('revocationID'),
-          child: const Text('Show device ID for revocation'),
-        ),
       if (!configuredShell && observed)
         FilledButton(
           onPressed: pending
@@ -402,6 +400,12 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
                 : 'Device enrollment',
           ),
           children: [
+            if (revocationID != null) SelectableText(revocationID!),
+            if (observed && !active)
+              TextButton(
+                onPressed: pending ? null : () => run('revocationID'),
+                child: const Text('Show device ID for revocation'),
+              ),
             TextField(
               controller: input,
               enabled: !pending,

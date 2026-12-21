@@ -6,6 +6,14 @@ import 'package:fortis_vpn/trial_receipt.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('N33 probe address comes from build configuration', () {
+    final source = File('lib/trial_receipt.dart').readAsStringSync();
+    expect(
+      source,
+      contains("String.fromEnvironment('FORTIS_TRIAL_ACCOUNT_IP')"),
+    );
+    expect(RegExp(r"InternetAddress\('[0-9.]+'\)").hasMatch(source), isFalse);
+  });
   test(
     'activation requires fresh echoed challenge and matching grant',
     () async {

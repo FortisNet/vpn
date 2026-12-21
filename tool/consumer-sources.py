@@ -13,7 +13,6 @@ def prepare(root, tier):
             source = path.read_text()
             changed = source.replace('account.fortisnet.io',f'account-{tier}.fortisnet.io')
             changed = changed.replace('vpn.fortisnet.io', f'vpn-{tier}.fortisnet.io')
-            changed = changed.replace('159.65.209.165', '192.0.2.1')
             # No session, gateway pin, device alias or cached production node
             # may silently follow an update into a different service fleet.
             for old in ('fortis.vpn.session','fortis.vpn.product','fortis.vpn.pending-login',

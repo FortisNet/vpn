@@ -41,8 +41,12 @@ extension _View on _AccountGateState {
         endDrawerEnableOpenDragGesture: false,
         onEndDrawerChanged: (open) {
           if (!open) {
-            if (pair == null) resumeConnection = null;
-            pairingTimer?.cancel();
+            if (pair == null || api.session != null) resumeConnection = null;
+            if (requested) {
+              pollApproval();
+            } else {
+              pairingTimer?.cancel();
+            }
           } else {
             pollApproval();
           }
@@ -152,6 +156,25 @@ extension _View on _AccountGateState {
                     icon: const Icon(Icons.close),
                   ),
                 ],
+              ),
+            if (verificationDelayed)
+              Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(trialConfirmed || plan?.trial == 'active'
+                          ? 'Your trial clock is running. Waiting for gateway activation. The setup tunnel blocks internet traffic. Reconnect if disconnected.'
+                          : 'Waiting for trial confirmation. The setup tunnel blocks internet traffic. Reconnect if disconnected.'),
+                      TextButton(
+                        onPressed: busy || confirming ? null : () => run(retryTrial),
+                        child: const Text('Retry activation'),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             if (refreshDirectory == null && accountNotice != null)
               TextButton(
@@ -500,10 +523,9 @@ extension _View on _AccountGateState {
       const Text(
         'Your payment is recorded. Protect access before changing devices.',
       ),
-    if (data.pendingCheckout) ...[
+    if (purchasesEnabled && data.pendingCheckout && data.supports('checkoutActions')) ...[
       button('Check payment status', checkPayment),
-      if (purchasesEnabled &&
-          direct &&
+      if (direct &&
           !guest &&
           data.access['checkoutId'] != null)
         button(
@@ -565,7 +587,7 @@ extension _View on _AccountGateState {
           child: const Text('Retry device activation'),
         ),
     ],
-    if (!store)
+    if (purchasesEnabled && !store)
       TextButton.icon(
         onPressed: busy ? null : () => claimVoucher(context),
         icon: const Icon(Icons.redeem),
@@ -751,11 +773,6 @@ extension _View on _AccountGateState {
           const Text(
             'No free trial is available for this installation. Restore a purchase or link a subscription.',
           ),
-        if ((data.trial == 'setup' || data.setupRestricted) &&
-            verificationDelayed)
-          const Text(
-            'Waiting for gateway confirmation. Refresh your plan or reconnect to retry. Check the start time before leaving the app.',
-          ),
         details('Trial timeline', Icons.schedule_outlined, [
           row('Device registered', timestamp(profile.registered)),
           if (profile.attempts != null)
@@ -902,7 +919,7 @@ extension _View on _AccountGateState {
         ),
   ];
   List<Widget> management(AccountPlan data) => [
-    if (!store)
+    if (purchasesEnabled && !store)
       TextButton(
         onPressed: busy
             ? null

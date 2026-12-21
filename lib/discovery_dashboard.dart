@@ -72,12 +72,12 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   }
 
   Future<void> checkExit() async {
-    if (busy || !active || stopping) return;
+    if (!mounted || busy || !active || stopping) return;
     final epoch = generation;
     var evidence = await widget.verify(gateway);
     if (!mounted || epoch != generation || snapshot == null || busy) return;
     if (evidence == ExitEvidence.matched &&
-        !await AccountGate.verifiedExit(context)) {
+        !await AccountGate.verifiedExit(context, recheck: checkExit)) {
       evidence = ExitEvidence.unavailable;
     }
     if (!mounted || epoch != generation || snapshot == null || busy) return;
@@ -575,7 +575,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
         state == 'connected' &&
         next?.clientIp == gateway &&
         foreground) {
-      if (!await AccountGate.verifiedExit(context) && next != null) {
+      if (!await AccountGate.verifiedExit(context, recheck: checkExit) && next != null) {
         next = DirectorySnapshot(
           '',
           next.nodes,

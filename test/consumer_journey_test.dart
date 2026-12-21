@@ -96,72 +96,86 @@ void main() {
       expect(find.byTooltip('Account and logs'), findsOneWidget);
       expect(calls, ['status']);
       expect(find.text('Check iOS VPN status'), findsNothing);
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      final id = find.text('Show device ID for revocation');
+      expect(id, findsNothing);
+      final advanced = find.text('Advanced · Device enrollment');
+      await t.ensureVisible(advanced);
+      await t.tap(advanced);
+      await t.pumpAndSettle();
+      expect(id, findsOneWidget);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pumpAndSettle();
       expect(calls, ['status', 'status']);
       expect(find.text('Protected'), findsNothing);
     },
   );
-  testWidgets(
-    'selected city survives browser approval and connects exactly once',
-    (t) async {
-      final client = _Account();
-      final targets = <String>[];
-      await t.pumpWidget(
-        AccountGate(
-          client: client,
-          directDistribution: true,
-          child: SingleChildScrollView(
-            child: ServerAtlas(
-              phone: TabletVpn(
-                connect: targets.add,
-                disconnect: () {},
-                active: false,
-                busy: false,
+  for (final close in [false, true]) {
+    testWidgets(
+      'selected city survives browser approval and connects exactly once, close=$close',
+      (t) async {
+        final client = _Account();
+        final targets = <String>[];
+        await t.pumpWidget(
+          AccountGate(
+            client: client,
+            directDistribution: true,
+            child: SingleChildScrollView(
+              child: ServerAtlas(
+                phone: TabletVpn(
+                  connect: targets.add,
+                  disconnect: () {},
+                  active: false,
+                  busy: false,
+                ),
+                fetch: () async => const DirectorySnapshot('192.0.2.7', [
+                  RegisteredNode(
+                    'uk',
+                    'London, UK',
+                    '192.0.2.10',
+                    0,
+                    true,
+                    false,
+                    2,
+                  ),
+                  RegisteredNode(
+                    'jp',
+                    'Tokyo, Japan',
+                    '192.0.2.11',
+                    0,
+                    true,
+                    false,
+                    50,
+                  ),
+                ]),
               ),
-              fetch: () async => const DirectorySnapshot('192.0.2.7', [
-                RegisteredNode(
-                  'uk',
-                  'London, UK',
-                  '192.0.2.10',
-                  0,
-                  true,
-                  false,
-                  2,
-                ),
-                RegisteredNode(
-                  'jp',
-                  'Tokyo, Japan',
-                  '192.0.2.11',
-                  0,
-                  true,
-                  false,
-                  50,
-                ),
-              ]),
             ),
           ),
-        ),
-      );
-      await t.pumpAndSettle();
-      final globe = t.widget<NetworkGlobe>(find.byType(NetworkGlobe));
-      globe.onSelect(globe.nodes.last);
-      await t.pumpAndSettle();
-      await t.tap(find.text('Connect to Tokyo'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Sign in'));
-      await t.pumpAndSettle();
-      expect(targets, isEmpty);
-      await t.pump(const Duration(seconds: 5));
-      await t.pumpAndSettle();
-      expect(targets, isEmpty);
-      client.approved = true;
-      await t.pump(const Duration(seconds: 5));
-      await t.pumpAndSettle();
-      expect(targets, ['192.0.2.11']);
-      await t.pump(const Duration(seconds: 10));
-      expect(targets, hasLength(1));
-    },
-  );
+        );
+        await t.pumpAndSettle();
+        final globe = t.widget<NetworkGlobe>(find.byType(NetworkGlobe));
+        globe.onSelect(globe.nodes.last);
+        await t.pumpAndSettle();
+        await t.tap(find.text('Connect to Tokyo'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Sign in'));
+        await t.pumpAndSettle();
+        expect(targets, isEmpty);
+        await t.pump(const Duration(seconds: 5));
+        await t.pumpAndSettle();
+        expect(targets, isEmpty);
+        if (close) {
+          await t.tap(find.byTooltip('Close account'));
+          await t.pumpAndSettle();
+        }
+        client.approved = true;
+        await t.pump(const Duration(seconds: 5));
+        await t.pumpAndSettle();
+        expect(client.session, 'local');
+        expect(targets, ['192.0.2.11']);
+        await t.pump(const Duration(seconds: 10));
+        expect(targets, hasLength(1));
+      },
+    );
+  }
 }
