@@ -188,6 +188,21 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   bool switching = false;
   int switchID = 0;
 
+  String? policy;
+  Future<void> readProtection() async {
+    if (!AccountGate.present(context)) return;
+    final revision = lifecycle;
+    String? value;
+    try {
+      value = await channel.invokeMethod<String>('protectionPolicy');
+    } catch (_) {
+      value = null;
+    }
+    if (mounted && foreground && revision == lifecycle && policy != value) {
+      setState(() => policy = value);
+    }
+  }
+
   Future<void> openVpnSettings() async {
     try {
       if (await channel.invokeMethod<bool>('vpnSettings') == true) return;
@@ -267,6 +282,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   void syncStatus() {
     timer?.cancel();
+    unawaited(readProtection());
     refresh('status');
   }
 
@@ -483,6 +499,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           foreground &&
           !switching) {
         if (evidence == ExitEvidence.matched) AccountGate.verifiedExit(context);
+        unawaited(readProtection());
         setState(() {
           proofAge
             ..reset()
@@ -525,14 +542,22 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.networkRetry,
     ].contains(state);
     final message = switch (state) {
-      RouteState.down => 'Disconnected',
+      RouteState.down =>
+        policy == 'interrupted'
+            ? 'Protection interrupted · Reconnect'
+            : 'Disconnected',
       RouteState.permission => 'Waiting for Android permission',
       RouteState.denied => 'VPN permission denied',
       RouteState.opening => 'Authenticating gateway…',
       RouteState.active =>
         switchMessage ??
             switch (verified) {
-              true => managed ? 'Verified exit · $gatewayIP' : 'HTTPS verified',
+              true =>
+                managed
+                    ? (AccountGate.hideIp(context)
+                          ? 'Protected'
+                          : 'Protected · Verified exit · $gatewayIP')
+                    : 'HTTPS verified',
               false =>
                 managed
                     ? (wrongExit
@@ -559,28 +584,32 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         disconnect: () => refresh('disconnect'),
         active: running,
         busy: updating,
-        message: error ?? message,
+        message:
+            error ??
+            (unconfigured && !running ? 'You are not protected' : message),
       ),
       controls: [
-        Text(
-          unconfigured || device == null
-              ? 'FortisNet VPN for Android'
-              : managed
-              ? 'Android  ·  Managed device'
-              : device == true
-              ? 'Android  ·  Full emulator'
-              : 'Android  ·  App-only test',
-          style: const TextStyle(color: Colors.tealAccent),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          error ?? (unconfigured && !running ? 'No device profile' : message),
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 20),
-        ),
-        if (cipher != null) ...[
+        if (!AccountGate.present(context)) ...[
+          Text(
+            unconfigured || device == null
+                ? 'FortisNet VPN for Android'
+                : managed
+                ? 'Android  ·  Managed device'
+                : device == true
+                ? 'Android  ·  Full emulator'
+                : 'Android  ·  App-only test',
+            style: const TextStyle(color: Colors.tealAccent),
+          ),
           const SizedBox(height: 12),
-          Text(cipher!, style: const TextStyle(color: Colors.tealAccent)),
+          Text(
+            error ?? (unconfigured && !running ? 'No device profile' : message),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 20),
+          ),
+          if (cipher != null) ...[
+            const SizedBox(height: 12),
+            Text(cipher!, style: const TextStyle(color: Colors.tealAccent)),
+          ],
         ],
         ValueListenableBuilder<TunnelUsage?>(
           valueListenable: usage,
@@ -622,7 +651,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           },
         ),
         const SizedBox(height: 24),
-        if (running || (!unconfigured && device != null))
+        if (state == RouteState.denied)
+          const Text('Tap Connect again and allow Android to set up the VPN.'),
+        if (!AccountGate.present(context) &&
+            (running || (!unconfigured && device != null)))
           FilledButton(
             onPressed: updating
                 ? null
@@ -638,9 +670,16 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
               setState(() => verified = null);
               unawaited(check(++generation));
             },
-            child: const Text('Retry HTTPS check'),
+            child: Text(managed ? 'Verify exit again' : 'Retry HTTPS check'),
           ),
         if (managed && const bool.fromEnvironment('dart.vm.product')) ...[
+          Text(switch (policy) {
+            'blockedOutside' => 'Android blocks connections outside the VPN.',
+            'alwaysOn' =>
+              'Always-on is enabled. Traffic outside the VPN is allowed.',
+            'optional' => 'Always-on and blocking are off.',
+            _ => 'Check Android settings for always-on and blocking status.',
+          }),
           TextButton(
             onPressed: openVpnSettings,
             child: const Text('Android VPN settings'),
@@ -649,48 +688,55 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             'For continuous protection, enable Always-on VPN and Block connections without VPN. Blocking also applies after Disconnect until you turn it off in Settings.',
           ),
         ],
-        if (!running && (managed || device == false)) ...[
-          if (enrollmentMessage != null) SelectableText(enrollmentMessage!),
-          if (managed)
-            TextButton(
-              onPressed: updating ? null : showDeviceID,
-              child: const Text('Show device ID for revocation'),
-            ),
-          if (managed)
-            TextButton(
-              onPressed: updating ? null : () => updateDevice(forget: true),
-              child: const Text('Forget this device'),
-            )
-          else
-            ExpansionTile(
-              title: const Text('Device enrollment'),
-              children: [
-                const Text(
-                  '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
+        if (!running && (managed || device == false))
+          ExpansionTile(
+            title: const Text('Advanced · Device credentials'),
+            initiallyExpanded: !AccountGate.present(context),
+            children: [
+              if (enrollmentMessage != null) SelectableText(enrollmentMessage!),
+              if (managed)
+                TextButton(
+                  onPressed: updating ? null : showDeviceID,
+                  child: const Text('Show device ID for revocation'),
                 ),
-                TextField(
-                  controller: invitation,
-                  obscureText: true,
-                  enableIMEPersonalizedLearning: false,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enabled: !updating,
-                  maxLength: 1024,
-                  decoration: const InputDecoration(
-                    labelText: 'App invitation',
-                  ),
+              if (managed)
+                TextButton(
+                  onPressed: updating ? null : () => updateDevice(forget: true),
+                  child: const Text('Forget this device'),
+                )
+              else
+                ExpansionTile(
+                  title: const Text('Device enrollment'),
+                  children: [
+                    const Text(
+                      '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
+                    ),
+                    TextField(
+                      controller: invitation,
+                      obscureText: true,
+                      enableIMEPersonalizedLearning: false,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enabled: !updating,
+                      maxLength: 1024,
+                      decoration: const InputDecoration(
+                        labelText: 'App invitation',
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: updating ? null : () => updateDevice(),
+                      child: const Text('Enroll this device'),
+                    ),
+                  ],
                 ),
-                FilledButton(
-                  onPressed: updating ? null : () => updateDevice(),
-                  child: const Text('Enroll this device'),
-                ),
-              ],
-            ),
-        ],
+            ],
+          ),
         const SizedBox(height: 32),
         Text(
           unconfigured || device == null
-              ? 'Open Device enrollment before connecting.'
+              ? (AccountGate.present(context)
+                    ? 'Choose a location to get started.'
+                    : 'Open Device enrollment before connecting.')
               : managed
               ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
               : device == true

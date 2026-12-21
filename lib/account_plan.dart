@@ -39,17 +39,27 @@ class StoreNotice {
       }) {
         final received = DateTime.tryParse(date);
         if (received == null ||
-            !const ['play', 'apple'].contains(store) ||
+            !const ['play', 'apple', 'stripe'].contains(store) ||
             !const [
               'renewed',
+              'grace',
+              'failed',
+              'expired',
               'refunded',
               'partial_refund',
               'refund_reversed',
             ].contains(kind)) {
           continue;
         }
-        final name = store == 'play' ? 'Google Play' : 'App Store';
+        final name = store == 'play'
+            ? 'Google Play'
+            : store == 'stripe'
+            ? 'Card'
+            : 'App Store';
         final description = switch (kind) {
+          'grace' => 'Payment failed · Check grace period',
+          'failed' => 'Renewal payment failed',
+          'expired' => 'Subscription expired',
           'renewed' => 'VPN renewed',
           'partial_refund' => 'Partial VPN refund',
           'refund_reversed' => 'VPN refund reversed',
@@ -63,7 +73,11 @@ class StoreNotice {
 
 class AccountPlan {
   AccountPlan.fromJson(Map<String, dynamic> data)
-    : id = data['account'] as String?,
+    : access = data['access'] is Map && data['access']['version'] == 1
+          ? Map<String, dynamic>.from(data['access'])
+          : const {},
+      accountTrialHours = data['accountTrialHours'] as int?,
+      id = data['account'] as String?,
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
       billing = data['billing'] as String?,
       trial = data['trial'] as String?,
@@ -86,6 +100,29 @@ class AccountPlan {
       devices = (data['devices'] as List)
           .map((d) => AccountDevice.parse(d))
           .toList();
+  final Map<String, dynamic> access;
+  bool get pendingCheckout => access['checkoutState'] == 'pending';
+  bool get canSubscribe => access['canSubscribe'] != false;
+  bool get storeCoverage => sources.any(
+    (s) => const {'apple', 'apple_test', 'google', 'google_test'}.contains(s),
+  );
+  String? get paymentNotice {
+    if ((access['recurringCount'] as int? ?? 0) > 1) {
+      return 'Multiple subscriptions detected. Review your payment history and cancel the extra renewal with its provider.';
+    }
+    if (pendingCheckout) {
+      return 'Checkout pending. Check payment status before trying again.';
+    }
+    if (access['renewal'] == 'grace') {
+      return 'Payment needs attention. Check your subscription with the provider.';
+    }
+    if (access['checkoutState'] == 'failed' && billing == null) {
+      return 'Your last checkout did not complete. Check payment history.';
+    }
+    return null;
+  }
+
+  final int? accountTrialHours;
   final String? id, trial, billing;
   final DeviceProfile? deviceProfile;
   final bool receiptRequired;
@@ -118,9 +155,13 @@ class AccountPlan {
 
   int reserved(DateTime now) => devices.where((d) => d.reserved(now)).length;
   String? reminder(DateTime now) {
+    if (paymentNotice != null) return paymentNotice;
     if (paymentIssue) return billingLabel;
     if (eligible) return 'Finish free setup';
     if (trial == 'expired') return 'Your free VPN access has ended';
+    if (trial == 'exhausted' && access['retryAt'] != null) {
+      return 'Setup paused · See My Account for retry time';
+    }
     if (trial == 'exhausted') return 'Setup limit reached · Contact support';
     if (trial == 'setup') {
       return active(now)
@@ -130,6 +171,7 @@ class AccountPlan {
     final remaining = expires?.difference(now);
     if (remaining == null || remaining > const Duration(days: 7)) return null;
     if (remaining <= Duration.zero) return 'VPN access expired';
+    if (storeCoverage && access['renewal'] != 'ending') return null;
     if (billing == 'renewing' || billing == 'scheduled') return null;
     if (trial == 'active') {
       if (remaining <= const Duration(hours: 24)) {

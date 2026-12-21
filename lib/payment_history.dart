@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'journey_strings.dart';
 import 'palette.dart';
 import 'copyable_value.dart';
 
@@ -37,7 +38,7 @@ class Payment {
   };
   String get total => "${fields['amount']} ${fields['currency']}";
   String? get service =>
-      fields['service'] == 'vpn' ? 'Fortis VPN' : fields['service'];
+      fields['service'] == 'vpn' ? 'FortisNet VPN' : fields['service'];
   String? get status => fields['status']?.replaceAll('_', ' ');
 }
 
@@ -47,17 +48,18 @@ class PaymentCard extends StatelessWidget {
   final Payment payment;
   @override
   Widget build(BuildContext context) {
+    final strings = JourneyStrings.of(context);
     final p = payment;
     final f = p.fields;
     String? date(String key) {
       final t = DateTime.tryParse(f[key] ?? '')?.toLocal();
       return t == null
           ? null
-          : '${MaterialLocalizations.of(context).formatMediumDate(t)} ${t.year} · ${TimeOfDay.fromDateTime(t).format(context)}';
+          : '${MaterialLocalizations.of(context).formatMediumDate(t)} ${t.year} · ${TimeOfDay.fromDateTime(t).format(context)} ${t.timeZoneName}';
     }
 
     String? money(String key) =>
-        f[key] == null ? null : "${f[key]} ${f['currency']}";
+        f[key] == null ? null : strings.amount(f[key]!, f['currency']!);
     final details = <String, String?>{
       'Service': p.service,
       'Product': f['product'],
@@ -75,7 +77,7 @@ class PaymentCard extends StatelessWidget {
       'Until': date('endsAt'),
       'Paid on': date('paidAt'),
       'Converted amount': f['amount2'] != null && f['currency2'] != null
-          ? "${f['amount2']} ${f['currency2']}"
+          ? strings.amount(f['amount2']!, f['currency2']!)
           : null,
       'Tax': money('tax'),
       'VAT': money('vat'),
@@ -87,7 +89,7 @@ class PaymentCard extends StatelessWidget {
       child: ExpansionTile(
         initiallyExpanded: expanded,
         title: Text(
-          p.total,
+          strings.amount(f['amount']!, f['currency']!),
           style: const TextStyle(
             color: Palette.accent,
             fontWeight: FontWeight.bold,

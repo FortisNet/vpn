@@ -16,7 +16,7 @@ class Diagnostics extends ChangeNotifier {
   int _sequence = 0;
   List<String> get newest => _entries.toList().reversed.toList();
   String export() =>
-      'Fortis VPN · ${Platform.operatingSystem} · UTC\n${_entries.join('\n')}\n';
+      'FortisNet VPN · ${Platform.operatingSystem} · UTC\n${_entries.join('\n')}\n';
 
   void clear() {
     _epoch++;

@@ -558,6 +558,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       }
     } on DirectoryRestricted {
       error = 'Directory access restricted by the server. Refresh to retry.';
+    } on FormatException catch (e) {
+      error = e.message == 'Stale directory'
+          ? 'Check automatic date and time, then refresh.'
+          : 'The directory response could not be verified.';
     } catch (_) {
       error =
           'Could not reach the node directory. Check your network and refresh.';

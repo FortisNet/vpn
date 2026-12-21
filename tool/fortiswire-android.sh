@@ -30,6 +30,16 @@ if adb devices | grep -q "^${FW_EMULATOR}[[:space:]]"; then
   exit 1
 fi
 (cd "$app"
+ if test "$1" = --aegis; then
+   # The disposable peer needs the explicit lab controls. Do not contact the
+   # account service, resolve a live directory, or install missing build inputs.
+   test -f .dart_tool/package_config.json
+   test -s ../fortiswire/.deps/openssl-3.5.10.tar.gz
+   test -s ../fortiswire/.deps/libaegis-fb173f3ea32e16c1c93c43035804ba6daf3adc59.tar.gz
+   (cd android; ./gradlew --offline :app:assembleDebug -Ptarget-platform=android-arm64 \
+      -Pdart-defines="$(printf %s FORTIS_ACCOUNT=false | base64)")
+   exit 0
+ fi
  flutter pub get --offline
  if test "$release" = yes; then
    flutter build apk --release --target-platform android-arm64 --no-pub
@@ -91,6 +101,26 @@ if test "$1" = --london-udp; then
   . "$app/tool/test-london-udp.sh"
   exit 0
 elif test "$1" = --aegis; then
+  if test -z "${FW_AEGIS_LONDON_SINK:-}"; then
+    echo "Isolating FortisLab before APK install"
+    adb -s "$FW_EMULATOR" shell cmd connectivity airplane-mode enable
+    adb -s "$FW_EMULATOR" shell svc wifi disable
+    adb -s "$FW_EMULATOR" shell svc data disable
+    for i in $(seq 1 20); do
+      routes=$(adb -s "$FW_EMULATOR" shell 'ip -4 route show table all && ip -6 route show table all')
+      # Android keeps a local discard route on dummy0 even in airplane mode.
+      routes=$(printf '%s\n' "$routes" | sed '/^default dev dummy0 /d')
+      if ! printf '%s\n' "$routes" | grep -q '^default '; then break; fi
+      sleep 1
+    done
+    adb -s "$FW_EMULATOR" shell cmd connectivity airplane-mode | grep -q enabled || {
+      echo 'Airplane mode unavailable' >&2; exit 1;
+    }
+    if printf '%s\n' "$routes" | grep '^default '; then
+      echo 'FortisLab still has an external route' >&2; exit 1
+    fi
+    echo "FortisLab offline, no external default routes"
+  fi
   . "$app/tool/test-aegis-emulator.sh"
   exit 0
 fi

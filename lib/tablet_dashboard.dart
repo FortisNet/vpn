@@ -278,7 +278,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                   const SizedBox(width: 12),
                   const Expanded(
                     child: Text(
-                      'Fortis VPN',
+                      'FortisNet VPN',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
@@ -383,10 +383,13 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        widget.vpn.message ?? 'VPN status unchecked',
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          widget.vpn.message ?? 'VPN status unchecked',
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ],

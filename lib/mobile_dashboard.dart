@@ -1,3 +1,4 @@
+import 'journey_strings.dart';
 import 'statistics_panel.dart';
 import 'account.dart';
 
@@ -38,10 +39,8 @@ class MobileDashboard extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme: _theme,
-    home: Scaffold(
+  Widget build(BuildContext context) {
+    final page = Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, box) {
@@ -79,8 +78,14 @@ class MobileDashboard extends StatelessWidget {
           },
         ),
       ),
-    ),
-  );
+    );
+    if (AccountGate.present(context)) return Theme(data: _theme, child: page);
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: _theme,
+      home: page,
+    );
+  }
 }
 
 class ServerAtlas extends StatefulWidget {
@@ -102,6 +107,7 @@ class ServerAtlas extends StatefulWidget {
 class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   List<RegisteredNode> servers = const [];
   String? selected;
+  RegisteredNode? explicitChoice;
   String query = '';
   bool searching = false;
   final collapsed = <String>{};
@@ -139,10 +145,15 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     return () => connectCountry(node.country, node);
   }
 
-  Future<void> connectCountry(String country, [RegisteredNode? exact]) async {
+  Future<void> connectCountry(
+    String country, [
+    RegisteredNode? exact,
+    bool freeStart = false,
+  ]) async {
     if (!AccountGate.allowConnection(
       context,
       preferred: exact?.ip,
+      freeStart: freeStart,
       resume: vpn?.active == true
           ? null
           : () async {
@@ -317,7 +328,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       );
       if (!mounted || request != epoch) return;
       expiry?.cancel();
-      if (widget.tablet != null) clientIp = result.clientIp;
+      clientIp = result.clientIp;
       warmup.observe(result, () {
         if (mounted && foreground && request == epoch) {
           unawaited(refresh(background: true, country: country));
@@ -339,6 +350,12 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (fresh) scheduleExpiry(0);
     } on DirectoryRestricted {
       if (request == epoch) note = 'Restricted directory';
+    } on FormatException catch (error) {
+      if (request == epoch) {
+        note = error.message == 'Stale directory'
+            ? 'Check automatic date and time, then refresh.'
+            : 'Directory unavailable';
+      }
     } catch (_) {
       if (request == epoch) note = 'Directory unavailable';
     } finally {
@@ -409,19 +426,74 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         )
         .toList();
     final focus = points.where((p) => p.id == selected).firstOrNull;
+    final strings = JourneyStrings.of(context);
+    final phone = widget.phone;
+    final consumer = AccountGate.present(context);
+    final period = AccountGate.freePeriod(context);
+    final choice =
+        explicitChoice ??
+        leastBusy(servers) ??
+        servers.where((s) => s.canRecheck).firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (consumer && phone != null) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              phone.message ?? 'Checking protection…',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          if (clientIp != null && !AccountGate.hideIp(context))
+            Text('IP · $clientIp'),
+          if (!phone.active && period != null)
+            Text(
+              'No card or sign-in. Your $period start after we verify your connection. We use your device public key, integrity check and IP to verify eligibility. Allow VPN setup when prompted.',
+            ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: phone.busy
+                ? null
+                : phone.active
+                ? phone.disconnect
+                : choice == null || loading || (!fresh && !recheck)
+                ? null
+                : () => connectCountry(
+                    choice.country,
+                    explicitChoice,
+                    period != null,
+                  ),
+            child: Text(
+              phone.active
+                  ? strings.disconnect
+                  : period != null
+                  ? 'Try $period free'
+                  : explicitChoice == null
+                  ? strings.automatic
+                  : strings.connectTo(explicitChoice!.city),
+            ),
+          ),
+          if (explicitChoice != null && !phone.active)
+            TextButton(
+              onPressed: () => setState(() => explicitChoice = null),
+              child: const Text('Use automatic selection'),
+            ),
+        ],
         Row(
           children: [
-            Image.asset('assets/fortis_mark.png', width: 28, height: 28),
+            if (!consumer)
+              Image.asset('assets/fortis_mark.png', width: 28, height: 28),
             const SizedBox(width: 10),
-            const Expanded(
-              child: Text(
-                'Fortis VPN',
-                style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+            if (consumer)
+              const Spacer()
+            else
+              const Expanded(
+                child: Text(
+                  'FortisNet VPN',
+                  style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+                ),
               ),
-            ),
             IconButton(
               tooltip: searching ? 'Close search' : 'Search servers',
               icon: Icon(
@@ -446,7 +518,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 query = '';
                 collapsed.remove(p.country);
                 selected = p.id;
-                _city.reveal(p.id);
+                explicitChoice = servers.where((s) => s.id == p.id).firstOrNull;
+                if (!consumer || phone == null) _city.reveal(p.id);
               }),
             ),
           ),
@@ -466,14 +539,13 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             ),
           ],
         ),
-        if (note != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              note!,
-              style: const TextStyle(color: Palette.secondary),
-            ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Text(
+            note ?? '',
+            style: const TextStyle(color: Palette.secondary),
           ),
+        ),
         if (searching)
           TextField(
             autofocus: true,

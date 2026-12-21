@@ -100,7 +100,7 @@ void main() {
     expect(find.text('138.68.172.190'), findsNothing);
     await tester.pump(const Duration(minutes: 5));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Could not reach'), findsOneWidget);
+    expect(find.textContaining('could not be verified'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

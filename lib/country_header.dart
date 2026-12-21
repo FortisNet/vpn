@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'Service/directory.dart';
@@ -84,7 +86,9 @@ class _CountryHeaderState extends State<CountryHeader> {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            if (highlighted)
+                            if (highlighted ||
+                                Platform.isAndroid ||
+                                Platform.isIOS)
                               Text(
                                 'Connect',
                                 style: TextStyle(

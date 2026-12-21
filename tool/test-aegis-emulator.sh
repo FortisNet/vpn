@@ -23,11 +23,26 @@ else
 fi
 peer_pid=$!
 device shell am start -W -n "$package/.MainActivity"
+verified=no
 for attempt in $(seq 1 18); do
   sleep 1
-  device shell uiautomator dump /sdcard/aegis.xml >/dev/null || continue
-  device exec-out cat /sdcard/aegis.xml >"$tmp/ui.xml"
-  if grep -q 'AEGIS-128L' "$tmp/ui.xml" && grep -q 'Authenticated inner packet received' "$tmp/peer.log"; then
+  # A live chart can keep accessibility events busy indefinitely. Only use
+  # local screenshot recognition after the disposable peer proves delivery.
+  if test -z "${FW_AEGIS_LONDON_SINK:-}" && grep -q 'Authenticated inner packet received' "$tmp/peer.log"; then
+    device exec-out screencap -p >"$tmp/active.png"
+    if swift "$app/tool/read-lab-status.swift" "$tmp/active.png"; then
+      verified=yes
+    fi
+    rm -f "$tmp/active.png"
+  fi
+  if test "$verified" != yes; then
+    device shell uiautomator dump /sdcard/aegis.xml >/dev/null || continue
+    device exec-out cat /sdcard/aegis.xml >"$tmp/ui.xml"
+    if grep -q 'AEGIS-128L' "$tmp/ui.xml" && grep -q 'Authenticated inner packet received' "$tmp/peer.log"; then
+      verified=yes
+    fi
+  fi
+  if test "$verified" = yes; then
     cat "$tmp/peer.log"
     echo 'Flutter AEGIS-128L status and delivery passed on disposable Android TUN'
     device shell am force-stop "$package"
@@ -45,7 +60,7 @@ for attempt in $(seq 1 18); do
     *) device shell input tap $tap ;;
   esac
 done
-if ! grep -q 'AEGIS-128L' "$tmp/ui.xml" || ! grep -q 'Authenticated inner packet received' "$tmp/peer.log"; then
+if test "$verified" != yes; then
   cat "$tmp/peer.log"
   device logcat -d -s FortisWire
   exit 1

@@ -437,7 +437,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.text('Fortis VPN'), findsOneWidget);
+      expect(find.text('FortisNet VPN'), findsOneWidget);
       expect(find.text(one.ip), findsOneWidget);
       await t.tap(find.byTooltip('Account and logs'));
       await t.pumpAndSettle();

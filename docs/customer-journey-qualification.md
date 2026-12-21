@@ -1,0 +1,89 @@
+# Customer journey and local qualification
+
+Use this alongside [the subscription flow](subscription-journey.md). The app still ships with fixed service origins. Never use an ordinary app launch to exercise a local account or a real user's profile. This checkout has no runtime switch to redirect customer credentials.
+
+## Isolated checks
+
+Start in the parent of the account-page, vpn and vpn-page checkouts with dependencies installed. Use a non-root account with PostgreSQL client and server tools, Flutter and Node on PATH. No Docker, store credentials or personal VPN profile is needed for these checks.
+
+```sh
+(cd account-page && npm run build && env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR=/tmp FORTIS_FLUTTER_LOCAL=1 npm test)
+(cd vpn && flutter --no-version-check analyze --no-pub && flutter --no-version-check test --no-pub -r expanded)
+(cd vpn-page && python3 -B -m unittest discover -s tests)
+```
+
+The account runner starts a new PostgreSQL cluster on a private Unix socket, applies the schema and test roles, and removes the cluster on exit. The optional Flutter case uses the sibling vpn checkout. It binds Fastify on an ephemeral loopback port. The HTTP override in test/local_journey_test.dart accepts only the expected requests and routes them to loopback. An unexpected destination must fail. No overrides go into lib/.
+
+| Evidence | Scope |
+|---|---|
+| account-page/test/flutter-local.test.ts | Real Flutter account reads, API and database. The fixture advances through a seeded 72-hour account trial, expiry, checkout pending, paid, renewed and withdrawn. No external payment is made. |
+| account-page/test/trial.test.ts | Separate device setup, receipt handling, limited retry and eligibility checks. |
+| test/local_journey_test.dart | Fixture catalogue, expected exit, mismatched exit and denied unexpected destination. No OS tunnel. |
+| test/consumer_journey_test.dart | Mocked native state, foreground refresh, selection and approval, cancellation and expiry. |
+| account-page/test/api.test.ts and test/mobile_stores.test.ts in that repository | Provider fixtures, duplicate checks and card renewal. A draft invoice cannot grant extra time or cancel already verified time. |
+
+## What a customer should see
+
+1. The customer can browse before signing in. A compatible installation with an eligible offer can start setup from Connect. Platform consent is still necessary. Verify the exit and submit a signed gateway receipt before counting the device trial. Three failed windows leave a single recovery window after a 24-hour wait. A repeat of the accepted confirmation cannot move the deadline.
+2. Approval is checked in the foreground while the account drawer is open. A pending response keeps the chosen destination. Closing the drawer pauses polling. Explicit cancellation clears the request. A five-minute sign-in can resume from device-local secure storage. Reopening after process death requires a fresh choice of destination and Connect. Guest account transfers always require review.
+3. Read the protection indicator separately from subscription status. An account can be paid while the device is disconnected. A successful browser return is insufficient evidence of payment. The account service checks the provider before updating coverage.
+4. Store billing starts at purchase and can overlap the free period. Check the displayed renewal state. Unknown renewal is not evidence of cancellation. Save a guest recovery code and link a passkey before losing the installation. Restore is bound to the original owner. Having a receipt alone cannot transfer someone else's access.
+5. On an interrupted payment, check status before starting another checkout. The client rechecks the account and can recover unfinished Play purchases. Preflight reduces duplicate attempts but cannot serialize independent purchases made outside the app.
+
+## Remaining qualification by audit item
+
+| Items | Before release |
+|---|---|
+| B1–B4, B12, B14, B19, B21 | Time fresh installs to verified exit on real devices. Test denial, offline launch, backgrounding, forced termination, reboot, reconnect and Android lockdown. Check IP and DNS independently. Confirm gateway selection after sign-in. |
+| B5–B10, B13, B18 | Exercise each enabled provider in an isolated sandbox through success, failure, refund, delayed callbacks, renewal, cancellation, grace, restore and actual notification delivery. Race two purchases. Prove guest reinstall recovery with a saved recovery method. Store-only reassignment remains gated on independent ownership proof. |
+| B11, B15–B17, B20 | Review draft terms and retention statements with the operator. Check each release storefront, deletion, all links, keyboard access, screen readers, large text and translations. English and Polish onboarding strings are a starting set. |
+
+Before planning a FortisLab run, check `docker images` and the matching local ARM64 artifacts required by tool/fortiswire-android.sh. Missing build inputs are a blocked test, never a pass. Use isolated test devices only. No native macOS launch on a workstation with a personal tunnel. No analytics uploader was added.
+
+## Offline qualification on Apple Silicon
+
+Run these commands in the vpn checkout. Start with Docker Desktop, cached dependencies, compiled ARM64 Apple libraries and the sibling checkouts. The normal Android launcher with the `--local` option still includes external internet tests. Do not use that option when external traffic is forbidden.
+
+```sh
+export FLUTTER_SUPPRESS_ANALYTICS=true
+export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig"
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+unset FW_AEGIS_LONDON_SINK FW_LONDON_GUEST_DIR FORTISWIRE_INTERNET
+docker images
+sh tool/fortiswire-internet.command --private
+sh tool/fortiswire-android.sh --aegis
+FW_TEST_AEGIS=yes sh tool/test-ios-wire.sh
+sh tool/test-ios-isolated.sh
+FW_SANITIZE=yes sh tool/test-native.sh
+```
+
+- The private Docker run checks the Flutter control connection, Linux TUN, encrypted DNS, address translation, firewall counters and teardown. Its second run checks the routed IPv6 path, including full-MTU UDP and TCP. The test uses Docker's kernel with Node OS user space. It cannot qualify the Node OS kernel driver.
+- The Android run uses port 5584 and creates and removes a disposable FortisLab emulator. The app-only debug variant disables account startup. In local mode the harness checks airplane mode and absence of external default routes before installation. Android retains a discard route on dummy0. The peer must report an authenticated inner packet. The app must show the negotiated cipher. If Flutter's live chart prevents an idle accessibility tree, the harness can recognize the status locally from a temporary screenshot. An external HTTPS failure is expected in this mode. Never distribute this APK. Rebuild the ordinary app after the lab run.
+- The Apple signing harness uses local sockets and software keys. The simulator runner copies the native project to a temporary directory, uses a blank Flutter entry point and runs RunnerTests against the bundled StoreKit configuration. It creates a separate iPhone 16 simulator and removes it on exit. Set FORTIS_IOS_RUNTIME to a locally installed simulator runtime identifier if iOS 26.0 is unavailable. The test verifies native packaging and local transactions. It does not run the customer sign-in UI or make App Store purchases.
+- Select OpenSSL 3 for the current lab. OpenSSL 4 caused a strict TLS fixture failure and deprecated API compilation errors on this workstation. Repair a missing dependency instead of relaxing TLS checks.
+
+### Local image inventory
+
+| Required Docker name | Local build used in qualification |
+|---|---|
+| fortis-node-native-build:local-aarch64 | Cached Node OS release toolchain 716998be21ae. Checked aarch64-linux-musl, static linkage and package checksums. |
+| fortis-kernel-toolchain-qualification:20261202 | Compatible lab builder 1f153a68fab0 assembled from ARM64 CI image 1a605fe8e72e and iproute2 with its musl libraries from df87fa9f2cc9. Only the gateway lab was qualified. |
+| fortis-node-os:fortiswire-exit-aarch64 | 9740175bd10f from the locally signed ARM64 container root using tools/fortiswire/build-test-root.sh. |
+
+The IDs identify local artifacts. No claim of byte identity with historical builders or release qualification is implied. If the test root disappears, verify the compressed container.rootfs.tar.gz against the sibling Node OS image/apk-repository-public.pem and detached signature with OpenSSL before decompressing to aarch64.container-root.tar. Use the Node OS build-test-root.sh helper with that archive. Verify the FortisWire OpenSSL and AEGIS archives remain cached before rebuilding the static package. Keep all release keys and device secrets outside test images.
+
+## Local results on 2026-12-21
+
+These measurements describe a development checkout. No public service, customer's VPN profile, physical phone or paid store account participated.
+
+| Check | Result |
+|---|---|
+| Flutter analysis and tests | Analysis clean. 184 passed and five conditional cases skipped in the general run. The five conditional cases ran separately with the native libraries and private TUN. |
+| Account API, portal and disposable PostgreSQL | 89 passed with the loopback Flutter client and the native trial receipt signer enabled. Guest recovery retained the original owner and paid-through date, rejected a different claimant, retired the old session and consumed the code once. |
+| Android | ARM64 debug build and 56 JVM tests passed. FortisLab authenticated AEGIS-128L, delivered an inner packet through the emulator TUN and showed the cipher. With external routes disabled the UI reported HTTPS failure, as expected. |
+| Apple | 20 native simulator tests passed with the blank Dart host. StoreKitTest covered monthly and yearly purchase, account token, renewal, expiry and refund. The separate loopback harness passed automatic, AEGIS and ChaCha modes with managed cutover, renewal boundaries and signing. |
+| Private Docker gateway | 12 Flutter link tests passed. The IPv4 checks included encrypted DNS, TCP and UDP translation, filtering and teardown. IPv6 passed full-MTU UDP, TCP and both firewall directions. |
+| Native libraries | Debug and release codec checks, five Flutter FFI tests and the platform key adapter passed. The key adapter ran with address and undefined behavior sanitizers. Standard and hybrid admission each forwarded encrypted IPv4. |
+| Node OS helper tests | 28 isolated enrollment, HTTPS API, policy and health tests passed with OpenSSL 3. The disposable issuer script also passed replay, malformed input, expiry and concurrent claim checks. The separate native mock issuer suite still requires nlohmann/json.hpp. |
+
+The recovery test used a simulated paid contract and a virtual passkey. The StoreKit test used Apple's local transaction fixture independently. A complete storefront-to-reinstalled-device purchase and restore still needs an isolated sandbox. The private gateway and Android loopback are separate tests. Neither demonstrates a changed public IP, physical radio behavior or host kernel forwarding.

@@ -24,10 +24,16 @@ import kotlin.concurrent.thread
 
 class FortisService : VpnService() {
     companion object {
+        private var statusNotice: ((String) -> Unit)? = null
+        private var protection: (() -> String)? = null
+        fun policy(context: Context): String = protection?.invoke()
+            ?: if (context.getSharedPreferences("protection", Context.MODE_PRIVATE)
+                .getBoolean("started", false)) "interrupted" else "unknown"
         var changed: (() -> Unit)? = null
         @Volatile var state = "down"
             set(value) {
                 field = value
+                statusNotice?.invoke(value)
                 changed?.invoke()
             }
         @Volatile internal var preferredNetwork: Network? = null
@@ -124,6 +130,7 @@ class FortisService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "disconnect") {
             // Android may keep a VpnService bound until the TUN closes.
+            getSharedPreferences("protection", MODE_PRIVATE).edit().remove("started").apply()
             releaseTunnel()
             stopSelf()
             return START_NOT_STICKY
@@ -133,9 +140,21 @@ class FortisService : VpnService() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        startForeground(42, Notification.Builder(this, "wire")
+        fun notice(text: String) = Notification.Builder(this, "wire")
             .setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("FortisNet VPN")
-            .setContentText("Tap for VPN status").setContentIntent(open).build())
+            .setOnlyAlertOnce(true).setOngoing(true)
+            .setContentText(text).setContentIntent(open).build()
+        startForeground(42, notice("Connecting…"))
+        statusNotice = { next ->
+            val text = when (next) {
+                "active" -> "Tunnel connected · Open to check protection"
+                "accessRejected", "invalidCredentials" -> "Access needs attention · Traffic paused"
+                "blocked" -> "Gateway unavailable · Traffic paused"
+                "networkRetry", "reconnecting" -> "Reconnecting · Traffic paused"
+                else -> "Checking connection…"
+            }
+            runCatching { manager.notify(42, notice(text)) }
+        }
         try {
             check(provisioned(this) && prepare(this) == null)
             System.loadLibrary("fortis_client")
@@ -192,6 +211,15 @@ class FortisService : VpnService() {
             watchTransport()
             val device = checkNotNull(builder.establish())
             tun = device
+            getSharedPreferences("protection", MODE_PRIVATE).edit().putBoolean("started", true).apply()
+            protection = {
+                when {
+                    Build.VERSION.SDK_INT < 29 -> "unknown"
+                    isLockdownEnabled -> "blockedOutside"
+                    isAlwaysOn -> "alwaysOn"
+                    else -> "optional"
+                }
+            }
             if (target.overlap && target.temporary) {
                 val (reader, writer) = ParcelFileDescriptor.createSocketPair()
                 wake = writer
@@ -722,6 +750,8 @@ class FortisService : VpnService() {
         }
         tun?.close()
         tun = null
+        statusNotice = null
+        protection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         state = "down"
     }

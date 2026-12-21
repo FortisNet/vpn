@@ -61,26 +61,29 @@ class FortisVpnApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Fortis VPN',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        colorScheme: const ColorScheme.dark(
-          primary: Palette.accent,
-          onPrimary: Palette.darkInk,
-          surface: Palette.sidebar,
-          onSurface: Palette.text,
-        ),
-        scaffoldBackgroundColor: Palette.background,
-        dividerColor: Palette.line,
-        useMaterial3: true,
+    final theme = ThemeData(
+      brightness: Brightness.dark,
+      colorScheme: const ColorScheme.dark(
+        primary: Palette.accent,
+        onPrimary: Palette.darkInk,
+        surface: Palette.sidebar,
+        onSurface: Palette.text,
       ),
-      home: kDebugMode && controlPath.isNotEmpty
-          ? LinkDashboard(path: controlPath, tray: tray)
-          : discovery
-          ? DiscoveryDashboard(tray: tray)
-          : VpnDashboard(service: service, tray: tray),
+      scaffoldBackgroundColor: Palette.background,
+      dividerColor: Palette.line,
+      useMaterial3: true,
+    );
+    final page = kDebugMode && controlPath.isNotEmpty
+        ? LinkDashboard(path: controlPath, tray: tray)
+        : discovery
+        ? DiscoveryDashboard(tray: tray)
+        : VpnDashboard(service: service, tray: tray);
+    if (AccountGate.present(context)) return Theme(data: theme, child: page);
+    return MaterialApp(
+      title: 'FortisNet VPN',
+      debugShowCheckedModeBanner: false,
+      theme: theme,
+      home: page,
     );
   }
 }
@@ -501,7 +504,7 @@ class _Header extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           const Text(
-            'Fortis VPN',
+            'FortisNet VPN',
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w700,

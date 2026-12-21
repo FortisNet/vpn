@@ -108,6 +108,10 @@ The UI receives a `VpnService` at startup. The interface and sample implementati
 
 The globe uses bundled land points derived from [Natural Earth 1:110m land polygons](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/).
 
+## Isolated qualification
+
+Use the [private gateway, Android loopback and StoreKit simulator guide](docs/customer-journey-qualification.md#offline-qualification-on-apple-silicon) for local-only tests. The internet launcher below can access public services.
+
 ## Local Android test and renewal
 
 On Apple Silicon, run `sh tool/fortiswire-android.sh --local` with the [Node OS lab prerequisites](../node-os/tools/fortiswire/README.md). This launches a fresh emulator and provisions a disposable pinned identity without a password prompt. Android still requires VPN consent. Only the desktop debug preview accepts arbitrary sample keys. The test VPN has no anonymous public listener.

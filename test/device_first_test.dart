@@ -69,7 +69,96 @@ class LinkAccount extends DeviceAccount {
   }
 }
 
+class RecoveryAccount extends DeviceAccount {
+  final code = '${'a' * 37}T3sT_z';
+  int confirmations = 0;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path == 'vpn/device/backup-challenge') return {'challenge': 'c' * 43};
+    if (path == 'vpn/device/backup') {
+      expect(body?['proof'], 'proof-${'c' * 43}');
+      expect(body?['stage'], true);
+      return {'code': code, 'staged': true};
+    }
+    if (path == 'vpn/device/backup-confirm') {
+      expect(body, {'code': code});
+      confirmations++;
+      return {'recoveryReady': true};
+    }
+    final plan = await super.request(path, body);
+    plan['deviceAccount']['recoveryReady'] = confirmations > 0;
+    return plan;
+  }
+}
+
 void main() {
+  testWidgets(
+    'guest recovery keeps the old code until the saved copy is checked',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'guest',
+      });
+      final api = RecoveryAccount();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'device': 'd' * 124,
+          'proof': 'proof-${call.arguments}',
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        AccountGate(
+          client: api,
+          confirmOwner: (_) async => true,
+          directDistribution: true,
+          child: const Text('Globe'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String text) async {
+        final item = find.text(text).first;
+        await tester.ensureVisible(item);
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(item);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
+      await tap('My Account');
+      await tap('Create recovery code');
+      await tap('Cancel');
+      expect(api.confirmations, 0);
+      await tap('Create recovery code');
+      await tap('I saved it');
+      expect(find.text(api.code), findsNothing);
+      await tester.enterText(find.byType(TextField).last, 'T3st_z');
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Activate code'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(find.byType(TextField).last, 'T3sT_z');
+      await tester.pump();
+      await tap('Activate code');
+      await tester.pumpAndSettle();
+      expect(api.confirmations, 1);
+      expect(find.text('Replace recovery code'), findsOneWidget);
+      expect(find.text(api.code), findsNothing);
+    },
+  );
   testWidgets(
     'guest reviews existing account and sees both devices after linking',
     (tester) async {

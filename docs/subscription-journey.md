@@ -1,4 +1,6 @@
-# Fortis VPN from installation to renewal
+# FortisNet VPN from installation to renewal
+
+[Local qualification and release gates](customer-journey-qualification.md)
 
 Browse servers without signing in. If **Try 3 days free · No sign-in** appears, choose it to register this installation. Your 72 hours start when FortisNet confirms the first working VPN exit. Device-first mode reserves the free offer for this path. Creating a web account does not issue another trial. No card is required and the trial does not renew automatically.
 
@@ -23,12 +25,20 @@ flowchart TD
     L --> M[Manage devices with your personal account]
 ```
 
-1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. The service grants a short setup window to verify the exit. Three 15-minute windows are available. An unsuccessful connection consumes setup time only. Retry from **⚙ → My Account** if the window expires.
+1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. The service grants a short setup window to verify the exit. Three 15-minute windows are available. After the third expires, the same eligible device can retry once more after 24 hours. An unsuccessful connection consumes setup time only. Retry from **⚙ → My Account** if the window expires.
 2. Open **⚙ → My Account → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
 3. Expand **Registration details** for the platform, verification method and support identifiers. Keep those IDs private. FortisNet records a pseudonymous VPN profile. Your private signing key stays on the device.
 4. Under **Purchases and recovery**, review how to keep access. You can purchase through a supported store on this installation. Restore checks ownership. Browser checkout and sharing across devices require a personal account.
 5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account**. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. An existing trial history takes precedence and trials never stack. A new account created through linking keeps the original deadline.
 6. **Delete device profile** requires confirmation and a device signature. It removes access and history from the service. Local keys and a server-side trial claim hash remain. Cancel any recurring subscription separately in the store. Losing the device before linking may prevent recovery.
+
+### Recovering a paid guest subscription
+
+Before opening a store purchase, a guest needs a saved recovery code or a linked account. Save the full code in a password manager. The app hides the code and asks for its last six characters to check that you can find it. Confirm within ten minutes. Closing the dialog leaves your existing code active. Replacing the code invalidates the previous one after confirmation.
+
+On a replacement installation, open **My Account → Recover account**. If a new guest profile already exists, choose **Recover a previous VPN profile**. Use the full saved code in the account portal and create a passkey. This consumes the code and signs out the previous devices. Return to the app and sign in or link your replacement installation. Check the existing paid-through date before starting a purchase. Create a fresh account recovery code in Security.
+
+If you already linked a passkey, use it directly. A store receipt alone cannot authorize a transfer. Never give a recovery code to support. Deleting a profile is different from reinstalling the app and can permanently remove access.
 
 ### Adding this installation to an existing account
 

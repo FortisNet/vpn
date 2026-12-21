@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'copyable_value.dart';
+import 'journey_strings.dart';
 import 'palette.dart';
 
 class ConnectionHeader extends StatelessWidget {
@@ -36,12 +37,17 @@ class ConnectionHeader extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text(
-                disconnected ? 'You are not protected' : status,
-                style: TextStyle(
-                  color: color,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 20,
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  disconnected
+                      ? JourneyStrings.of(context).unprotected
+                      : status,
+                  style: TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 20,
+                  ),
                 ),
               ),
             ),

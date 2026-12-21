@@ -8,7 +8,7 @@ ndk=${ANDROID_NDK_ROOT:-$sdk/ndk/28.2.13676358}
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 export PATH="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin:$sdk/build-tools/36.0.0:$sdk/cmake/3.22.1/bin:$PATH"
 cd "$out"
-sh "$root/../fortiswire/vpn/tests/prepare-aegis.sh" source-only
+sh "$root/tool/unpack-lab-aegis.sh"
 cpu="$ndk/sources/android/cpufeatures"
 aarch64-linux-android28-clang -fPIC -O2 -c "$cpu/cpu-features.c" -o features.o
 cmake -DCMAKE_C_FLAGS="-I$cpu" -G Ninja -S src -B lib -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \

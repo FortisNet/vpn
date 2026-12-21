@@ -232,7 +232,7 @@ void main() {
       await click('Sign out');
       expect(find.text('0xabc'), findsNothing);
       expect(client.session, isNull);
-      await click('Open VPN controls');
+      await click('Back to VPN');
       expect(find.text('Tunnel'), findsOneWidget);
       await tester.tap(find.byTooltip('Account and logs'));
       await tester.pumpAndSettle();

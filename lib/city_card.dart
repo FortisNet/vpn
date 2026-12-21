@@ -122,10 +122,10 @@ class _CityCardState extends State<CityCard> {
                     SizedBox(
                       key: ValueKey('connect-node-${node.id}'),
                       width: 70,
-                      height: 38,
+                      height: 48,
                       child: Center(
                         child: Semantics(
-                          label: label,
+                          label: '$label · ${node.city} · ${node.ip}',
                           excludeSemantics: true,
                           child: highlighted || label != 'Connect'
                               ? FittedBox(
