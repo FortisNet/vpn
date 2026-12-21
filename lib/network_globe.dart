@@ -2,64 +2,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'Service/vpn_service.dart';
 import 'palette.dart';
-
-class GlobeHeader extends StatelessWidget {
-  const GlobeHeader({super.key});
-
-  static final _destination = Uri.https('blockchain.fortisnet.io', '/');
-
-  Future<void> _open(BuildContext context) async {
-    try {
-      if (await launchUrl(_destination, mode: LaunchMode.externalApplication)) {
-        return;
-      }
-    } on PlatformException {
-      // Offer the address if the OS cannot open a browser.
-    }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not open blockchain.fortisnet.io in your browser.',
-          ),
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      const Expanded(
-        child: Text(
-          'FortisNet VPN Nodes',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-        ),
-      ),
-      const SizedBox(width: 8),
-      Semantics(
-        link: true,
-        child: IconButton.outlined(
-          tooltip: 'Open blockchain.fortisnet.io',
-          onPressed: () => _open(context),
-          style: IconButton.styleFrom(
-            foregroundColor: Palette.accent,
-            side: const BorderSide(color: Palette.line),
-            shape: const CircleBorder(),
-            fixedSize: const Size.square(36),
-            minimumSize: const Size.square(36),
-            padding: EdgeInsets.zero,
-          ),
-          icon: const Icon(Icons.link, size: 20),
-        ),
-      ),
-    ],
-  );
-}
 
 class NetworkGlobe extends StatefulWidget {
   const NetworkGlobe({

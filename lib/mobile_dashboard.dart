@@ -1,3 +1,4 @@
+import 'statistics_panel.dart';
 import 'account.dart';
 
 import 'dart:async';
@@ -436,16 +437,18 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         ),
         SizedBox(
           height: (MediaQuery.sizeOf(context).height * .30).clamp(180, 320),
-          child: NetworkGlobe(
-            nodes: points,
-            selected: focus,
-            onSelect: (p) => setState(() {
-              searching = false;
-              query = '';
-              collapsed.remove(p.country);
-              selected = p.id;
-              _city.reveal(p.id);
-            }),
+          child: StatisticsPanel(
+            globe: NetworkGlobe(
+              nodes: points,
+              selected: focus,
+              onSelect: (p) => setState(() {
+                searching = false;
+                query = '';
+                collapsed.remove(p.country);
+                selected = p.id;
+                _city.reveal(p.id);
+              }),
+            ),
           ),
         ),
         Row(

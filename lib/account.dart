@@ -1,3 +1,5 @@
+import 'statistics_panel.dart';
+
 import 'package:local_auth/local_auth.dart';
 
 import 'trial_receipt.dart';

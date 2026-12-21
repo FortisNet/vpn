@@ -226,6 +226,7 @@ extension _View on _AccountGateState {
                       value: hidden,
                       onChanged: busy ? null : setIpHidden,
                     ),
+                    const HistorySetting(),
                     const Divider(height: 24, color: Palette.line),
                     if (stale)
                       const Text(

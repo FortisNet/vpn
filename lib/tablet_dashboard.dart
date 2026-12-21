@@ -436,51 +436,50 @@ class _TabletDashboardState extends State<_TabletDashboard> {
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: Palette.line),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const GlobeHeader(),
-                const SizedBox(height: 4),
-                const Text('vpn.fortisnet.io · Server directory', style: muted),
-                Expanded(
-                  child: NetworkGlobe(
-                    nodes: pins,
-                    selected: focus,
-                    onSelect: focusPin,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (node != null)
-                  Material(
-                    color: Palette.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    child: ListTile(
-                      leading: Text(
-                        focus?.flag ?? '🌐',
-                        style: const TextStyle(fontSize: 24),
-                      ),
-                      title: Text(
-                        node.location.split(',').first,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      subtitle: Text(
-                        node.ip,
-                        style: const TextStyle(
-                          color: Palette.secondary,
-                          fontSize: 13,
-                        ),
-                      ),
-                      trailing: Text(
-                        !widget.fresh
-                            ? 'Saved'
-                            : node.vpnReady
-                            ? 'FortisWire'
-                            : 'Discovery',
-                        style: const TextStyle(color: Palette.accent),
-                      ),
+            child: StatisticsPanel(
+              globe: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: NetworkGlobe(
+                      nodes: pins,
+                      selected: focus,
+                      onSelect: focusPin,
                     ),
                   ),
-              ],
+                  const SizedBox(height: 8),
+                  if (node != null)
+                    Material(
+                      color: Palette.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      child: ListTile(
+                        leading: Text(
+                          focus?.flag ?? '🌐',
+                          style: const TextStyle(fontSize: 24),
+                        ),
+                        title: Text(
+                          node.location.split(',').first,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          node.ip,
+                          style: const TextStyle(
+                            color: Palette.secondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                        trailing: Text(
+                          !widget.fresh
+                              ? 'Saved'
+                              : node.vpnReady
+                              ? 'FortisWire'
+                              : 'Discovery',
+                          style: const TextStyle(color: Palette.accent),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

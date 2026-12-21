@@ -114,11 +114,14 @@ void main() {
       t.view.physicalSize = const Size(900, 610);
       await t.pumpAndSettle();
       expect(find.textContaining('Connect routes Mac internet'), findsNothing);
-      expect(
-        t.getTopRight(find.text('FortisNet VPN Nodes')).dx,
-        lessThan(t.getTopLeft(find.byIcon(Icons.link)).dx),
-      );
-      expect(find.byTooltip('Open blockchain.fortisnet.io'), findsOneWidget);
+      for (final label in [
+        'The Globe',
+        'The network statistics',
+        'My Client Statistics',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.byTooltip('Open blockchain.fortisnet.io'), findsNothing);
       await t.tap(find.byKey(const ValueKey('globe-node-one')));
       await t.pumpAndSettle();
       // Drag both ways without touching the arrow, including partial reveals.

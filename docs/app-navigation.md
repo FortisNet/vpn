@@ -74,7 +74,7 @@ the API. The land dots come from [land_points.csv](../assets/land_points.csv).
 
 The globe painter and interactive markers use the same projection. Zoom changes
 the radius and keeps the hit targets readable. The reset control restores scale
-and orientation. The link in `GlobeHeader` opens [FortisNet Nodes](https://blockchain.fortisnet.io/).
+and orientation. [StatisticsPanel](../lib/statistics_panel.dart) keeps the globe mounted while switching tabs.
 [CityScroll](../lib/city_scroll.dart) waits for the expanded list to lay out.
 A distant row can be unmounted until the list reaches it. Keep the target key
 on only one row, even when several servers share a city.
@@ -148,3 +148,39 @@ Use **Save and Hot Reload** after external Dart edits. The
 A startup change can require hot restart. Rebuild after Swift, entitlement or
 extension edits. A screenshot verifies layout only. Use an isolated device
 for routing tests and report skipped cases explicitly.
+
+## Statistics and privacy
+
+**The Globe** is the default. Switching views preserves the globe position and
+does not select a gateway. **The network statistics** fetches the public
+[country report](https://vpn.fortisnet.io/api/statistics/countries/1d) for the
+selected period when opened, when changing to an uncached period, on manual
+refresh and every 15 minutes while selected. The tab caches up to eight periods
+in memory. Switching countries or switching between CPU, availability and slot
+use redraws the chart locally. No country choice is sent to the server.
+The world group weights checks across gateways. Sparse chart columns represent
+up to 24 intervals, with missing data left blank and measured zeros drawn at the
+baseline. Changing the chart never changes the selected VPN gateway. The
+[reader](../lib/Service/network_statistics.dart) checks the schema, size and
+periods. A failed refresh keeps the current view visible. Data over 30 minutes
+old carries a warning. Availability is the fraction of valid directory samples
+that reported ready. CPU is weighted by CPU sample count. A missing observation
+cannot establish uptime. The portal's probe times may differ from your own.
+
+**My Client Statistics** shows traffic, observed time, app resource use,
+loss and jitter from [existing native counter updates](../lib/traffic_chart.dart).
+No additional gateway probes run. Only successive observations 0.5–15 seconds
+apart with nondecreasing counters contribute. Time without updates, including
+when the app is suspended, can be missing. These figures are unsuitable for billing.
+
+[ClientHistory](../lib/Service/client_history.dart) uses 672 quarter-hour slots
+in the local app cache. The OS can evict it. Writes are batched for up to a
+minute and requested when leaving the foreground. Expired entries are discarded
+while running and at next launch. No node IDs, addresses, destinations or
+account data are saved in this cache. Usage belongs to this installation across
+sign-ins. Nothing from it is sent to the server.
+
+**My Account → Settings → Save client statistics** defaults to on. Disabling
+clears memory and the cache, and persists the choice in secure storage.
+Re-enabling starts fresh. Run `flutter test test/statistics_test.dart` for the
+ring, recovery, opt-out and tab refresh tests.

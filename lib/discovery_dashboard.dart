@@ -1,3 +1,4 @@
+import 'statistics_panel.dart';
 import 'diagnostics.dart';
 import 'account.dart';
 
@@ -846,25 +847,27 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         border: Border.all(color: Palette.line),
                         borderRadius: BorderRadius.circular(18),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (mapWidth >= minMap) const GlobeHeader(),
-                          Expanded(
-                            child: RepaintBoundary(
-                              child: NetworkGlobe(
-                                showControls: mapWidth >= minMap,
-                                nodes: pins,
-                                selected: pins
-                                    .where((p) => p.id == selected?.id)
-                                    .firstOrNull,
-                                onSelect: (pin) => _focusCity(pin, nodes),
+                      child: StatisticsPanel(
+                        showTabs: mapWidth >= minMap,
+                        globe: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: RepaintBoundary(
+                                child: NetworkGlobe(
+                                  showControls: mapWidth >= minMap,
+                                  nodes: pins,
+                                  selected: pins
+                                      .where((p) => p.id == selected?.id)
+                                      .firstOrNull,
+                                  onSelect: (pin) => _focusCity(pin, nodes),
+                                ),
                               ),
                             ),
-                          ),
-                          if (details && state == 'connected')
-                            TrafficChart(history, cpu),
-                        ],
+                            if (details && state == 'connected')
+                              TrafficChart(history, cpu),
+                          ],
+                        ),
                       ),
                     ),
                   ),

@@ -1,3 +1,6 @@
+import 'Service/client_history.dart';
+import 'statistics_panel.dart';
+
 import 'dart:io' show Platform;
 
 import 'account.dart';
@@ -19,6 +22,8 @@ import 'network_globe.dart';
 import 'palette.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  unawaited(ClientHistory.shared.start());
   final app = Platform.isIOS
       ? const IosVpnApp()
       : Platform.isAndroid
@@ -432,29 +437,30 @@ class _VpnDashboardState extends State<VpnDashboard> {
                       ),
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(20, 17, 20, 17),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const GlobeHeader(),
-                            const SizedBox(height: 4),
-                            const Text(
-                              'Drag to rotate · Select a marker to view its node',
-                              style: TextStyle(
-                                color: Palette.secondary,
-                                fontSize: 12,
+                        child: StatisticsPanel(
+                          globe: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SizedBox(height: 4),
+                              const Text(
+                                'Drag to rotate · Select a marker to view its node',
+                                style: TextStyle(
+                                  color: Palette.secondary,
+                                  fontSize: 12,
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: NetworkGlobe(
-                                nodes: _nodes,
-                                selected: _selected,
-                                onSelect: (node) =>
-                                    _select(node, fromMap: true),
+                              Expanded(
+                                child: NetworkGlobe(
+                                  nodes: _nodes,
+                                  selected: _selected,
+                                  onSelect: (node) =>
+                                      _select(node, fromMap: true),
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 6),
-                            _NodeDetails(node: _selected),
-                          ],
+                              const SizedBox(height: 6),
+                              _NodeDetails(node: _selected),
+                            ],
+                          ),
                         ),
                       ),
                     ),
