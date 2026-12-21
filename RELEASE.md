@@ -1,5 +1,7 @@
 # FortisNet VPN release checklist
 
+**Tester invitation warning** — Include this before every tester download. “This test build shares the Fortis VPN app ID. Installing it can replace your regular app and reuse device data or trial eligibility. Use a dedicated test device without a customer profile.” The helper sets `FORTIS_TESTER=true` for the tester banner only. The warning requires no acknowledgement.
+
 **Local qualification only pending audit five.** The consumer helper defaults to `FORTIS_ENV=tester` with billing off. `FORTIS_ENV=review` builds for isolated store sandbox verification. Both require an independently authenticated CA pin. Neither mode provisions a host or installs a certificate. The service names are reserved configuration values. Use a fresh device profile per environment. Never install one over a customer build. The store bundle identifier is shared. The build script writes the same artifact path for both variants, so archive and identify each output before starting the next job.
 
 The script copies mobile sources to a fresh directory, scopes service URLs, credential aliases and cache names, and resolves previously cached Flutter dependencies offline. The CI signing fixture only validates packaging. Raw Flutter launches still use the normal service endpoints. Do not launch one for isolated tests. See the [fourth audit qualification record](docs/customer-journey-qualification.md).

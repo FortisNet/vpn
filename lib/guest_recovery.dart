@@ -78,7 +78,7 @@ class _GuestRecoveryDialogState extends State<GuestRecoveryDialog> {
               ),
             if (rejected == null && !checking) ...[
               const Text(
-                'Save this code in a password manager. Paid profiles also require approval from an enrolled device. Keep a separate passkey. Never share it with support.',
+                'Save this code in a password manager. Paid profiles also need device approval or manual review. Keep a separate passkey. Never share it with support.',
               ),
               const SizedBox(height: 12),
               SelectableText(widget.code),

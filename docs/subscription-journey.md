@@ -42,7 +42,7 @@ flowchart TD
 
 New purchases require a passkey account. Existing paid guests should link their passkey now and register a second authenticator. Save the full code in a password manager. The app hides the code and asks for the full saved copy. Confirm within ten minutes. If the response is lost, keep both codes and use **Retry activation** with the same candidate. The server may already have replaced the old code. Cancelling before sending a confirmation leaves the existing code active. A passkey is the recommended recovery method.
 
-On a replacement installation, open **My Account → Recover account**. If a new guest profile already exists, choose **Recover a previous VPN profile**. For paid profiles, open **Approve account recovery** on a still-enrolled device. Enter its five-minute approval and your saved recovery code in the portal, then create a new passkey. If you have neither a working passkey nor an enrolled device, self-service paid recovery is unavailable. This consumes the code and signs out the previous devices. Return to the app and sign in or link your replacement installation. Check the existing paid-through date before starting a purchase. Create a fresh account recovery code in Security.
+On a replacement installation, open **My Account → Recover account**. If a new guest profile already exists, choose **Recover a previous VPN profile**. For paid profiles, open **Approve account recovery** on a still-enrolled device. Enter its five-minute approval and your saved recovery code in the portal, then create a new passkey. If you have neither a working passkey nor an enrolled device, select **Lost access to every registered device?** in the portal. Request manual review without sending credentials. After independent review a one-use support approval can replace the device approval for 15 minutes. You still need your saved code. Completing recovery consumes the code and signs out the previous devices. Return to the app and sign in or link your replacement installation. Check the existing paid-through date before starting a purchase. Create a fresh account recovery code in Security.
 
 If you already linked a passkey, use it directly. A store receipt alone cannot authorize a transfer. Never give a recovery code to support. Deleting a profile is different from reinstalling the app and can permanently remove access.
 
@@ -58,7 +58,7 @@ To approve from an existing device, open **Approve another device**. Enter the 1
 
 ### Recovery before you create a personal account
 
-Choose **⚙ → My Account → Create recovery code**, verify locally and save the code in a password manager. It replaces the previous code only after confirmation. Keep it secret. An unpaid profile can be recovered with this code alone. Paid recovery also requires an enrolled device. No code is sent by email. On a replacement device, choose **Recover account**, use the code to create a new passkey and approve the replacement device. Recovery invalidates the old sessions and retires product credentials. Existing coverage keeps its deadline. After linking, use the destination account's recovery settings.
+Choose **⚙ → My Account → Create recovery code**, verify locally and save the code in a password manager. It replaces the previous code only after confirmation. Keep it secret. An unpaid profile can be recovered with this code alone. Purchase history, including an unpaid open checkout or expired coverage, requires device or support approval. No code is sent by email. On a replacement device, choose **Recover account**, use the code to create a new passkey and approve the replacement device. Recovery invalidates the old sessions and retires product credentials. Existing coverage keeps its deadline. After linking, use the destination account's recovery settings.
 
 **Recent security activity** shows the latest 30 account events in local time, including approvals, registrations, recovery, trial activation and linking. No browsing destinations or packet contents are recorded in this history.
 
@@ -228,7 +228,7 @@ coexist with a valid newer plan. Use the access deadline to decide whether to co
 - **Recover account** on the sign-in screen opens the browser. For paid profiles,
   first choose **Approve account recovery** on an enrolled device. Enter the
   five-minute approval and your saved code on the recovery page. Create a replacement passkey.
-  Losing all passkeys and enrolled devices prevents self-service paid recovery. Return to the app, sign in again
+  If all devices and passkeys are gone, use the manual review option described above. Return to the app, sign in again
   and approve the device. Other devices must also be reapproved. The original
   trial and paid coverage are preserved. Generate a replacement recovery code.
 - **Delete FortisNet account** opens a confirmation section in the browser.

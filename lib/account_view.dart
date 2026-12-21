@@ -157,6 +157,14 @@ extension _View on _AccountGateState {
                   ),
                 ],
               ),
+            if (const bool.fromEnvironment('FORTIS_TESTER'))
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: Text(
+                  'Test build · This shares the app ID with Fortis VPN and can replace it. Use a dedicated test device.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
             if (verificationDelayed)
               Semantics(
                 liveRegion: true,
@@ -455,7 +463,7 @@ extension _View on _AccountGateState {
         'You can create an account in the browser. Return here after approval. No password is needed.',
       ),
       const Text(
-        'Use another passkey or your saved recovery code. Paid profiles also require approval from an enrolled device.',
+        'Use another passkey or your saved recovery code. Lost every device? Choose Recover account for manual review.',
       ),
       securityLink('Recover account', 'recover'),
       if (directProduct && _AccountGateState.hybridIdentity)

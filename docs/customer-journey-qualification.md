@@ -192,3 +192,13 @@ TypeScript build, Flutter analysis and Linux supervisor syntax check passed. The
 | N34 / N12 ownership and timing | Assign internal operations before invitations and payments engineering before review, or contract separate isolated hosting with handover and recurring costs. Deferral keeps both audiences blocked. Name accountable owners and dates for each tier. |
 | Terms, privacy and retention | Assign a policy owner and reviewer to approve retention by data class, validate deletion and publish before release, or defer publication and hold release. Review, translation and implementation require time. |
 | F3 linking | Keep the disclosed loss of guest time for accounts with trial history, or preserve remaining time with a bounded transfer or delayed link. The alternatives add eligibility, abuse-prevention and ledger work. |
+
+## Owner decisions after the fifth audit candidate was pinned
+
+These changes are subsequent to the candidate identified in the fifth brief. Review the follow-up commits separately.
+
+- N36 retains the shared application ID. Include the preinstallation warning from RELEASE.md in invitations. Tester builds add a nonblocking banner.
+- N35 keeps the broad payment history rule, including unpaid open checkouts and expired coverage. A customer without a working passkey or registered device can request human review in the recovery panel. Two independent reviewers can replace device approval with a short-lived approval. The saved recovery code remains mandatory. No reviewer access was provisioned.
+- N39 keeps the 72-hour clock anchored to confirmation. The existing activation notice and retry remain. No new first-run steps were added.
+
+Account tests passed 102/102 with synthetic accounts, including both historical classifications, reviewer separation, expiry, wrong owner and one-time recovery. Synthetic restore and repeated migration passed. Flutter passed 196 with five skipped and zero failures. The explicit tester banner widget case also passed with FORTIS_TESTER enabled. No live support request, real approval delivery or installed device was tested.

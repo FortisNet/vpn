@@ -111,6 +111,23 @@ class FakeAccount extends AccountClient {
 }
 
 void main() {
+  testWidgets('shared tester identity warns without a blocking prompt', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await t.pumpWidget(
+      AccountGate(client: FakeAccount(), child: const Text('Dashboard')),
+    );
+    await t.pumpAndSettle();
+    expect(
+      find.textContaining('shares the app ID'),
+      const bool.fromEnvironment('FORTIS_TESTER')
+          ? findsOneWidget
+          : findsNothing,
+    );
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
   testWidgets(
     'disclosure, explicit pairing, pending approval, VPN session and logout',
     (tester) async {

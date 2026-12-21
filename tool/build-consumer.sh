@@ -4,7 +4,8 @@
 set -eu
 umask 077
 tier=${FORTIS_ENV:-tester}
-case "$tier" in tester) payments=false;; review) payments=true;; *) echo "Only isolated tester and review builds are enabled" >&2; exit 2;; esac
+case "$tier" in tester) payments=false; tester=true;; review) payments=true; tester=false;; *) echo "Only isolated tester and review builds are enabled" >&2; exit 2;; esac
+echo "Shared app ID: installing over Fortis VPN may replace it and reuse data. Use a dedicated test device." >&2
 test "$#" = 3 || { echo "usage: $0 check|apk|ios|appbundle public-ca.pem expected-sha256" >&2; exit 2; }
 case "$1" in check|apk|ios|appbundle) ;; *) exit 2;; esac
 tmp=$(mktemp -d)
@@ -21,7 +22,7 @@ openssl x509 -in "$2" -checkend 604800 -noout
 pin=$(openssl base64 -A -in "$tmp/ca.der")
 probe=$(python3 -c 'import ipaddress,sys; print(ipaddress.IPv4Address(sys.argv[1]))' "${FORTIS_TRIAL_ACCOUNT_IP:?Set the fleet account IPv4 address}")
 cat >"$tmp/tester.json" <<JSON
-{"FORTIS_TRIAL_ACCOUNT_IP":"$probe","FORTIS_ACCOUNT":true,"FORTIS_DIRECT_PRODUCT":true,"FORTIS_GATEWAY_CA":"$pin","FORTIS_HYBRID_IDENTITY":true,"FORTIS_ADAPTIVE_SESSION":true,"FORTIS_PAYMENTS":$payments}
+{"FORTIS_TESTER":$tester,"FORTIS_TRIAL_ACCOUNT_IP":"$probe","FORTIS_ACCOUNT":true,"FORTIS_DIRECT_PRODUCT":true,"FORTIS_GATEWAY_CA":"$pin","FORTIS_HYBRID_IDENTITY":true,"FORTIS_ADAPTIVE_SESSION":true,"FORTIS_PAYMENTS":$payments}
 JSON
 test "$1" != check || exit 0
 cd "$(dirname "$0")/.."
