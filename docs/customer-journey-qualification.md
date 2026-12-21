@@ -173,6 +173,7 @@ No hosted services, real transactions or device journeys. The prior audit and it
 | Account mobile stores / trial focused reruns | 10 / 17 | 0 / 0 | 0 / 0 |
 | Flutter full suite | 195 | 5 | 0 |
 | Flutter focused N31 / N37 / N39 / receipt / consumer journey | 2 / 1 / 1 / 4 / 5 | 0 each | 0 each |
+| Combined rerun of subscription, consumer, iOS widget and trial receipt files | 28 | 0 | 0 |
 | Flutter with native libraries, including three of the five skips | 5 | 0 | 0 |
 | Native CTest release / debug | 1 / 1 | 0 / 0 | 0 / 0 |
 | Platform-key DTLS / encrypted admission / hybrid admission, one command each | 1 / 1 / 1 | 0 each | 0 each |
