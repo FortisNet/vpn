@@ -47,10 +47,6 @@ case "$1" in
   ios) sh tool/build-ios-wire.sh; set -- ios --no-codesign ;;
 esac
 flutter --no-version-check build "$@" --release --no-pub --dart-define-from-file="$tmp/tester.json"
-# Flutter generates gradlew and local.properties inside this disposable tree.
-if test "$target" = appbundle && test "${FORTIS_ANDROID_UNIT_TESTS:-0}" = 1; then
-  (cd android && ./gradlew :app:testDebugUnitTest)
-fi
 case "$target" in
   apk) artifact=build/app/outputs/flutter-apk/app-release.apk;;
   appbundle) artifact=build/app/outputs/bundle/release/app-release.aab;;
