@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,28 +9,26 @@ import 'package:fortis_vpn/statistics_panel.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
-String report({int checks = 2}) => jsonEncode({
-  'version': 1,
+String report({int checks = 2, String period = '1d'}) => jsonEncode({
+  'version': 2,
+  'period': period,
   'sampledAt': 1800000000,
-  'intervalSeconds': 900,
-  'nodes': [
-    {
-      'id': 'lon-01',
-      'location': 'London',
-      'ready': 1,
-      'windows': {
-        for (final period in networkWindows.keys)
-          period: {
-            'since': 1799999100,
-            'attempts': 3,
-            'checks': checks,
-            'ready': 1,
-            'cpuSamples': 1,
-            'cpuMean': 20.0,
-          },
+  'start': 1799999100,
+  'width': 900,
+  'groups': {
+    for (final code in ['world', 'GB', 'PL'])
+      code: {
+        'first': 1799999100,
+        'attempts': 3,
+        'checks': checks,
+        'availability': 50,
+        'nodes': 1,
+        'cpu': code == 'GB' ? 30 : 20,
+        'points': [
+          [1, 50, 20, 25],
+        ],
       },
-    },
-  ],
+  },
 });
 
 void main() {
@@ -134,6 +133,47 @@ void main() {
     );
   });
 
+  testWidgets('slow earlier request cannot replace a newer time range', (
+    t,
+  ) async {
+    final initial = Completer<NetworkStatistics>();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatisticsPanel(
+            history: store,
+            globe: const Text('Map'),
+            fetch: (key) => key == '1d'
+                ? initial.future
+                : Future.value(NetworkStatistics.parse(report(period: key))),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('The network statistics'));
+    await t.pump();
+    await t.tap(find.text('1 hour'));
+    await t.pumpAndSettle();
+    expect(find.text('1 hour'), findsNWidgets(2));
+    initial.completeError(const FormatException());
+    await t.pumpAndSettle();
+    expect(find.textContaining('Could not refresh'), findsNothing);
+    expect(find.text('1 hour'), findsNWidgets(2));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  test('empty columns are gaps and duplicate indices are rejected', () {
+    final data = NetworkStatistics.parse(report());
+    expect(data.groups['GB']!.points.first, isNull);
+    final json = jsonDecode(report());
+    final values = json['groups']['GB']['points'] as List;
+    values.add(values.first);
+    expect(
+      () => NetworkStatistics.parse(jsonEncode(json)),
+      throwsFormatException,
+    );
+  });
+
   testWidgets('network loads on demand and stops refreshing off-tab', (
     t,
   ) async {
@@ -144,9 +184,9 @@ void main() {
           body: StatisticsPanel(
             history: store,
             globe: const Text('Map'),
-            fetch: () async {
+            fetch: (period) async {
               calls++;
-              return NetworkStatistics.parse(report());
+              return NetworkStatistics.parse(report(period: period));
             },
           ),
         ),
@@ -157,17 +197,26 @@ void main() {
     await t.pumpAndSettle();
     expect(calls, 1);
     expect(find.text('50.0%'), findsOneWidget);
+    await t.tap(find.text('All countries'));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('United Kingdom').last);
+    await t.pumpAndSettle();
+    expect(find.text('CPU · 30.0%'), findsOneWidget);
+    await t.tap(find.text('Availability').first);
+    await t.pumpAndSettle();
+    expect(find.text('Availability · 50.0%'), findsOneWidget);
+    expect(calls, 1);
     await t.tap(find.text('All time'));
     await t.pumpAndSettle();
     expect(find.text('All time'), findsNWidgets(2));
     await t.pump(const Duration(minutes: 15));
     await t.pumpAndSettle();
-    expect(calls, 2);
+    expect(calls, 3);
     await t.tap(find.text('My Client Statistics'));
     await t.pumpAndSettle();
     expect(find.textContaining('No samples yet'), findsOneWidget);
     await t.pump(const Duration(minutes: 16));
-    expect(calls, 2);
+    expect(calls, 3);
     await t.tap(find.text('The Globe'));
     await t.pumpAndSettle();
     expect(find.text('Map'), findsOneWidget);

@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'Service/network_statistics.dart';
+import 'Service/node_load.dart' show countryFlag;
+import 'Service/preview_vpn_service.dart' show previewLocations;
 import 'Service/client_history.dart';
 import 'palette.dart';
 
@@ -25,7 +27,7 @@ class StatisticsPanel extends StatefulWidget {
   });
   final Widget globe;
   final bool showTabs;
-  final Future<NetworkStatistics> Function() fetch;
+  final Future<NetworkStatistics> Function(String) fetch;
   final ClientHistory? history;
   @override
   State<StatisticsPanel> createState() => _StatisticsPanelState();
@@ -202,6 +204,7 @@ Widget _periods(
             color: selected == e.key ? Palette.darkInk : Palette.text,
           ),
         ),
+        side: const BorderSide(color: Palette.line),
         selectedColor: Palette.accent,
         backgroundColor: Palette.sidebar,
         showCheckmark: false,
@@ -214,21 +217,26 @@ Widget _periods(
 
 class _NetworkView extends StatefulWidget {
   const _NetworkView({required this.fetch});
-  final Future<NetworkStatistics> Function() fetch;
+  final Future<NetworkStatistics> Function(String) fetch;
   @override
   State<_NetworkView> createState() => _NetworkViewState();
 }
 
 class _NetworkViewState extends State<_NetworkView> {
-  String period = '1d';
-  NetworkStatistics? data;
+  String period = '1d', country = 'world';
+  int metric = 1;
+  final cache = <String, NetworkStatistics>{};
   bool loading = false, failed = false;
+  int request = 0;
   late final Timer timer;
+
   @override
   void initState() {
     super.initState();
     unawaited(load());
-    timer = Timer.periodic(const Duration(minutes: 15), (_) => load());
+    timer = Timer.periodic(const Duration(minutes: 15), (_) {
+      if (!loading) unawaited(load());
+    });
   }
 
   @override
@@ -237,35 +245,53 @@ class _NetworkViewState extends State<_NetworkView> {
     super.dispose();
   }
 
-  Future<void> load() async {
-    if (loading) return;
-    setState(() => loading = true);
+  Future<void> load([String? selection]) async {
+    final token = ++request;
+    final key = selection ?? period;
+    final previous = cache[key];
+    final reuse =
+        selection != null &&
+        previous != null &&
+        DateTime.now().millisecondsSinceEpoch ~/ 900000 ==
+            previous.sampledAt.millisecondsSinceEpoch ~/ 900000;
+    setState(() {
+      period = key;
+      loading = !reuse;
+      failed = false;
+    });
+    if (reuse) return;
     try {
-      final result = await widget.fetch();
-      if (mounted) {
-        data = result;
-        failed = false;
-      }
+      final result = await widget.fetch(key);
+      if (mounted && token == request) cache[key] = result;
     } catch (_) {
-      failed = true;
+      if (token == request) failed = true;
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && token == request) setState(() => loading = false);
     }
+  }
+
+  String label(String code) {
+    if (code == 'world') return 'All countries';
+    if (code == 'ZZ') return 'Other locations';
+    final name =
+        previewLocations
+            .where((p) => p.countryCode == code)
+            .firstOrNull
+            ?.country ??
+        code;
+    return '${countryFlag(code)}  $name';
   }
 
   @override
   Widget build(BuildContext context) {
-    final stats = data;
-    final nodes = stats?.nodes ?? const <GatewaySummary>[];
-    num sum(String field) => nodes.fold<num>(
-      0,
-      (total, n) => total + (n.windows[period]![field] ?? 0),
-    );
-    final checks = sum('checks'), cpuSamples = sum('cpuSamples');
-    final cpu = nodes.fold<num>(0, (total, n) {
-      final w = n.windows[period]!;
-      return total + (w['cpuMean'] ?? 0) * w['cpuSamples']!;
-    });
+    final stats = cache[period];
+    final countries =
+        stats?.groups.keys.where((v) => v != 'world').toList() ?? [];
+    countries.sort((a, b) => label(a).compareTo(label(b)));
+    final selected = stats?.groups.containsKey(country) == true
+        ? country
+        : 'world';
+    final group = stats?.groups[selected];
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 12),
       children: [
@@ -274,103 +300,210 @@ class _NetworkViewState extends State<_NetworkView> {
             const Expanded(child: Text('Network overview', style: _heading)),
             IconButton(
               tooltip: 'Refresh statistics',
-              onPressed: loading ? null : load,
+              onPressed: loading ? null : () => load(),
               icon: const Icon(Icons.refresh, size: 19),
             ),
           ],
         ),
-        if (loading) const LinearProgressIndicator(minHeight: 2),
+        _periods(networkWindows, period, (key) {
+          if (period != key) unawaited(load(key));
+        }),
+        SizedBox(
+          height: 3,
+          child: loading ? const LinearProgressIndicator() : null,
+        ),
         if (failed)
           const Text(
             'Could not refresh network statistics. Try again.',
             style: TextStyle(color: Palette.muted),
           ),
-        if (stats != null) ...[
-          Text(
-            'Sampled ${_stamp(stats.sampledAt)} · Every 15 minutes',
-            style: _muted,
+        if (stats != null && group != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: Palette.sidebar,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Palette.line),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: selected,
+                isExpanded: true,
+                dropdownColor: Palette.sidebar,
+                style: const TextStyle(fontSize: 14, color: Palette.text),
+                items: [
+                  for (final code in ['world', ...countries])
+                    DropdownMenuItem(
+                      value: code,
+                      child: Text(label(code), overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (code) {
+                  if (code != null) setState(() => country = code);
+                },
+              ),
+            ),
           ),
+          if (selected != country)
+            const Text(
+              'Selected country unavailable. Showing all countries.',
+              style: _muted,
+            ),
           if (stats.stale)
             const Text(
               'Last sample is over 30 minutes old.',
               style: TextStyle(color: Palette.muted),
             ),
-          const SizedBox(height: 10),
-          _periods(
-            networkWindows,
-            period,
-            (value) => setState(() => period = value),
-          ),
           _card([
-            Text(networkWindows[period]!, style: _heading),
-            _metrics({
-              'Availability': _pct(
-                checks == 0 ? null : sum('ready') * 100 / checks,
-              ),
-              'Mean CPU': _pct(cpuSamples == 0 ? null : cpu / cpuSamples),
-              'Gateways': '${nodes.length}',
-              'Health checks': '$checks',
-              'Unknown': '${sum('attempts') - checks}',
-              'CPU samples': '$cpuSamples',
-            }),
+            _periods(
+              {
+                for (var i = 0; i < chartMetrics.length; i++)
+                  '$i': chartMetrics[i],
+              },
+              '$metric',
+              (v) => setState(() => metric = int.parse(v)),
+            ),
             const SizedBox(height: 10),
-            const Text(
-              'Availability is the share of valid checks that reported ready. Missing samples are excluded.',
+            Text(
+              '${chartMetrics[metric]} · ${_pct(group.means[metric])}',
+              style: _heading,
+            ),
+            const SizedBox(height: 12),
+            _NetworkChart(stats, group, metric),
+            const SizedBox(height: 8),
+            Text(
+              'First sample in range · ${_stamp(group.first)}',
+              style: _muted,
+            ),
+            Text(
+              'Updated ${_stamp(stats.sampledAt)} · Every 15 minutes',
               style: _muted,
             ),
           ]),
-          for (final node in nodes) _node(node),
+          _card([
+            Text(networkWindows[period]!, style: _heading),
+            _metrics({
+              'Gateways': '${group.nodes}',
+              'Availability': _pct(group.means[0]),
+              'Mean CPU': _pct(group.means[1]),
+              'Slot use': _pct(group.means[2]),
+              'Busy checks': _pct(group.busy),
+              'Probe latency': _ms(group.latency),
+              'Probe loss': _pct(group.loss),
+              'Valid checks': '${group.checks} / ${group.attempts}',
+            }),
+            const SizedBox(height: 10),
+            const Text(
+              'Availability counts ready gateways among valid checks. Unmeasured intervals are blank.',
+              style: _muted,
+            ),
+          ]),
         ],
       ],
     );
   }
+}
 
-  Widget _node(GatewaySummary node) {
-    final w = node.windows[period]!;
-    final h = node.hardware;
-    final state = switch (node.current) {
-      1 => 'Ready',
-      0 => 'Unavailable',
-      _ => 'Unknown',
-    };
-    return _card([
-      Text(node.location, style: _heading),
-      Text('${node.id} · $state at last sample', style: _muted),
-      Text(
-        'From ${_stamp(DateTime.fromMillisecondsSinceEpoch(w['since']!.toInt() * 1000))}',
-        style: _muted,
-      ),
-      _metrics({
-        'Availability': _pct(w['availability']),
-        'Mean CPU': _pct(w['cpuMean']),
-        'Peak CPU': _pct(w['cpuPeak']),
-        'Busy checks': _pct(w['busyPercent']),
-        'Mean free slots': w['availableMean']?.toStringAsFixed(1) ?? '—',
-        'Slot use': _pct(w['utilization']),
-        'Latest CPU': _pct(node.cpu),
-        'Latest free slots': node.available == null
-            ? '—'
-            : '${node.available} / ${node.slots ?? "—"}',
-        'Probe latency': _ms(w['probeMs']),
-        'Probe loss': _pct(w['probeLoss']),
-        'Valid checks': "${w['checks']} / ${w['attempts']}",
-      }),
-      if (h.isNotEmpty) ...[
-        const Divider(height: 24, color: Palette.line),
-        Text(
-          "${h['cpuModel']} · ${h['architecture']} · ${h['logicalCPUs']} vCPU",
-          style: _muted,
+class _NetworkChart extends StatelessWidget {
+  const _NetworkChart(this.stats, this.group, this.metric);
+  final NetworkStatistics stats;
+  final CountrySummary group;
+  final int metric;
+
+  @override
+  Widget build(BuildContext context) {
+    final values = [for (final p in group.points) p?[metric]];
+    if (values.every((v) => v == null)) {
+      return const Text('No measurements in this period.', style: _muted);
+    }
+    String axis(DateTime t) {
+      final text = _stamp(t);
+      return switch (stats.period) {
+        '1h' || '12h' => text.substring(11),
+        '1d' => text.substring(5),
+        '1y' || 'all' => text.substring(0, 10),
+        _ => text.substring(5, 10),
+      };
+    }
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 128,
+          child: Row(
+            children: [
+              const Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('100%', style: _muted),
+                  Text('50%', style: _muted),
+                  Text('0%', style: _muted),
+                ],
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final _ in [0, 1, 2])
+                          const Divider(color: Palette.line, height: 1),
+                      ],
+                    ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (i, v) in values.indexed)
+                          Expanded(
+                            child: Tooltip(
+                              message:
+                                  '${_stamp(stats.start.add(stats.width * i))} · ${_pct(v)}',
+                              child: Container(
+                                alignment: Alignment.bottomCenter,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 1,
+                                ),
+                                child: v == null
+                                    ? null
+                                    : Container(
+                                        height: math.max(2, 128 * v / 100),
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 36,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Palette.accent,
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-        Text(
-          "${h['memoryMiB']} MiB RAM · ${h['storageMiB']} MiB storage",
-          style: _muted,
-        ),
-        Text(
-          "Node OS ${h['osVersion']} · Node ${h['nodeVersion']} · ${h['kernel']}",
-          style: _muted,
+        const SizedBox(height: 6),
+        Padding(
+          padding: const EdgeInsets.only(left: 42),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(child: Text(axis(stats.start), style: _muted)),
+              Flexible(child: Text(axis(stats.sampledAt), style: _muted)),
+            ],
+          ),
         ),
       ],
-    ]);
+    );
   }
 }
 

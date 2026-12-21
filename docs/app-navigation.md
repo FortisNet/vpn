@@ -153,8 +153,14 @@ for routing tests and report skipped cases explicitly.
 
 **The Globe** is the default. Switching views preserves the globe position and
 does not select a gateway. **The network statistics** fetches the public
-[network snapshot](https://vpn.fortisnet.io/api/statistics) only when opened,
-on manual refresh and every 15 minutes while selected. The
+[country report](https://vpn.fortisnet.io/api/statistics/countries/1d) for the
+selected period when opened, when changing to an uncached period, on manual
+refresh and every 15 minutes while selected. The tab caches up to eight periods
+in memory. Switching countries or switching between CPU, availability and slot
+use redraws the chart locally. No country choice is sent to the server.
+The world group weights checks across gateways. Sparse chart columns represent
+up to 24 intervals, with missing data left blank and measured zeros drawn at the
+baseline. Changing the chart never changes the selected VPN gateway. The
 [reader](../lib/Service/network_statistics.dart) checks the schema, size and
 periods. A failed refresh keeps the current view visible. Data over 30 minutes
 old carries a warning. Availability is the fraction of valid directory samples
