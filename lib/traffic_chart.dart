@@ -3,11 +3,16 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'palette.dart';
+import 'Service/client_history.dart';
 
 typedef Rate = ({double down, double up, int time});
 
 /// One minute of inner IP throughput. Never bridge a gap or a counter reset.
 class TrafficHistory {
+  TrafficHistory({this.recorder});
+  final ClientHistory? recorder;
+  int? _historyRevision;
+  int? _lossPermille, _jitterMs;
   final samples = <Rate>[];
   List<TrafficPoint>? _points;
   List<TrafficPoint> get _plot => _points ??= trafficPoints(samples);
@@ -19,6 +24,7 @@ class TrafficHistory {
   void _quality(String? tag) {
     degraded = false;
     packetLoss = jitter = '—';
+    _lossPermille = _jitterMs = null;
     final values = tag?.split(':');
     if (values == null || values.length != 3) return;
     final loss = int.tryParse(values[1]);
@@ -27,9 +33,13 @@ class TrafficHistory {
         (loss != null && loss >= 50 && loss <= 1000) ||
         (ms != null && ms >= 80 && ms <= 5000);
     if (loss != null && loss >= 0 && loss <= 1000) {
+      _lossPermille = loss;
       packetLoss = '${(loss / 10).toStringAsFixed(1)}%';
     }
-    if (ms != null && ms >= 0 && ms <= 5000) jitter = '$ms ms';
+    if (ms != null && ms >= 0 && ms <= 5000) {
+      _jitterMs = ms;
+      jitter = '$ms ms';
+    }
   }
 
   String get appCpu =>
@@ -93,6 +103,19 @@ class TrafficHistory {
         cpu != null && _cpuMicros != null && cpu >= _cpuMicros! && elapsed > 0
         ? (cpu - _cpuMicros!) * 100000 / elapsed
         : null;
+    final usage = recorder ?? ClientHistory.shared;
+    if (_time != null && _historyRevision == usage.revision && usage.enabled) {
+      usage.record(
+        down: down - _down,
+        up: up - _up,
+        elapsedMs: elapsed ~/ 1000000,
+        cpu: cpuPercent,
+        memory: memoryBytes,
+        lossPermille: _lossPermille,
+        jitterMs: _jitterMs,
+      );
+    }
+    _historyRevision = usage.revision;
     _cpuMicros = cpu;
     _time = time;
     _up = up;
