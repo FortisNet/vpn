@@ -120,7 +120,7 @@ void main() {
       final api = DirectFixture()..hosted = true;
       final opened = <Uri>[];
       await open(t, api, opened);
-      await tap(t, 'Buy');
+      expect(find.text('Buy'), findsNothing);
       await tap(t, 'Buy 3 months');
       expect(api.actions, ['quarter']);
       expect(api.order?['plan'], 'quarter');

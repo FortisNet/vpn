@@ -11,6 +11,8 @@ class JourneyApi extends AccountClient {
   bool offline = false, restricted = false;
   bool stall = false;
   bool webCheckout = true;
+  bool hosted = false;
+  Map<String, dynamic>? order;
   int logouts = 0;
   int confirmed = 0;
   int activations = 0;
@@ -39,7 +41,10 @@ class JourneyApi extends AccountClient {
       trial = 'setup';
       return {};
     }
-    if (path == 'vpn/checkout') return {'ticket': 'a' * 43};
+    if (path == 'vpn/checkout') {
+      order = body;
+      return {'ticket': 'a' * 43};
+    }
     if (path == 'vpn/trial/confirm') {
       confirmed++;
       if (stall) restricted = true;
@@ -52,7 +57,8 @@ class JourneyApi extends AccountClient {
       'setupRestricted': restricted,
       if (restricted && confirmed > 0) 'setupActivations': ['fixture-proof'],
       'access': {
-        'capabilities': ['checkoutActions'],
+        if (hosted) 'version': 1,
+        'capabilities': ['checkoutActions', if (hosted) 'hostedCheckout'],
         if (restricted) 'checkoutState': 'pending',
       },
       'webCheckout': webCheckout,
@@ -146,6 +152,53 @@ void main() {
     expect(api.logouts, 1);
     expect(find.text('Continue and sign in'), findsOneWidget);
   });
+
+  for (final (months, id, amount) in [
+    (1, 'month', '2.99'),
+    (3, 'quarter', '8.07'),
+    (12, 'year', '28.70'),
+  ]) {
+    testWidgets('one tap opens hosted checkout for $id', (t) async {
+      t.view.physicalSize = const Size(350, 720);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'signed',
+      });
+      final api = JourneyApi()..hosted = true;
+      final opened = <Uri>[];
+      await t.pumpWidget(
+        AccountGate(
+          client: api,
+          directDistribution: true,
+          enablePurchases: true,
+          openExternal: (uri) async {
+            opened.add(uri);
+            return true;
+          },
+          child: const Text('Tunnel'),
+        ),
+      );
+      await t.pumpAndSettle();
+      AccountGate.showAccount(t.element(find.text('Tunnel')));
+      await t.pumpAndSettle();
+      expect(find.text('Buy'), findsNothing);
+      expect(find.text(r'$8.07 USD · Save 10%'), findsOneWidget);
+      expect(find.text(r'$28.70 USD · Save 20%'), findsOneWidget);
+      final button = find.text(
+        months == 1 ? 'Buy 1 month' : 'Buy $months months',
+      );
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(api.order, {'plan': id, 'amount': amount});
+      expect(
+        opened.single.toString(),
+        'https://account.fortisnet.io/payment.html#${'a' * 43}',
+      );
+    });
+  }
 
   for (final months in [1, 3, 12]) {
     testWidgets('subscription bar selects the $months month web offer', (
@@ -341,14 +394,18 @@ void main() {
         !Platform.isMacOS &&
         const String.fromEnvironment('FORTISWIRE_ISSUER_SPKI').isEmpty,
   );
-  for (final cancel in [false, true]) {
+  for (final (cancel, hosted) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
     testWidgets(
-      'checkout resumes an explicit request once, cancelled=$cancel',
+      'checkout resumes an explicit request once, cancelled=$cancel hosted=$hosted',
       (t) async {
         FlutterSecureStorage.setMockInitialValues({
           'fortis.vpn.session.v1': 'signed',
         });
-        final api = JourneyApi();
+        final api = JourneyApi()..hosted = hosted;
         Uri? opened;
         var connections = 0;
         await t.pumpWidget(
@@ -376,16 +433,29 @@ void main() {
         await t.pumpAndSettle();
         await t.tap(find.text('Connect London'));
         await t.pumpAndSettle();
-        expect(find.text(r'1 month · $2.99 USD'), findsOneWidget);
-        expect(find.text(r'3 months · $8.07 USD · Save 10%'), findsOneWidget);
-        expect(find.text(r'12 months · $28.70 USD · Save 20%'), findsOneWidget);
-        final buy = find.text('View plans on FortisNet');
+        if (!hosted) {
+          expect(find.text(r'1 month · $2.99 USD'), findsOneWidget);
+          expect(find.text(r'3 months · $8.07 USD · Save 10%'), findsOneWidget);
+          expect(
+            find.text(r'12 months · $28.70 USD · Save 20%'),
+            findsOneWidget,
+          );
+        }
+        final buy = find.text(
+          hosted ? 'Buy 12 months' : 'View plans on FortisNet',
+        );
         await t.ensureVisible(buy);
         await t.tap(buy);
         await t.pumpAndSettle();
         expect(opened?.host, 'account.fortisnet.io');
         expect(opened?.query, isEmpty);
-        expect(opened?.fragment, 'checkout=vpn.${'a' * 43}');
+        if (hosted) {
+          expect(api.order, {'plan': 'year', 'amount': '28.70'});
+          expect(opened?.path, '/payment.html');
+          expect(opened?.fragment, 'a' * 43);
+        } else {
+          expect(opened?.fragment, 'checkout=vpn.${'a' * 43}');
+        }
         expect(connections, 0);
         if (cancel) {
           await t.tap(find.byTooltip('Close account'));
