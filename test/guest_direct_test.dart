@@ -1,0 +1,171 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fortis_vpn/account.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'guest_checkout_test.dart' show Guest;
+
+class DirectFixture extends Guest {
+  DirectFixture() : super(false, expired: true);
+  final actions = <String>[];
+  bool shared = false;
+  String url = 'https://checkout.stripe.com/pay';
+  Map<String, dynamic>? order;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path == 'vpn/device/action') {
+      actions.add(body!['action']);
+      return {'challenge': 'c' * 43};
+    }
+    if (path == 'checkout' || path == 'vpn/device/recover') {
+      order = body;
+      return {'url': url};
+    }
+    if (path == 'vpn/device/share') {
+      if (body!.containsKey('authorization')) {
+        order = body;
+        return {'ok': true};
+      }
+      return {'device': 'b' * 64, 'random': 'd' * 43, 'challenge': 'c' * 43};
+    }
+    final plan = await super.request(path, body);
+    plan['access']['capabilities'] = [
+      'guestCheckout',
+      'guestRecovery',
+      'guestShare',
+    ];
+    if (shared) {
+      plan.remove('deviceAccount');
+      plan['access'] = {
+        'version': 1,
+        'shared': true,
+        'canSubscribe': false,
+        'voucherEnabled': false,
+      };
+    }
+    return {
+      ...plan,
+      'webCheckout': true,
+      'vpnPlans': [
+        {
+          'months': 3,
+          'amount': '8.07',
+          'currency': 'USD',
+          'discountPercent': 10,
+        },
+      ],
+    };
+  }
+}
+
+void main() {
+  Future<void> open(WidgetTester t, DirectFixture api, List<Uri> opened) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'fortis.vpn.session.v1': 'guest',
+    });
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => {
+        'device': 'd' * 124,
+        'proof': 'signature',
+        'other': 'private',
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(
+      AccountGate(
+        client: api,
+        enablePurchases: true,
+        directDistribution: true,
+        confirmOwner: (_) async => true,
+        openExternal: (uri) async {
+          opened.add(uri);
+          return true;
+        },
+        child: const Text('Globe'),
+      ),
+    );
+    await t.pumpAndSettle();
+    AccountGate.showAccount(t.element(find.text('Globe')));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester t, String label) async {
+    final f = find.text(label).last;
+    await t.ensureVisible(f);
+    await t.pump(const Duration(milliseconds: 350));
+    await t.tap(f);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 350));
+  }
+
+  for (final valid in [true, false]) {
+    testWidgets(
+      'direct guest quarterly purchase restricts checkout origin (valid=$valid)',
+      (t) async {
+        final api = DirectFixture(), opened = <Uri>[];
+        if (!valid) api.url = 'https://checkout.stripe.com.invalid/pay';
+        await open(t, api, opened);
+        await tap(t, 'Buy 3 months');
+        expect(api.actions, ['quarter']);
+        expect(api.order, {
+          'provider': 'stripe',
+          'quarterly': true,
+          'authorization': {
+            'challenge': 'c' * 43,
+            'device': 'd' * 124,
+            'proof': 'signature',
+          },
+        });
+        expect(opened, valid ? [Uri.parse(api.url)] : isEmpty);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+  }
+  testWidgets('replacement signs approval and recovery without a web login', (
+    t,
+  ) async {
+    final api = DirectFixture(), opened = <Uri>[];
+    await open(t, api, opened);
+    await tap(t, 'Move a paid plan here');
+    await t.enterText(find.byType(TextField).first, 'a' * 43);
+    await t.enterText(find.byType(TextField).last, 'b' * 20);
+    await tap(t, 'Move plan');
+    expect(api.actions, ['recover']);
+    expect(api.order?['approval'], 'b' * 20);
+    expect(opened, isEmpty);
+  });
+  testWidgets(
+    'owner approves sharing locally after reviewing the pairing code',
+    (t) async {
+      final api = DirectFixture(), opened = <Uri>[];
+      await open(t, api, opened);
+      await tap(t, 'Devices');
+      await tap(t, 'Approve another device');
+      await t.enterText(find.byType(TextField), 'ABCDEF123456');
+      await tap(t, 'Review code');
+      expect(api.order, isNull);
+      await tap(t, 'Approve device');
+      expect(api.order?['code'], 'ABCDEF123456');
+      expect(opened, isEmpty);
+    },
+  );
+  testWidgets('shared device cannot buy or authorize other devices', (t) async {
+    final api = DirectFixture()..shared = true;
+    await open(t, api, []);
+    expect(find.text('Buy 3 months'), findsNothing);
+    await tap(t, 'Devices');
+    expect(find.text('Approve another device'), findsNothing);
+    await tap(t, 'Payments');
+    expect(find.text('Only the plan owner can view payments.'), findsOneWidget);
+  });
+}

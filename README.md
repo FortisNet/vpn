@@ -6,7 +6,7 @@
 
 # FortisNet VPN
 
-[Start a free trial](#from-first-launch-to-a-paid-plan) · [Device and account IDs](#how-a-device-belongs-to-an-account) · [Subscription guide](docs/subscription-journey.md) · [Production acceptance checklist](docs/subscription-journey.md#production-acceptance-checklist)
+[Customer flow diagrams](docs/subscription-journey.md#choose-your-next-step) · [Start a free trial](#from-first-launch-to-a-paid-plan) · [Device and account IDs](#how-a-device-belongs-to-an-account) · [Subscription guide](docs/subscription-journey.md) · [Production acceptance checklist](docs/subscription-journey.md#production-acceptance-checklist)
 
 **Try the VPN and subscribe on your phone without creating a personal FortisNet account.** Eligible devices get 72 hours free without a card. When the trial ends, you can pay through Apple or Google and keep using the same phone. Link an account later for recovery and additional devices.
 
@@ -31,41 +31,35 @@ authenticates both ends and encrypts the traffic between them.
 
 ```mermaid
 flowchart TD
-    A[Open FortisNet VPN] --> B{Already subscribed?}
-    B -->|Yes| C[Use original profile or sign in to linked account]
-    C --> D[Quick Connect]
-    D --> R{Device credential ready?}
-    R -->|Yes| T[Connect and verify the exit]
-    R -->|Expired| S[Check coverage and refresh the credential]
-    S -->|Same registered key| T
-    S -->|Key unavailable| U[Recover access using the existing account]
-    B -->|No| E[Tap Try 3 days free if offered]
-    E --> F[Allow VPN setup and verify the exit]
-    F --> G[Account confirms the gateway receipt and starts 72 hours]
-    G --> H{Gateway activated?}
-    H -->|Waiting| I[Retry activation while the clock runs]
-    I --> H
-    H -->|Yes| J[Protected on the verified connection]
-    J --> K{Continue with a paid plan?}
-    K -->|No| L[Free access ends without a charge]
-    K -->|Yes| M[View plans on the registered phone]
-    L -->|Subscribe later| M
-    M --> N[Choose a billing period and approve in the store]
-    N --> O{Purchase verified?}
-    O -->|Pending| P[Check existing purchase before paying again]
-    P --> O
-    O -->|Yes| V[Guest subscription ready on this phone]
-    V --> D
-    V -.->|Optional| W[Link account with passkey for recovery and more devices]
-    W --> D
+    A[Open FortisNet VPN] --> B{Have a plan?}
+    B -->|Yes| C[Use or recover the original profile]
+    B -->|No| D[Set up this device]
+    D -->|Trial offered| E[Allow VPN setup and verify exit]
+    E --> F[Confirmed receipt starts 72 hours]
+    F --> G[Wait for gateway activation]
+    G --> H[Use the free trial]
+    H -->|Stop| I[Trial ends without a charge]
+    H -->|Subscribe| J[View plans in My VPN]
+    D -->|No trial| J
+    J --> K[Store, direct checkout or voucher]
+    K --> L{Coverage verified?}
+    L -->|Pending| M[Check existing payment]
+    M --> L
+    L -->|Yes| N[Paid guest access]
+    C --> O[Quick Connect and verify exit]
+    N --> O
+    N -.-> P[Optional account link]
+    N -.-> Q[Optional device sharing]
 ```
+
+The trial clock keeps running if gateway activation is delayed. Choose **Retry activation**. If you need to replace a phone, [recover the original plan](docs/subscription-journey.md#recovering-a-paid-guest-subscription) before starting a new purchase.
 
 ### Your first connection
 
 1. **Tap Try 3 days free** on the main screen when offered. The app can select an available gateway automatically. You can also choose a location. The app creates a device key and registers a guest profile in the background. No email, password or personal passkey is needed at this stage.
 2. **Allow VPN setup** when your phone asks. While setup is restricted, the tunnel allows only the service traffic needed to complete verification. Registration and the system permission prompt alone do not start the clock.
 3. **Wait for Protected.** FortisNet starts the trial when it accepts the gateway’s signed confirmation. The gateway must then acknowledge activation before general traffic can flow. If activation stalls, use **Retry activation**. The clock keeps running. Reconnect first if the tunnel is down.
-4. **Check the deadline** under **⚙ → My Account → Trial timeline**. A confirmation at 10:00 UTC on Monday gives access until 10:00 UTC on Thursday. Disconnecting, switching countries or restarting the app does not pause or reset the trial. You can reconnect during those 72 hours without creating a personal account.
+4. **Check the deadline** under **⚙ → My VPN → Subscriptions → Trial timeline**. A confirmation at 10:00 UTC on Monday gives access until 10:00 UTC on Thursday. Disconnecting, switching countries or restarting the app does not pause or reset the trial. You can reconnect during those 72 hours without creating a personal account.
 
 ### Connecting again
 
@@ -75,31 +69,47 @@ Press **Quick Connect**. If your credential has expired, the app checks your cov
 
 ### Buying from the app
 
+Go to **My Account → Subscriptions**. The bottom bar shows the available billing periods and **Voucher** when enabled. On a narrow phone the buttons wrap into two rows. Direct checkout marks the selected offer in the portal for review. Choosing a web plan does not authorize payment.
+
 After access ends, tap the main subscription button or the expiry message to see your options. The message distinguishes a free trial from a subscription and shows the end date when available. Choose a store offer, open the account portal on supported direct builds, or use **Use voucher** when enabled. Opening the dialog never charges you.
 
 | Billing period | Standard web total in USD | Saving compared with monthly billing |
 |---|---:|---:|
 | 1 month | $2.99 | — |
-| 6 months | $16.15 | 10% |
+| 3 months | $8.07 | 10% |
 | 12 months | $28.70 | 20% |
 
 The total covers the full period and renews at that interval. The app reads web offers from the account service. Apple and Google supply local prices and may offer different periods or savings. Check the final checkout terms before approving.
 
 You can subscribe during the trial or after it expires. **The trial never converts to a paid plan automatically.** An early store purchase can overlap the remaining free time. To use all 72 hours before paying, wait until the deadline.
 
-1. Open **⚙ → My Account** on the phone you registered. Choose an available billing period. You do not need a FortisNet passkey, email address or recovery code to pay through the store.
+1. Open **⚙ → My VPN → Subscriptions** on the phone you registered. Choose an available billing period. You do not need a FortisNet passkey, email address or recovery code to pay through the store.
 2. Check the price and renewal terms. Approve the purchase with your Apple or Google account. Wait for FortisNet to verify the transaction. If the payment is pending, check the existing order before trying again.
-3. Check **Access until**. Tap **Quick Connect** if disconnected. Buying from My Account alone does not start a tunnel. If you were charged but access is missing, use **Restore purchases** with the same store account and VPN profile.
+3. Check **Access until**. Tap **Quick Connect** if disconnected. Buying from Subscriptions alone does not start a tunnel. If you were charged but access is missing, use **Restore purchases** with the same store account and VPN profile.
 
-Guest checkout needs a purchase-enabled store build and a service that allows this registered device to buy. An older service can still ask you to link first. Direct builds that offer browser checkout require a personal FortisNet account.
+**Which payment buttons appear?** The build and account service must both enable sales. A store build uses its store. An eligible direct build can open a hosted card checkout using your device signature. A Bitcoin invoice, where enabled, buys 30 prepaid days. Use **Voucher** to redeem a code. You can still set up a device and buy when trials are disabled if device registration is offered. Older services may require linking first.
+
+**What if payment stalls?** Returning from checkout never grants access. Under **Subscriptions**, check the payment status or continue the open checkout. Only set aside a Bitcoin invoice if you have sent nothing. Never pay an old address afterwards. Under **Payments**, check the receipt and coverage. Store purchases can be restored to the original profile using the same store identity.
+
+### Use another device without signing up
+
+[Pairing and revocation diagram](docs/subscription-journey.md#share-access-without-a-personal-account)
+
+1. On a fresh installation, before starting its own trial, choose **Pair with another device**. Leave the code on screen.
+2. On the original paid installation choose **My VPN → Devices → Approve another device**. Enter the 12-character code or paste its QR link. Compare the code on both devices and approve with the device lock. The code expires after five minutes.
+3. Finish pairing on the new device. It can connect using its own key. Only the original device can view payments, change sharing or recover the profile. The plan allows up to three approved keys including the original, subject to the plan limit.
+4. To withdraw access, select **Remove shared device** on the owner. Existing credentials may work briefly while the gateway receives the update. Remove all shares before linking to a personal account, then approve those devices again under that account.
+
 
 ### Optional linking and recovery
 
-**Before you reinstall, erase the app or change phones**, open **⚙ → My Account → Link account for recovery and sharing**. Before purchase, the button reads **Link or create FortisNet account**. Open FortisNet sign-in on this phone or scan the QR code on another device. Create an account or use an existing passkey. Compare the pairing codes, approve within five minutes, then review the destination on the original phone and confirm **Link device**.
+[Transfer to a personal account](docs/subscription-journey.md#adding-this-installation-to-an-existing-account) · [Restore or replace a device](docs/subscription-journey.md#recovering-a-paid-guest-subscription) · [Renewal and refund decisions](docs/subscription-journey.md#renewal-and-expiry)
 
-Your phone keeps its key. The paid plan moves to the personal account with its existing expiry. Sign in on a second device and approve its own key to share coverage. If you already have a paid account, link **before** buying. Linking does not cancel another subscription. Manage renewals in the original store, even after signing out or deleting the app.
+**Before you reinstall, erase the app or change phones**, open **⚙ → My VPN → Subscriptions → Link account for recovery and sharing**. Before purchase, the button reads **Link or create FortisNet account**. Open FortisNet sign-in on this phone or scan the QR code on another device. Create an account or use an existing passkey. Compare the pairing codes, approve within five minutes, then review the destination on the original phone and confirm **Link device**.
 
-**A store receipt alone cannot recover a lost guest profile.** If you postpone linking, save and confirm a recovery code under My Account. Paid recovery with a code also requires an enrolled device or [manual review](docs/subscription-journey.md#recovering-a-paid-guest-subscription). Losing the only installation without a passkey or saved code can leave you paying for access you cannot recover.
+Your phone keeps its key. The paid plan moves to the personal account with its existing expiry. Sign in on a second device and approve its own key to share coverage. If you already have a paid account, link **before** buying. If both profiles already have paid coverage or open orders, resolve the overlap first. Linking does not cancel another subscription. Manage renewals in the original store, even after signing out or deleting the app.
+
+**A store receipt alone cannot recover a lost guest profile.** If you postpone linking, save and confirm a recovery code under My VPN. On an empty replacement profile use **Move a paid plan here** with the code and a separate approval. This signs out the old devices and discards the replacement trial. Save a fresh code afterwards. Paid recovery with a code also requires an enrolled device or [manual review](docs/subscription-journey.md#recovering-a-paid-guest-subscription). Losing the only installation without a passkey or saved code can leave you paying for access you cannot recover.
 
 ## How a device belongs to an account
 
@@ -108,11 +118,11 @@ Open **My Client → Identity and public key** to inspect the ID registered to t
 FortisNet gives the installation a guest profile behind the scenes. The **Device ID** identifies its signing key. The **Account ID** identifies the owner of access. The subscription belongs to that owner, so approving a second phone does not require buying a second plan.
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph Guest["Before linking"]
         D1["Phone key · Device ID A"] -->|registered to| G["Guest profile UUID G"]
         G --> T["Trial start and deadline"]
-        G -->|owns after store verification| P["Paid plan on this phone"]
+        G -->|verified coverage| P["Paid plan on this phone"]
     end
     subgraph Linked["After linking"]
         D2["Same phone · Device ID A"] -->|devices.owner| U["Personal account UUID U"]
@@ -123,7 +133,7 @@ flowchart LR
         R --> V
         V -->|device and quota checks| J["Short-lived permission for each device"]
     end
-    G -->|approve transfer with passkey and device key| U
+    G -->|passkey and device approval| U
     P -.->|same contract and expiry| S
     T -.->|only if U has no trial history| R
 ```
@@ -132,11 +142,11 @@ flowchart LR
 |---|---|---|
 | Device ID | `91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80` | 64 lowercase hexadecimal characters. SHA-256 of the device’s P-256 public key in DER SubjectPublicKeyInfo format. Replacing the key changes this ID. It is independent of the phone’s serial number and public IP. |
 | VPN profile ID / Account ID | `8ee7c8de-0376-48bd-80b7-48dafac7e231` | An example UUID. The guest and destination accounts have distinct UUIDs. Linking changes the owner recorded for the device. |
-| Store product ID | `io.fortisnet.vpn.monthly`, `io.fortisnet.vpn.semiannual` or `io.fortisnet.vpn.yearly` | The plan offered for sale. Many customers can buy the same product. The service verifies the provider’s purchase reference and account association before granting access. |
+| Store product ID | `io.fortisnet.vpn.monthly`, `io.fortisnet.vpn.quarterly` or `io.fortisnet.vpn.yearly` | The plan offered for sale. Many customers can buy the same product. The service verifies the provider’s purchase reference and account association before granting access. |
 
 At checkout, the app sends the current profile UUID to the store. When you link, FortisNet keeps a record connecting the original guest UUID to the new owner. A renewal or refund carrying the old UUID still reaches the same plan. The guest session ends. Knowing that UUID cannot transfer the purchase.
 
-On a guest profile, **My Account → Registration details** shows the Device ID and VPN profile ID. Keep identifiers private. You never need to type these IDs to connect or buy.
+On a guest profile, **My VPN → Devices → Advanced · Registration details** shows the Device ID and VPN profile ID. Keep identifiers private. You never need to type these IDs to connect or buy.
 
 **Example with two phones.** Your personal account already has phone A. You try the VPN as a guest on phone B. When you approve the link, B appears alongside A if the account has room. Both can use the same paid coverage, each with its own key. The standard plan permits three simultaneous connections. If the account has no trial history, an active guest trial keeps its original deadline. If the account already has an active or expired trial, its own deadline wins and B loses any remaining guest trial. Review that warning before linking.
 
@@ -439,12 +449,29 @@ independent security review remain open.
 | [macOS](DEVELOPMENT.md#native-macos-vpn) | Signed development app with a native packet tunnel, interactive globe and restricted London IPv4 exit. The dashboard and menu bar show 60 seconds of tunnel throughput and the current node CPU when available. Mac routing needs on-device verification. |
 | [Desktop preview](DEVELOPMENT.md#offline-preview) | Explore the Flutter interface on macOS, Windows and Linux. The preview uses simulated connections and leaves system routes unchanged. |
 
+### VS Code hot reload on macOS
+
+Open the `vpn` folder in VS Code and press **F5**, or click **Debug** above
+`main()` in [lib/main.dart](lib/main.dart). The [launch configuration](.vscode/launch.json)
+also makes the editor’s **Run** and **Debug** buttons use the
+[custom launcher](tool/flutter-macos-debug) for this entry point. It sends
+Dart updates through the Flutter VM service while keeping the macOS sandbox enabled.
+
+If you started debugging before this change, disconnect the VPN, press
+**Shift+F5** once and start again with **F5**. Closing the window alone
+leaves the tray app running. For subsequent widget edits, use **Save and Hot Reload**.
+Startup changes may need a hot restart. Swift and entitlement changes need a rebuild.
+See [macOS debug reload](DEVELOPMENT.md#macos-debug-reload) for prerequisites
+and parent-workspace setup.
+
+### Offline preview
+
 To explore the interface on macOS from this checkout, run
 
 ```sh
 flutter pub get
 sh tool/build-macos-wire.sh arm64 x86_64
-flutter run -d macos --dart-define=FORTISWIRE_PREVIEW=true
+tool/flutter-macos-debug run -d macos --dart-define=FORTISWIRE_PREVIEW=true
 ```
 
 For a real test tunnel, follow the [development guide](DEVELOPMENT.md).

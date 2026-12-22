@@ -40,7 +40,12 @@ void main() {
         );
   runApp(
     accountEnabled && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)
-        ? AccountGate(child: app)
+        ? AccountGate(
+            enablePurchases:
+                !const bool.fromEnvironment('FORTIS_TESTER') &&
+                const bool.fromEnvironment('FORTIS_PAYMENTS', defaultValue: true),
+            child: app,
+          )
         : app,
   );
 }

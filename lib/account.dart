@@ -9,6 +9,7 @@ import 'package:local_auth/local_auth.dart';
 import 'trial_receipt.dart';
 import 'device_registration.dart';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show MethodChannel;
 
 import 'dart:math' show Random;
@@ -39,6 +40,7 @@ import 'payment_history.dart';
 import 'palette.dart';
 
 part 'account_view.dart';
+part 'guest_access.dart';
 part 'automatic_access.dart';
 part 'renewal_dialog.dart';
 
@@ -140,6 +142,8 @@ class AccountClient {
           'binding_changed' => 'Remove the old signed device in your account before pairing a replacement.',
           'hybrid_required' || 'binding_rejected' =>
             'This account requires a verified hybrid device identity.',
+          'device_in_use' => 'Use a fresh installation. This device already belongs to another profile.',
+          'pair_expired' => 'Request a new pairing code on the other device.',
           'registry_changed' =>
             'Your device list changed. Start pairing again.',
           'device_retired' =>
@@ -154,6 +158,7 @@ class AccountClient {
           'exit_required' =>
             'Connect through your registered gateway and try again.',
           'purchase_in_progress' => 'Check the store where you started the purchase. Retry after five minutes if you did not pay.',
+          'recovery_denied' => 'Check both codes and use a device without another purchase. Approval may have expired.',
           'manage_subscription' => 'You already have a subscription or checkout in progress. Refresh My Account.',
           'offer_unavailable' => 'This offer has changed. Refresh My Account.',
           'subscription_required' => 'An active VPN plan is required.',
@@ -412,20 +417,32 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     return true;
   }
 
-  Future<void> loadPayments() async {
+  Future<void> loadPayments({bool newest = false}) async {
+    if (plan?.shared == true) { payments = []; cursor = null; return; }
+    final before = newest ? null : cursor;
     final result = PaymentPage.fromJson(
       await api.request(
-        cursor == null ? 'payments' : 'payments?before=$cursor',
+        before == null ? 'payments' : 'payments?before=$before',
       ),
     );
-    payments = [if (cursor != null) ...?payments, ...result.payments];
+    payments = [if (before != null) ...?payments, ...result.payments];
     cursor = result.next;
   }
 
-  void hidePayments() => setState(() {
-    payments = null;
-    cursor = null;
-  });
+  bool _paymentsRequested = false;
+
+  void _loadVisiblePayments() {
+    if (!_paymentsRequested ||
+        busy ||
+        showingLogs ||
+        accountTab != _AccountTab.payments ||
+        api.session == null ||
+        plan == null) {
+      return;
+    }
+    _paymentsRequested = false;
+    if (payments == null) unawaited(run(loadPayments, automatic: true));
+  }
 
   static const hybridIdentity = bool.fromEnvironment(
     'FORTIS_HYBRID_IDENTITY',
@@ -504,16 +521,49 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (mounted) setState(() => reconnect = enabled);
   }
 
+  _AccountTab accountTab = _AccountTab.subscriptions;
+  void selectAccountTab(_AccountTab tab) {
+    setState(() => accountTab = tab);
+    _paymentsRequested = tab == _AccountTab.payments && payments == null;
+    _loadVisiblePayments();
+  }
+
   bool showingLogs = false;
   void openLogs() {
     setState(() => showingLogs = true);
     shell.currentState?.openEndDrawer();
   }
 
+  String? _queuedDrawerSession;
+
+  Future<void> pullAccount() async {
+    final session = api.session;
+    if (session == null || busy) return;
+    final history = accountTab == _AccountTab.payments;
+    await run(() async {
+      await refresh();
+      if (mounted && api.session == session && history) {
+        await loadPayments(newest: true);
+      }
+    });
+  }
+
   void openAccount({bool reload = true}) {
-    setState(() => showingLogs = false);
+    setState(() {
+      showingLogs = false;
+      _paymentsRequested = false;
+      payments = null;
+      cursor = null;
+      accountTab = _AccountTab.subscriptions;
+    });
     shell.currentState?.openEndDrawer();
-    if (reload && api.session != null) run(refresh);
+    // Checkout and profile repair run their own account operations.
+    if (!reload || api.session == null) return;
+    if (busy) {
+      _queuedDrawerSession = api.session;
+    } else {
+      unawaited(run(refresh));
+    }
   }
 
   Future<void> prompt({bool freeStart = false}) async {
@@ -533,6 +583,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       return;
     }
     if (login && pair != null && pairingRemaining > Duration.zero) {
+      prompting = false;
+      openAccount();
+      return;
+    }
+    if (login && deviceSetupAvailable && devicePeriod == null) {
       prompting = false;
       openAccount();
       return;
@@ -719,6 +774,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   String? devicePeriod;
+  bool deviceSetupAvailable = false;
   bool get guest => plan?.deviceProfile != null;
   static const integrity = MethodChannel('io.fortisnet.vpn/integrity');
   Future<void> startDevice() async {
@@ -867,15 +923,24 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> checkout() async {
+  Future<void> checkout({WebTerm? term}) async {
     if (!direct || plan?.webCheckout != true) return;
+    if (term != null && (stale || plan?.webTerms.contains(term) != true ||
+        plan?.canSubscribe != true || plan?.pendingCheckout == true)) {
+      throw const AccountFailure('Refresh your account before buying.');
+    }
+    if (guest) {
+      if (term == null) return;
+      return guestPayment(switch (term.months) { 3 => 'quarter', 12 => 'year', _ => 'month' });
+    }
     final data = await api.request('vpn/checkout', {});
     final ticket = data['ticket'] as String;
     if (!RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(ticket)) {
       throw const AccountFailure('Checkout unavailable.');
     }
+    final selection = term == null ? '' : '&months=${term.months}';
     await external(
-      Uri.https(_host, '/').replace(fragment: 'checkout=vpn.$ticket'),
+      Uri.https(_host, '/').replace(fragment: 'checkout=vpn.$ticket$selection'),
     );
     checkoutChecks = 10;
     watchPayment();
@@ -998,7 +1063,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         final period = signupPeriod(result);
         setState(() {
           offer = result['startsAt'] == 'account_creation' ? period : null;
-          devicePeriod =
+          deviceSetupAvailable =
               directProduct &&
                   hybridIdentity &&
                   result['deviceFirst'] == true &&
@@ -1006,9 +1071,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
                         Platform.operatingSystem,
                       ) ==
                       true &&
-                  result['deviceStartsAt'] == 'verified_exit'
-              ? period
-              : null;
+                  result['deviceStartsAt'] == 'verified_exit';
+          devicePeriod = deviceSetupAvailable ? period : null;
         });
       }
     } catch (_) {
@@ -1190,7 +1254,16 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         message = 'Could not complete this step. Check connectivity and retry.';
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      final queued = _queuedDrawerSession;
+      _queuedDrawerSession = null;
+      if (mounted) {
+        setState(() => busy = false);
+        if (queued != null && queued == api.session && !showingLogs) {
+          unawaited(run(refresh, automatic: true));
+        } else {
+          _loadVisiblePayments();
+        }
+      }
     }
   }
 
@@ -1199,7 +1272,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     await loadPlan();
     offers = [];
     final session = api.session;
-    if (!store || plan?.portalOnly == true || session == null) return;
+    if (plan?.shared == true || !store || plan?.portalOnly == true || session == null) return;
     if (Platform.isAndroid &&
         queriedPlaySession != session &&
         plan?.id != null) {
@@ -1447,7 +1520,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Use only on the FortisNet recovery page within five minutes. This replaces your passkeys and signs out every device. Never share this approval.',
+              'Use only on your replacement device or the FortisNet recovery page within five minutes. Recovery signs out your old devices. Never share this approval.',
             ),
             SelectableText(result['approval'] as String),
           ],
@@ -1540,7 +1613,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   Future<void> approveOther() async {
     final context = navigator.currentState?.overlay?.context;
-    if (context == null || !context.mounted || guest) return;
+    if (context == null || !context.mounted || (guest && plan?.supports('guestShare') != true)) return;
     String value = '';
     final code = await showDialog<String>(
       context: context,
@@ -1550,14 +1623,20 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'Only pair a device you control. Enter its 12-character code, then verify the matching code and approve with your passkey in the browser.',
+              Text(
+                guest ? 'On a new installation, choose Pair with another device. Enter the displayed code or paste its QR link. Only share with devices you control.' : 'Only pair a device you control. Enter its 12-character code, then verify the matching code and approve with your passkey in the browser.',
               ),
               TextField(
-                maxLength: 12,
+                maxLength: guest ? 256 : 12,
                 autocorrect: false,
                 enableSuggestions: false,
-                onChanged: (v) => value = v.trim().toUpperCase(),
+                onChanged: (v) {
+                  value = v.trim().toUpperCase();
+                  if (guest && v.contains('#delegate=')) {
+                    final candidate = v.trim().split('#delegate=').last;
+                    value = RegExp(r'^[A-F0-9]{12}$').hasMatch(candidate) && v.trim() == delegationUrl(candidate) ? candidate : '';
+                  }
+                },
                 decoration: const InputDecoration(labelText: 'Pairing code'),
               ),
             ],
@@ -1579,11 +1658,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(code)) {
       throw const AccountFailure('Enter the complete pairing code.');
     }
+    if (guest) return changeSharing(code: code);
     await requireOwner('Review another VPN device');
     await external(Uri.parse(delegationUrl(code)));
   }
 
   Future<void> requestQr() async {
+    if (guest && plan!.sharedDevices.isNotEmpty) {
+      throw const AccountFailure('Remove shared access in Devices before linking. You can pair those devices again afterwards.');
+    }
     final rng = Random.secure();
     final local = base64Url
         .encode(List.generate(32, (_) => rng.nextInt(256)))
@@ -1680,6 +1763,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     await storage.delete(key: pendingKey);
     await storage.write(key: _key, value: response['session']);
+    payments = null;
+    cursor = null;
     api.session = response['session'];
     offer = null;
     pair = null;
@@ -1853,6 +1938,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void clearAccount() {
+    _paymentsRequested = false;
+    accountTab = _AccountTab.subscriptions;
     requestMissingProfile = false;
     needsRecovery = false;
     finishTrialMeasurement(false);

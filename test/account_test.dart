@@ -204,7 +204,12 @@ void main() {
       client.approved = true;
       await click('Finish sign-in');
       expect(find.text('Activate this device'), findsOneWidget);
+      expect(find.text('View VPN payments'), findsNothing);
+      await click('Payments');
+      expect(find.text('0.000000000000000001 ETH'), findsOneWidget);
+      expect(find.text('Activate this device'), findsNothing);
       expect(find.textContaining('App Store · VPN renewed'), findsOneWidget);
+      await click('Settings');
       if (Platform.isMacOS) {
         const channel = MethodChannel('io.fortisnet.vpn/notifications');
         messenger.setMockMethodCallHandler(channel, (call) async {
@@ -230,7 +235,8 @@ void main() {
         'https://account.fortisnet.io/#recovery-settings',
       );
       expect(client.session, isNotNull);
-      await click('Claim voucher');
+      await click('Subscriptions');
+      await click('Voucher');
       await tester.enterText(find.byType(TextField), 'test-code');
       await click('Redeem voucher');
       expect(find.text('Voucher redeemed'), findsOneWidget);
@@ -238,7 +244,9 @@ void main() {
       expect(find.text('Receipt · example-reference'), findsOneWidget);
       expect(find.text('test-code'), findsNothing);
       await click('Done');
-      await click('View VPN payments');
+      await click('Payments');
+      expect(find.text('View VPN payments'), findsNothing);
+      expect(find.text('Hide payments'), findsNothing);
       await click('0.000000000000000001 ETH');
       expect(find.text('Converted amount · 2.30 USD'), findsOneWidget);
       expect(find.text('Tax · 0 ETH'), findsOneWidget);
@@ -247,10 +255,25 @@ void main() {
       expect(find.text('0xabc'), findsOneWidget);
       await click('Show older payments');
       expect(find.text('Apple In-App Purchase'), findsOneWidget);
+      final scroll = find
+          .descendant(
+            of: find.byType(RefreshIndicator),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      tester.state<ScrollableState>(scroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(RefreshIndicator), const Offset(0, 320));
+      await tester.pumpAndSettle();
+      expect(find.text('Apple In-App Purchase'), findsNothing);
+      expect(find.text('Show older payments'), findsOneWidget);
+      await click('Settings');
       await click('Sign out');
       expect(find.text('0xabc'), findsNothing);
       expect(client.session, isNull);
-      await click('Back to VPN');
+      await tester.tap(find.byTooltip('Close account'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Drawer), findsNothing);
       expect(find.text('Tunnel'), findsOneWidget);
       await tester.tap(find.byTooltip('Account and logs'));
       await tester.pumpAndSettle();

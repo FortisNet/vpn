@@ -18,6 +18,22 @@ PurchaseDetails item(
 )..pendingCompletePurchase = true;
 
 void main() {
+  test('old six-month purchases restore without being offered again', () {
+    const old = 'io.fortisnet.vpn.semiannual';
+    const current = 'io.fortisnet.vpn.quarterly';
+    expect(
+      availableProducts({
+        'apple': [old, current],
+      }, 'apple'),
+      {current},
+    );
+    expect(
+      PurchaseInbox().add(
+        item('receipt', id: old, status: PurchaseStatus.restored),
+      ),
+      isTrue,
+    );
+  });
   test('savings use the actual store prices in one currency', () {
     ProductDetails plan(String id, double amount, [String currency = 'USD']) =>
         ProductDetails(
@@ -30,11 +46,11 @@ void main() {
         );
     final offers = [
       plan('monthly', 2.99),
-      plan('semiannual', 16.15),
+      plan('quarterly', 8.07),
       plan('yearly', 28.70),
     ];
     expect(storePrice(offers.first, offers), '2.99 / month');
-    expect(storePrice(offers[1], offers), '16.15 / 6 months · Save 10%');
+    expect(storePrice(offers[1], offers), '8.07 / 3 months · Save 10%');
     expect(storePrice(offers.last, offers), '28.70 / 12 months · Save 20%');
     expect(storePrice(plan('yearly', 23, 'EUR'), offers), '23.00 / 12 months');
     expect(storePrice(offers.last, [offers.last]), '28.70 / 12 months');

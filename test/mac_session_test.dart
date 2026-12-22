@@ -581,6 +581,8 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('Continue and sign in'), findsOneWidget);
       await t.pumpAndSettle();
+      await t.tap(find.text('Settings'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Hide public IP'));
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Close account'));

@@ -9,7 +9,7 @@
       "subscriptions": [
         {
           "adHocOffers": [],
-          "displayPrice": "5.00",
+          "displayPrice": "2.99",
           "familyShareable": false,
           "groupNumber": 1,
           "internalID": "A9B03D10",
@@ -29,7 +29,27 @@
         },
         {
           "adHocOffers": [],
-          "displayPrice": "48.00",
+          "displayPrice": "8.07",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "A9B03D12",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Simulator only",
+              "displayName": "Fortis VPN quarterly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "io.fortisnet.vpn.quarterly",
+          "recurringSubscriptionPeriod": "P3M",
+          "referenceName": "quarterly",
+          "subscriptionGroupID": "DF921734",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "displayPrice": "28.70",
           "familyShareable": false,
           "groupNumber": 1,
           "internalID": "A9B03D11",

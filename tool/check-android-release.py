@@ -28,6 +28,15 @@ def check_elf(data, name):
     require(loads, f'{name}: no load segments')
 
 
+def check_hosts(data, tier):
+    require(tier in ('tester', 'review', 'production'), 'unknown tier')
+    for service in ('account', 'vpn'):
+        for candidate in ('tester', 'review', 'production'):
+            suffix = '' if candidate == 'production' else '-' + candidate
+            host = (service + suffix + '.fortisnet.io').encode()
+            require((host in data) == (candidate == tier), f'unexpected hosts for {tier}: {service}')
+
+
 def check(bundle):
     with zipfile.ZipFile(bundle) as archive:
         names = archive.namelist()
@@ -56,13 +65,12 @@ def check(bundle):
                     f'missing JNI entry point {method!r}')
         dex = b''.join(archive.read(n) for n in names if n.endswith('.dex'))
         tier = os.environ.get('FORTIS_ENV','tester')
-        require(tier in ('tester','review'), 'unknown tier')
-        host = ('https://vpn-'+tier+'.fortisnet.io/api/').encode()
-        for data in (dex,archive.read(prefix+'libapp.so')):
-            for service in ('account','vpn'):
-                require((service+'-'+tier+'.fortisnet.io').encode() in data, 'missing isolated host')
-                require((service+'.fortisnet.io').encode() not in data, 'live mobile endpoint')
-        for marker in (f'fortiswire.managed.mac.{tier}.v1'.encode(), f'fortiswire.managed.sign.{tier}.v1'.encode(),
+        for data in (dex, archive.read(prefix+'libapp.so')):
+            check_hosts(data, tier)
+        suffix = '' if tier == 'production' else '-' + tier
+        alias = '' if tier == 'production' else '.' + tier
+        host = ('https://vpn' + suffix + '.fortisnet.io/api/').encode()
+        for marker in (f'fortiswire.managed.mac{alias}.v1'.encode(), f'fortiswire.managed.sign{alias}.v1'.encode(),
                        b'Lio/fortisnet/vpn/SigningMaterial;', b'Lio/fortisnet/vpn/FortisService;',
                        host+b'enroll', host+b'lease', b'\x04sign\x00'):
             require(marker in dex, f'missing {marker!r}')
