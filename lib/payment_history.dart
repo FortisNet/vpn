@@ -32,6 +32,7 @@ class Payment {
     'apple_iap' => 'Apple In-App Purchase',
     'google_play' => 'Google Play',
     'stripe' => 'Stripe',
+    'emulated' => 'Emulated payment · No charge',
     'crypto' => 'Crypto',
     'voucher' => 'Voucher',
     _ => fields['type']!,

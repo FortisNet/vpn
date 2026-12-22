@@ -75,6 +75,8 @@ extension _Renewals on _AccountGateState {
                       (!guest || data.supports('guestCheckout')) &&
                       data.webCheckout))
         ? 'View plans'
+        : guest
+        ? 'Sign in'
         : 'My Account';
     return '${ended.label}$when · $action';
   }
@@ -171,12 +173,12 @@ extension _RenewalDialog on _AccountGateState {
             padding: EdgeInsets.symmetric(vertical: 10),
             child: Row(
               children: [
-                Expanded(child: Divider()),
+                Expanded(child: Divider(color: Palette.secondary)),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: Text('OR'),
+                  child: Text('OR', style: TextStyle(color: Palette.secondary)),
                 ),
-                Expanded(child: Divider()),
+                Expanded(child: Divider(color: Palette.secondary)),
               ],
             ),
           );
@@ -222,8 +224,8 @@ extension _RenewalDialog on _AccountGateState {
                   ] else
                     OutlinedButton.icon(
                       onPressed: () => select(_RenewChoice.account),
-                      icon: const Icon(Icons.person_outline),
-                      label: const Text('Open My Account'),
+                      icon: Icon(guest ? Icons.login : Icons.person_outline),
+                      label: Text(guest ? 'Sign in' : 'Open My Account'),
                     ),
                   if (native) ...[
                     separator,
@@ -299,7 +301,8 @@ extension _RenewalDialog on _AccountGateState {
       return;
     }
     if (choice == _RenewChoice.account) {
-      openAccount();
+      openAccount(reload: !guest);
+      if (guest && pair == null) await run(requestQr);
       return;
     }
     if (choice == _RenewChoice.voucher) {
@@ -316,7 +319,11 @@ extension _RenewalDialog on _AccountGateState {
     // Existing account handling resumes it only after verified coverage returns.
     openAccount(reload: false);
     if (choice == _RenewChoice.web && web) {
-      await run(checkout);
+      if (data.supports('hostedCheckout') && hasWebOffers(data)) {
+        await chooseSubscription(overlay, data);
+      } else {
+        await run(checkout);
+      }
     } else if (choice == _RenewChoice.restore && native) {
       await run(() => restoreStore(data));
     } else if (choice is ProductDetails && native && canOfferStore(plan!)) {

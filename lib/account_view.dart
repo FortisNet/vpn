@@ -638,6 +638,67 @@ extension _View on _AccountGateState {
     );
   }
 
+  Future<void> previewSubscriptions() async {
+    if (busy || api.session != null || !direct || !purchasesEnabled) return;
+    final terms = <WebTerm>[];
+    await run(() async {
+      final offer = await api.request('vpn/offer');
+      terms.addAll(WebTerm.parse(offer['vpnPlans']));
+      if (terms.isEmpty) {
+        throw const AccountFailure('No plans are available right now.');
+      }
+    });
+    final context = navigator.currentState?.overlay?.context;
+    if (!mounted ||
+        context == null ||
+        !context.mounted ||
+        terms.isEmpty ||
+        api.session != null) {
+      return;
+    }
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('VPN plans'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final term in terms)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(term.label),
+              ),
+            Text(
+              deviceSetupAvailable
+                  ? 'Set up this device or sign in to choose a plan.'
+                  : 'Sign in to choose a plan. No payment is made at sign-in.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          if (deviceSetupAvailable)
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Set up this device'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Sign in'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && proceed != null && api.session == null && pair == null) {
+      await run(proceed ? signIn : startDevice);
+    }
+  }
+
   List<Widget> signInPanel() => [
     if (pair == null) ...[
       const Text(
@@ -666,6 +727,12 @@ extension _View on _AccountGateState {
               ? 'Start setup and connect'
               : 'Set up this device',
           startDevice,
+        ),
+      if (direct && purchasesEnabled)
+        OutlinedButton.icon(
+          onPressed: busy ? null : previewSubscriptions,
+          icon: const Icon(Icons.shopping_bag_outlined),
+          label: const Text('Buy'),
         ),
       button('Continue and sign in', signIn),
       if (directProduct) button('Pair with another device', requestQr),
@@ -733,52 +800,138 @@ extension _View on _AccountGateState {
       data.billing != 'scheduled' &&
       !data.paymentIssue;
 
-  Widget subscriptionBar(BuildContext context, AccountPlan data) {
-    final disabled = busy || stale || recoveryWarning != null;
-    Widget buy(
-      int months,
-      String price,
-      Future<void> Function() action,
-    ) => FilledButton(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 68),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-      onPressed: disabled ? null : () => run(action),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            months == 1 ? 'Buy 1 month' : 'Buy $months months',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+  Future<void> confirmLogout(BuildContext context) async {
+    final session = api.session;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Log out of Fortis VPN?'),
+        content: const Text(
+          'You can sign in again to access your subscription.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
           ),
-          const SizedBox(height: 4),
-          Text(
-            price,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Log out'),
           ),
         ],
       ),
     );
-    final buttons = <Widget>[
-      if (mayOfferPlans(data)) ...[
-        if (direct &&
-            data.webCheckout &&
-            (!guest || data.supports('guestCheckout')))
-          for (final term in data.webTerms)
-            buy(term.months, term.priceLabel, () => checkout(term: term)),
-        if (canOfferStore(data))
-          for (final offer in offers)
-            buy(
-              storeMonths(offer),
-              storePrice(offer, offers, includePeriod: false),
-              () => buyPlan(data, offer),
+    if (confirmed != true || !mounted || guest || api.session != session) {
+      return;
+    }
+    await run(logout);
+  }
+
+  bool hasWebOffers(AccountPlan data) =>
+      direct &&
+      data.webCheckout &&
+      data.webTerms.isNotEmpty &&
+      (!guest || data.supports('guestCheckout'));
+
+  Future<void> chooseSubscription(
+    BuildContext context,
+    AccountPlan data,
+  ) async {
+    final session = api.session;
+    final selected = await showDialog<Object>(
+      context: context,
+      builder: (dialog) {
+        Widget option(int months, String price, Object value) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: FilledButton(
+            onPressed: () => Navigator.pop(dialog, value),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 62),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
             ),
-      ],
-      if (voucherAvailable(data))
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  months == 1 ? 'Buy 1 month' : 'Buy $months months',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(price, textAlign: TextAlign.center),
+              ],
+            ),
+          ),
+        );
+        return AlertDialog(
+          scrollable: true,
+          title: const Text('Choose a VPN plan'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (hasWebOffers(data))
+                  const Text(
+                    'Review the total and renewal terms before paying in your browser.',
+                  ),
+                if (hasWebOffers(data))
+                  for (final term in data.webTerms)
+                    option(term.months, term.priceLabel, term),
+                if (canOfferStore(data)) ...[
+                  for (final offer in offers)
+                    option(
+                      storeMonths(offer),
+                      storePrice(offer, offers, includePeriod: false),
+                      offer,
+                    ),
+                  ...storeTerms(),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted || selected == null || session != api.session || busy) return;
+    await run(() async {
+      final current = plan;
+      if (current == null ||
+          stale ||
+          current.id != data.id ||
+          !mayOfferPlans(current) ||
+          recoveryWarning != null) {
+        throw const AccountFailure(
+          'Your subscription changed. Refresh and select a plan again.',
+        );
+      }
+      if (selected is WebTerm && hasWebOffers(current)) {
+        final term = current.webTerms
+            .where(
+              (t) => t.months == selected.months && t.amount == selected.amount,
+            )
+            .firstOrNull;
+        if (term != null) return checkout(term: term);
+      }
+      if (selected is ProductDetails &&
+          canOfferStore(current) &&
+          offers.contains(selected)) {
+        return buyPlan(current, selected);
+      }
+      throw const AccountFailure('This offer changed. Select a plan again.');
+    });
+  }
+
+  Widget subscriptionBar(BuildContext context, AccountPlan data) {
+    final disabled = busy || stale || recoveryWarning != null;
+    Widget actionButton(IconData icon, String label, VoidCallback action) =>
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 68),
@@ -787,10 +940,23 @@ extension _View on _AccountGateState {
               borderRadius: BorderRadius.circular(14),
             ),
           ),
-          onPressed: disabled ? null : () => claimVoucher(context),
-          icon: const Icon(Icons.redeem, size: 20),
-          label: const Text('Voucher'),
+          onPressed: disabled ? null : action,
+          icon: Icon(icon, size: 20),
+          label: Text(label),
+        );
+    final buttons = <Widget>[
+      if (mayOfferPlans(data) && (hasWebOffers(data) || canOfferStore(data)))
+        actionButton(
+          Icons.shopping_bag_outlined,
+          'Buy',
+          () => chooseSubscription(context, data),
         ),
+      if (voucherAvailable(data))
+        actionButton(Icons.redeem, 'Voucher', () => claimVoucher(context)),
+      if (guest)
+        actionButton(Icons.login, 'Sign in', () => run(requestQr))
+      else if (!data.shared)
+        actionButton(Icons.logout, 'Log out', () => confirmLogout(context)),
     ];
     if (buttons.isEmpty) return const SizedBox.shrink();
     return Container(
@@ -807,7 +973,7 @@ extension _View on _AccountGateState {
           child: LayoutBuilder(
             builder: (_, bounds) {
               final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-              final columns = (bounds.maxWidth / (140 * scale)).floor().clamp(
+              final columns = (bounds.maxWidth / (112 * scale)).floor().clamp(
                 1,
                 buttons.length,
               );
@@ -835,6 +1001,7 @@ extension _View on _AccountGateState {
       button('Manage card subscription', () => guestPayment('manage')),
     if (guest &&
         (data.storeCoverage ||
+            data.sources.contains('prepaid') ||
             data.sources.contains('card') ||
             data.sources.contains('bitcoin') ||
             data.sources.contains('voucher')) &&
@@ -927,7 +1094,7 @@ extension _View on _AccountGateState {
     if (mayOfferPlans(data)) ...[
       if (direct && guest && data.supports('guestCheckout')) ...[
         const Text(
-          'Buy on this device without signing up. Card plans renew at the selected interval. Check the first charge date before paying.',
+          'Buy on this device without signing up. Review the price and renewal terms before confirming.',
         ),
         if (!active && data.bitcoinOrigin != null && data.bitcoinUsd != null)
           button(
@@ -937,12 +1104,6 @@ extension _View on _AccountGateState {
       ],
       if (direct && data.webCheckout && !guest && data.webTerms.isEmpty)
         button('View plans on FortisNet', checkout),
-      if (!guest &&
-          data.portalOnly &&
-          !data.webCheckout &&
-          !active &&
-          !data.eligible)
-        const Text('Sign in with an account that has VPN access.'),
       if (store && !data.portalOnly && offers.isEmpty)
         const Text('Subscriptions are currently unavailable in this store.'),
       if (store &&
@@ -1262,6 +1423,7 @@ extension _View on _AccountGateState {
       'stablecoin': 'Stablecoin',
       'card': 'Card',
       'voucher': 'Voucher',
+      'prepaid': 'Prepaid',
       'bitcoin': 'Bitcoin',
       'apple': 'Apple',
       'google': 'Google Play',
