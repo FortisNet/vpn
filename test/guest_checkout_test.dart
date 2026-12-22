@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/account.dart';
+import 'package:fortis_vpn/palette.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,8 +14,9 @@ const sku = 'io.fortisnet.vpn.monthly';
 const owner = '304cd155-d8de-44ea-90d1-f097ad232b04';
 
 class Guest extends AccountClient {
-  Guest(this.enabled, {this.expired = false});
+  Guest(this.enabled, {this.expired = false, this.linked = false});
   final bool expired;
+  final bool linked;
   final bool enabled;
   bool paid = false;
   int checks = 0;
@@ -21,6 +26,10 @@ class Guest extends AccountClient {
     Map<String, dynamic>? body,
   ]) async {
     expect(session, 'guest');
+    if (path == 'auth/delegate/request') {
+      expect(body?['device'], 'pub');
+      return {'code': 'ABCDEF123456', 'secret': 'a' * 43, 'service': 'vpn'};
+    }
     if (path == 'vpn/purchase-check') {
       expect(body?['sku'], sku);
       checks++;
@@ -53,13 +62,14 @@ class Guest extends AccountClient {
         'apple': [sku],
         'play': [sku],
       },
-      'deviceAccount': {
-        'platform': 'ios',
-        'assurance': 'local',
-        'hours': 72,
-        'attempts': 1,
-        'registeredAt': '2024-01-01T00:00:00Z',
-      },
+      if (!linked)
+        'deviceAccount': {
+          'platform': 'ios',
+          'assurance': 'local',
+          'hours': 72,
+          'attempts': 1,
+          'registeredAt': '2024-01-01T00:00:00Z',
+        },
     };
   }
 }
@@ -97,6 +107,42 @@ class Store extends Fake implements InAppPurchase {
 }
 
 void main() {
+  for (final linked in [true, false]) {
+    testWidgets('expired plan opens ${linked ? "account" : "guest sign-in"}', (
+      t,
+    ) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'guest',
+      });
+      final store = Store();
+      addTearDown(store.stream.close);
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'accountProof');
+        return {'device': 'pub', 'proof': 'signature'};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await t.pumpWidget(
+        AccountGate(
+          client: Guest(true, expired: true, linked: linked),
+          enablePurchases: true,
+          purchaseStore: store,
+          child: const Text('Globe'),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.textContaining('Subscription expired'));
+      await t.pumpAndSettle();
+      await t.tap(find.text(linked ? 'Open My Account' : 'Sign in'));
+      await t.pumpAndSettle();
+      expect(
+        find.text(linked ? 'Subscriptions' : 'Review account link'),
+        findsOneWidget,
+      );
+      expect(store.order, isNull);
+    });
+  }
   testWidgets(
     'expired plan shows local date, store price, account and voucher',
     (t) async {
@@ -121,7 +167,19 @@ void main() {
       await t.tap(expired);
       await t.pumpAndSettle();
       expect(find.text('OR'), findsNWidgets(2));
-      expect(find.text('Open My Account'), findsOneWidget);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Open My Account'), findsNothing);
+      for (final text in t.widgetList<Text>(find.text('OR'))) {
+        expect(text.style?.color, Palette.secondary);
+      }
+      final lines = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Divider),
+      );
+      expect(lines, findsNWidgets(4));
+      for (final line in t.widgetList<Divider>(lines)) {
+        expect(line.color, Palette.secondary);
+      }
       await t.ensureVisible(find.text('Use voucher'));
       await t.tap(find.text('Use voucher'));
       await t.pumpAndSettle();
@@ -170,6 +228,8 @@ void main() {
           );
           return;
         }
+        await t.tap(find.text('Buy'));
+        await t.pumpAndSettle();
         expect(offer, findsOneWidget);
         await t.ensureVisible(offer);
         await t.pumpAndSettle();

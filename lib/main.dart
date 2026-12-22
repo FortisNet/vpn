@@ -41,6 +41,9 @@ void main() {
   runApp(
     accountEnabled && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)
         ? AccountGate(
+            directDistribution: const bool.hasEnvironment('FORTIS_DIRECT_DISTRIBUTION')
+                ? const bool.fromEnvironment('FORTIS_DIRECT_DISTRIBUTION')
+                : kDebugMode && Platform.isMacOS,
             enablePurchases:
                 !const bool.fromEnvironment('FORTIS_TESTER') &&
                 const bool.fromEnvironment('FORTIS_PAYMENTS', defaultValue: true),

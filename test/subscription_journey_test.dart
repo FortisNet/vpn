@@ -10,6 +10,8 @@ class JourneyApi extends AccountClient {
   String trial = 'expired';
   bool offline = false, restricted = false;
   bool stall = false;
+  bool webCheckout = true;
+  int logouts = 0;
   int confirmed = 0;
   int activations = 0;
   @override
@@ -24,6 +26,11 @@ class JourneyApi extends AccountClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    if (path == 'auth/logout') {
+      logouts++;
+      return {};
+    }
+
     if (offline) throw const AccountFailure('offline');
     if (path == 'vpn/challenge') return {'challenge': 'challenge'};
     if (path == 'vpn/bind') {
@@ -39,7 +46,7 @@ class JourneyApi extends AccountClient {
       trial = 'active';
       return {};
     }
-    if (path != 'vpn') throw StateError(path);
+    if (path != 'vpn' && path != 'vpn/offer') throw StateError(path);
     return {
       'trial': trial,
       'setupRestricted': restricted,
@@ -48,7 +55,7 @@ class JourneyApi extends AccountClient {
         'capabilities': ['checkoutActions'],
         if (restricted) 'checkoutState': 'pending',
       },
-      'webCheckout': true,
+      'webCheckout': webCheckout,
       'vpnPlans': [
         for (final term in [(1, '2.99', 0), (3, '8.07', 10), (12, '28.70', 20)])
           {
@@ -71,6 +78,75 @@ class JourneyApi extends AccountClient {
 }
 
 void main() {
+  testWidgets(
+    'signed-out direct app previews live terms before authentication',
+    (t) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final api = JourneyApi();
+      await t.pumpWidget(
+        AccountGate(
+          client: api,
+          enablePurchases: true,
+          directDistribution: true,
+          child: const Text('Tunnel'),
+        ),
+      );
+      await t.pumpAndSettle();
+      AccountGate.showAccount(t.element(find.text('Tunnel')));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Buy'));
+      await t.tap(find.text('Buy'));
+      await t.pumpAndSettle();
+      expect(find.text(r'1 month · $2.99 USD'), findsOneWidget);
+      expect(find.text(r'3 months · $8.07 USD · Save 10%'), findsOneWidget);
+      expect(find.text(r'12 months · $28.70 USD · Save 20%'), findsOneWidget);
+      expect(api.session, isNull);
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(find.text('VPN plans'), findsNothing);
+    },
+  );
+
+  testWidgets('portal logout beside Voucher confirms before ending session', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(350, 720);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    FlutterSecureStorage.setMockInitialValues({
+      'fortis.vpn.session.v1': 'signed',
+    });
+    final api = JourneyApi()..webCheckout = false;
+    await t.pumpWidget(
+      AccountGate(
+        client: api,
+        directDistribution: true,
+        enablePurchases: true,
+        child: const Text('Tunnel'),
+      ),
+    );
+    await t.pumpAndSettle();
+    AccountGate.showAccount(t.element(find.text('Tunnel')));
+    await t.pumpAndSettle();
+    expect(
+      find.text('Sign in with an account that has VPN access.'),
+      findsNothing,
+    );
+    final logout = find.text('Log out').hitTestable();
+    expect(t.getCenter(logout).dy, t.getCenter(find.text('Voucher')).dy);
+    await t.tap(logout);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    expect(api.logouts, 0);
+    await t.tap(logout);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Log out').last);
+    await t.pumpAndSettle();
+    expect(api.logouts, 1);
+    expect(find.text('Continue and sign in'), findsOneWidget);
+  });
+
   for (final months in [1, 3, 12]) {
     testWidgets('subscription bar selects the $months month web offer', (
       t,
@@ -98,22 +174,20 @@ void main() {
       AccountGate.showAccount(t.element(find.text('Tunnel')));
       await t.pumpAndSettle();
       expect(find.textContaining('Test build'), findsNothing);
+      final button = find.text('Buy');
+      expect(find.text('Voucher').hitTestable(), findsOneWidget);
+      expect(find.text('Log out').hitTestable(), findsOneWidget);
+      expect(find.text('Buy 1 month'), findsNothing);
+      final position = t.getCenter(button);
+      await t.drag(find.byType(RefreshIndicator), const Offset(0, -200));
+      await t.pumpAndSettle();
+      expect(t.getCenter(button), position);
+      await t.tap(button);
+      await t.pumpAndSettle();
       expect(find.text(r'$2.99 USD'), findsOneWidget);
       expect(find.text(r'$8.07 USD · Save 10%'), findsOneWidget);
       expect(find.text(r'$28.70 USD · Save 20%'), findsOneWidget);
-      for (final label in [
-        'Buy 1 month',
-        'Buy 3 months',
-        'Buy 12 months',
-        'Voucher',
-      ]) {
-        expect(find.text(label).hitTestable(), findsOneWidget);
-      }
       final buy = find.text(months == 1 ? 'Buy 1 month' : 'Buy $months months');
-      final position = t.getCenter(buy);
-      await t.drag(find.byType(RefreshIndicator), const Offset(0, -200));
-      await t.pumpAndSettle();
-      expect(t.getCenter(buy), position);
       expect(opened, isNull);
       await t.tap(buy);
       await t.pumpAndSettle();

@@ -12,6 +12,7 @@ class DirectFixture extends Guest {
   DirectFixture() : super(false, expired: true);
   final actions = <String>[];
   bool shared = false;
+  bool hosted = false;
   String url = 'https://checkout.stripe.com/pay';
   Map<String, dynamic>? order;
   @override
@@ -22,6 +23,10 @@ class DirectFixture extends Guest {
     if (path == 'vpn/device/action') {
       actions.add(body!['action']);
       return {'challenge': 'c' * 43};
+    }
+    if (path == 'vpn/checkout') {
+      order = body;
+      return {'ticket': 'x' * 43};
     }
     if (path == 'checkout' || path == 'vpn/device/recover') {
       order = body;
@@ -37,6 +42,7 @@ class DirectFixture extends Guest {
     final plan = await super.request(path, body);
     plan['access']['capabilities'] = [
       'guestCheckout',
+      if (hosted) 'hostedCheckout',
       'guestRecovery',
       'guestShare',
     ];
@@ -108,6 +114,31 @@ void main() {
     await t.pump(const Duration(milliseconds: 350));
   }
 
+  testWidgets(
+    'account checkout keeps the device session and waits for verified access',
+    (t) async {
+      final api = DirectFixture()..hosted = true;
+      final opened = <Uri>[];
+      await open(t, api, opened);
+      await tap(t, 'Buy');
+      await tap(t, 'Buy 3 months');
+      expect(api.actions, ['quarter']);
+      expect(api.order?['plan'], 'quarter');
+      expect(api.order?['amount'], '8.07');
+      expect(api.order?['authorization']['proof'], 'signature');
+      expect(
+        opened.single.toString(),
+        'https://account.fortisnet.io/payment.html#${'x' * 43}',
+      );
+      expect(find.text('FortisNet VPN · Active'), findsNothing);
+      api.paid = true;
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      expect(find.text('FortisNet VPN · Active'), findsOneWidget);
+      expect(api.session, 'guest');
+    },
+  );
+
   for (final valid in [true, false]) {
     testWidgets(
       'direct guest quarterly purchase restricts checkout origin (valid=$valid)',
@@ -115,6 +146,9 @@ void main() {
         final api = DirectFixture(), opened = <Uri>[];
         if (!valid) api.url = 'https://checkout.stripe.com.invalid/pay';
         await open(t, api, opened);
+        expect(find.text('Sign in'), findsOneWidget);
+        expect(find.text('Log out'), findsNothing);
+        await tap(t, 'Buy');
         await tap(t, 'Buy 3 months');
         expect(api.actions, ['quarter']);
         expect(api.order, {

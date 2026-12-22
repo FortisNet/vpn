@@ -69,7 +69,7 @@ Press **Quick Connect**. If your credential has expired, the app checks your cov
 
 ### Buying from the app
 
-Go to **My Account → Subscriptions**. The bottom bar shows the available billing periods and **Voucher** when enabled. On a narrow phone the buttons wrap into two rows. Direct checkout marks the selected offer in the portal for review. Choosing a web plan does not authorize payment.
+Go to **My Account → Subscriptions**. The macOS debug app uses web checkout by default. Even before sign-in, **Buy** previews current prices from the public VPN offer. Sign in or register a device to purchase. Choose **Buy** to compare available periods, totals and discounts. **Voucher** is beside it when enabled. A device profile offers **Sign in** to link an account. A linked account offers **Log out** with confirmation. On a narrow phone the buttons wrap into two rows. Direct checkout marks the selected offer in the portal for review. Choosing a web plan does not authorize payment.
 
 After access ends, tap the main subscription button or the expiry message to see your options. The message distinguishes a free trial from a subscription and shows the end date when available. Choose a store offer, open the account portal on supported direct builds, or use **Use voucher** when enabled. Opening the dialog never charges you.
 
@@ -79,7 +79,7 @@ After access ends, tap the main subscription button or the expiry message to see
 | 3 months | $8.07 | 10% |
 | 12 months | $28.70 | 20% |
 
-The total covers the full period and renews at that interval. The app reads web offers from the account service. Apple and Google supply local prices and may offer different periods or savings. Check the final checkout terms before approving.
+Card plans renew at the chosen interval. When the account page explicitly offers **Emulate Payment**, approval grants a prepaid subscription without a charge or automatic renewal. The app reads web offers from the account service. Apple and Google supply local prices and may offer different periods or savings. Check the final checkout terms before approving.
 
 You can subscribe during the trial or after it expires. **The trial never converts to a paid plan automatically.** An early store purchase can overlap the remaining free time. To use all 72 hours before paying, wait until the deadline.
 

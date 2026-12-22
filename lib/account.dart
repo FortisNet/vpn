@@ -929,18 +929,38 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         plan?.canSubscribe != true || plan?.pendingCheckout == true)) {
       throw const AccountFailure('Refresh your account before buying.');
     }
-    if (guest) {
-      if (term == null) return;
-      return guestPayment(switch (term.months) { 3 => 'quarter', 12 => 'year', _ => 'month' });
+    final session = api.session;
+    final hosted = plan!.supports('hostedCheckout');
+    if (hosted && term == null) {
+      openAccount();
+      return;
     }
-    final data = await api.request('vpn/checkout', {});
+    final id = switch (term?.months) {
+      3 => 'quarter',
+      12 => 'year',
+      _ => 'month',
+    };
+    if (guest && !hosted) {
+      if (term == null) return;
+      return guestPayment(id);
+    }
+    final data = await api.request('vpn/checkout', {
+      if (hosted) ...{
+        'plan': id,
+        'amount': term!.amount,
+        if (guest) 'authorization': await signedGuestAction(id),
+      },
+    });
+    if (!mounted || session != api.session) return;
     final ticket = data['ticket'] as String;
     if (!RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(ticket)) {
       throw const AccountFailure('Checkout unavailable.');
     }
     final selection = term == null ? '' : '&months=${term.months}';
     await external(
-      Uri.https(_host, '/').replace(fragment: 'checkout=vpn.$ticket$selection'),
+      hosted
+          ? Uri.https(_host, '/payment.html').replace(fragment: ticket)
+          : Uri.https(_host, '/').replace(fragment: 'checkout=vpn.$ticket$selection'),
     );
     checkoutChecks = 10;
     watchPayment();
