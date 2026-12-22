@@ -167,7 +167,11 @@ old carries a warning. Availability is the fraction of valid directory samples
 that reported ready. CPU is weighted by CPU sample count. A missing observation
 cannot establish uptime. The portal's probe times may differ from your own.
 
-**My Client Statistics** shows traffic, observed time, app resource use,
+**My Client** starts with a [device card](../lib/client_identity.dart). The account shell projects only the current session’s `thisDevice` record, account type, last known deadlines and refresh status. The dashboard supplies the gateway while active. The row can show the registered ID even when the key store is unavailable. Expanding the row reads only the existing public key via `devicePublicKey`. Apple uses the shared TunnelManager and Identity code. Android reads the public certificate from ManagedDevice. Do not substitute `accountProof`, which signs a challenge and may create a new key.
+
+The local SHA-256 digest covers the DER-encoded P-256 SubjectPublicKeyInfo. The comparison checks the account binding. It cannot attest that a gateway accepted this particular key in a handshake. A reservation deadline is independent of tunnel status. No identity data enters ClientHistory. The card remains available when history is off. Rebuild native targets after changing the method channel. Use `test/statistics_test.dart` for account refresh, mismatches, unavailable keys and copy actions.
+
+**Usage history** shows traffic, observed time, app resource use,
 loss and jitter from [existing native counter updates](../lib/traffic_chart.dart).
 No additional gateway probes run. Only successive observations 0.5–15 seconds
 apart with nondecreasing counters contribute. Time without updates, including
@@ -184,3 +188,16 @@ sign-ins. Nothing from it is sent to the server.
 clears memory and the cache, and persists the choice in secure storage.
 Re-enabling starts fresh. Run `flutter test test/statistics_test.dart` for the
 ring, recovery, opt-out and tab refresh tests.
+
+## Device profile and renewal shortcuts
+
+The sidebar, phone and tablet use `AccountGate.primaryAction`. Disconnect takes priority for an active tunnel. The device trial still requires a verified offer, a compatible build and platform consent. The welcome link helps returning customers recover an existing account.
+
+- [Automatic access](../lib/automatic_access.dart) checks current coverage, the session and the registered device. [AccountGate](../lib/account.dart) compares the SHA-256 digest of the public key with the existing device ID before automatic repair. The service verifies the signed challenge and enforces revocation, account ownership and limits. New enrollments remain subject to server approval. The app never substitutes a store receipt for identity proof.
+- [Server selection](../lib/Service/node_load.dart) prefers current measurements. When none exist, only live eligible entries compete using sustained load, gateway cost or available slots, age and stable address order. A saved entry can trigger a recheck. It cannot grant a route.
+- [Renewal dialog](../lib/renewal_dialog.dart) uses the account plan, independent of gateway availability. Eligible customers can see renewal options during the last seven days of trial or prepaid access. The app checks current eligibility again when the dialog closes. Store approval alone does not establish coverage.
+- An explicit connection request lasts at most ten minutes. Closing the drawer during checkout or cancelling a store purchase clears it. Verification and receipt processing can still complete. `continueRequest` consumes the callback once and waits for profile-change listeners before retrying the selected destination. The dashboard still requires an exit check to display protection.
+- Active tunnels keep the native renewal path. The foreground app checks on resume and every two minutes. For a disconnected direct profile with at most 285 seconds left and more than 30 seconds of additional coverage, it can request a replacement. It rechecks native status and expiry before installing a longer-lived credential. A transient refresh failure leaves the valid one in place. This is not a guarantee that a suspended app will wake up.
+- My Account → Advanced · Registration details holds guest identifiers. Keep recovery codes, payment tokens and device identifiers out of logs.
+
+Use `flutter test --no-pub test/automatic_access_test.dart test/node_load_test.dart` on a Mac with the Flutter test runner. The macOS widget cases use a fake tunnel and method channel. Separately run `flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture test/idle_renewal_test.dart`. The fixture flag selects the direct-profile suite and must never be used in a distributed build.

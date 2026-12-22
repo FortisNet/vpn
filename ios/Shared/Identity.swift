@@ -353,6 +353,12 @@ enum Identity {
     }
   }
 
+  // Same DER as the registration proof. Reading diagnostics never creates a key.
+  static func devicePublicKey() throws -> String {
+    try P256.Signing.PublicKey(x963Representation: point(key(create: false)))
+      .derRepresentation.base64EncodedString()
+  }
+
   private static func signed(_ message: String, _ key: SecKey) throws -> [String: String] {
     let device = try P256.Signing.PublicKey(x963Representation: point(key)).derRepresentation
     guard let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256,

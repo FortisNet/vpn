@@ -141,7 +141,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     _update(() {
       _search.clear();
       search = '';
-      collapsed.remove(pin.country);
+      expanded.add(pin.country);
       if (!active && !changing) {
         selected =
             leastBusy(city) ?? city.where((n) => n.canRecheck).firstOrNull;
@@ -149,6 +149,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       }
       _city.reveal(city.first.id, _list);
     });
+    unawaited(load(country: pin.country));
   }
 
   Timer? refresh;
@@ -168,6 +169,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     );
   }
 
+  bool _profileBlocked = false;
   String? message;
   bool busy = false;
   bool _countryLookup = false;
@@ -177,7 +179,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   String state = 'checking';
   String? gateway;
   String? failure;
-  final collapsed = <String>{};
+  final expanded = <String>{};
+  final statsRefresh = CountryStatsRefresh();
   // Match the compact content width in MainFlutterWindow. A full-screen
   // window cannot resize, so a manual hide lasts until the width changes.
   static const compactWidth = 408.0;
@@ -384,12 +387,21 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     );
   }
 
-  Future<void> connectCountry(String? country) async {
+  Future<void> connectCountry(String? country, {bool resumed = false}) async {
+    final missing = snapshot?.profileUnavailable == true;
+    if (resumed && missing) {
+      _update(() => _profileBlocked = true);
+      return;
+    }
     if (!AccountGate.allowConnection(
       context,
+      freeStart: AccountGate.freePeriod(context) != null,
+      profileMissing: missing,
       resume: () async {
         await directoryLoad;
-        if (mounted && foreground && !active) connectCountry(country);
+        if (mounted && foreground && !active) {
+          await connectCountry(country, resumed: true);
+        }
       },
     )) {
       return;
@@ -404,13 +416,22 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
         snapshot == null) {
       return;
     }
+    if (snapshot!.profileUnavailable) {
+      if (!missing && !resumed && AccountGate.present(context)) {
+        await connectCountry(country);
+        return;
+      }
+      _update(() {
+        failure = null;
+        _profileBlocked = true;
+      });
+      return;
+    }
     final best = leastBusy(snapshot!.nodes, country);
     _update(() {
       selected = best;
       failure = best == null
-          ? country == null
-                ? 'No current server measurements. Select a server directly.'
-                : 'No current CPU samples for $country. Select a server directly.'
+          ? 'No available gateway. Refresh the server list and retry.'
           : null;
     });
     if (best != null) await change(true);
@@ -508,6 +529,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     _search.dispose();
     _list.dispose();
     _unbindDirectory?.call();
+    statsRefresh.cancel();
     warmup.cancel();
     refresh?.cancel();
     polling?.cancel();
@@ -575,7 +597,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
         state == 'connected' &&
         next?.clientIp == gateway &&
         foreground) {
-      if (!await AccountGate.verifiedExit(context, recheck: checkExit) && next != null) {
+      if (!await AccountGate.verifiedExit(context, recheck: checkExit) &&
+          next != null) {
         next = DirectorySnapshot(
           '',
           next.nodes,
@@ -614,10 +637,17 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                   for (final n in snapshot!.nodes) n.savedCopy,
                 ])
               : null);
-      if (next != null) scheduleExpiry(epoch, 0);
-      message = next?.profileUnavailable == true
-          ? 'Your device profile is unavailable or expired. Open My Account and choose Activate this device.'
-          : error;
+      if (next != null) {
+        expanded.retainAll(next.nodes.map((n) => n.country));
+        scheduleExpiry(epoch, 0);
+      }
+      message = error;
+      if (next?.profileUnavailable != true) _profileBlocked = false;
+      statsRefresh.schedule(next?.nodes ?? [], expanded, (country) {
+        if (mounted && foreground && !active && !changing && !busy) {
+          unawaited(load(country: country));
+        }
+      });
       updated = DateTime.now();
       busy = false;
     });
@@ -691,13 +721,19 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     final data = snapshot;
     const muted = TextStyle(color: Palette.secondary);
     final nodes = data?.nodes ?? const <RegisteredNode>[];
+    final primary = AccountGate.primaryAction(context);
+    final period = AccountGate.freePeriod(context);
     final notice = AccountGate.notice(context);
-    final warnings = <String>{
-      ?failure,
-      ?message,
-      if (data != null && nodes.isEmpty && message == null)
-        'No nodes have checked in during the last 90 seconds.',
-    };
+    // Give one actionable explanation. Account notices win when the
+    // connection button is already handling access or billing.
+    final warning = _profileBlocked && data?.profileUnavailable == true
+        ? 'Could not read your device profile. Check activation in My Account.'
+        : failure ??
+              message ??
+              (data != null && nodes.isEmpty
+                  ? 'No nodes have checked in during the last 90 seconds.'
+                  : null);
+    final accountNotice = primary != null || warning == null ? notice : null;
     final filtered = nodes.where(
       (n) =>
           '${n.country} ${n.location} ${n.ip}'.toLowerCase().contains(search),
@@ -717,9 +753,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     final ready =
         state == 'disconnected' &&
         !busy &&
-        (nodes.any((n) => n.canRecheck) ||
-            (data?.profileUnavailable == true &&
-                context.findAncestorWidgetOfExactType<AccountGate>() != null));
+        (nodes.any((n) => n.canRecheck) || data?.profileUnavailable == true);
     final quick = selected == null || nodes.length == 1;
     final ip = data?.clientIp;
     return Scaffold(
@@ -746,16 +780,19 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         ? 'Disconnecting…'
                         : active
                         ? 'Disconnect'
-                        : quick
-                        ? 'Quick Connect'
-                        : 'Connect',
+                        : primary ??
+                              (period != null
+                                  ? 'Try $period free'
+                                  : quick
+                                  ? 'Quick Connect'
+                                  : 'Connect'),
                     onPressed: changing || stopping
                         ? null
                         : active
                         ? () => change(false)
                         : canConnect
                         ? () => change(true)
-                        : ready && selected == null
+                        : (ready && selected == null) || primary != null
                         ? () => connectCountry(null)
                         : null,
                   ),
@@ -813,14 +850,14 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                           CountryHeader(
                             name: group.key,
                             nodes: group.value,
-                            expanded: !collapsed.contains(group.key),
+                            expanded: expanded.contains(group.key),
                             onToggle: () {
                               _update(() {
-                                if (!collapsed.add(group.key)) {
-                                  collapsed.remove(group.key);
+                                if (!expanded.add(group.key)) {
+                                  expanded.remove(group.key);
                                 }
                               });
-                              if (!collapsed.contains(group.key)) {
+                              if (expanded.contains(group.key)) {
                                 unawaited(load(country: group.key));
                               }
                             },
@@ -828,11 +865,12 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                                 !changing &&
                                     !busy &&
                                     state == 'disconnected' &&
-                                    group.value.any((s) => s.canRecheck)
+                                    (data?.profileUnavailable == true ||
+                                        group.value.any((s) => s.canRecheck))
                                 ? () => connectCountry(group.key)
                                 : null,
                           ),
-                          if (!collapsed.contains(group.key))
+                          if (expanded.contains(group.key))
                             for (final n in group.value)
                               CountryNodeRow(
                                 key: _city.keyFor(n.id),
@@ -843,8 +881,11 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                       ],
                     ),
                   ),
-                  if (warnings.isNotEmpty || notice != null)
-                    _SidebarNotice(warnings: warnings, accountNotice: notice),
+                  if (warning != null || accountNotice != null)
+                    _SidebarNotice(
+                      warning: accountNotice == null ? warning : null,
+                      accountNotice: accountNotice,
+                    ),
                 ],
               ),
             ),
@@ -864,6 +905,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         borderRadius: BorderRadius.circular(18),
                       ),
                       child: StatisticsPanel(
+                        gateway: active ? gateway : null,
                         showTabs: mapWidth >= minMap,
                         globe: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -898,9 +940,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 }
 
 class _SidebarNotice extends StatelessWidget {
-  const _SidebarNotice({required this.warnings, required this.accountNotice});
+  const _SidebarNotice({required this.warning, required this.accountNotice});
 
-  final Set<String> warnings;
+  final String? warning;
   final String? accountNotice;
 
   @override
@@ -929,14 +971,14 @@ class _SidebarNotice extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (warnings.isNotEmpty)
+                    if (warning case final text?)
                       Semantics(
                         liveRegion: true,
-                        child: Text(warnings.join('\n'), style: style),
+                        child: Text(text, style: style),
                       ),
                     if (accountNotice case final text?)
                       TextButton(
-                        onPressed: () => AccountGate.showAccount(context),
+                        onPressed: () => AccountGate.showNotice(context),
                         style: TextButton.styleFrom(
                           padding: EdgeInsets.zero,
                           minimumSize: const Size(0, 32),

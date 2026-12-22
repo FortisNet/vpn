@@ -43,6 +43,7 @@ class _TabletDashboard extends StatefulWidget {
     required this.clientIp,
     required this.note,
     required this.fresh,
+    required this.expanded,
     required this.expandCountry,
     required this.refresh,
   });
@@ -58,6 +59,7 @@ class _TabletDashboard extends StatefulWidget {
   final List<VpnNode> points;
   final String? clientIp, note;
   final bool fresh;
+  final Set<String> expanded;
   final ValueChanged<String> expandCountry;
   final VoidCallback? refresh;
 
@@ -69,20 +71,10 @@ class _TabletDashboardState extends State<_TabletDashboard> {
   final search = TextEditingController();
   final list = ScrollController();
   final _city = CityScroll();
-  final expanded = <String>{};
+  Set<String> get expanded => widget.expanded;
   String? selected;
   bool device = false, revealIp = false;
   static const muted = TextStyle(color: Palette.secondary);
-
-  @override
-  void initState() {
-    super.initState();
-    expandFirst();
-  }
-
-  void expandFirst() {
-    if (widget.servers.isNotEmpty) expanded.add(country(widget.servers.first));
-  }
 
   @override
   void didUpdateWidget(covariant _TabletDashboard oldWidget) {
@@ -94,7 +86,6 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     } else if (oldWidget.servers.isEmpty ||
         (selected != null && !widget.servers.any((s) => s.id == selected))) {
       selected = null;
-      expandFirst();
     }
   }
 
@@ -117,6 +108,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
       search.clear();
       if (server != null) expanded.add(country(server));
     });
+    if (server != null) widget.expandCountry(country(server));
     _city.reveal(p.id, list);
   }
 
@@ -254,6 +246,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
   Widget build(BuildContext context) {
     final strings = JourneyStrings.of(context);
     final period = AccountGate.freePeriod(context);
+    final primary = AccountGate.primaryAction(context);
     final pins = widget.points;
     final node =
         widget.servers.where((s) => s.id == selected).firstOrNull ??
@@ -364,7 +357,9 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                         FilledButton(
                           onPressed: widget.quick,
                           child: Text(
-                            period == null
+                            primary != null
+                                ? strings.localize(primary)
+                                : period == null
                                 ? strings.automatic
                                 : strings.tryFree(period),
                           ),
@@ -462,6 +457,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
               border: Border.all(color: Palette.line),
             ),
             child: StatisticsPanel(
+              gateway: widget.vpn.active ? widget.vpn.gateway : null,
               globe: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

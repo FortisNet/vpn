@@ -33,7 +33,12 @@ authenticates both ends and encrypts the traffic between them.
 flowchart TD
     A[Open FortisNet VPN] --> B{Already subscribed?}
     B -->|Yes| C[Use original profile or sign in to linked account]
-    C --> D[Connect using existing coverage]
+    C --> D[Quick Connect]
+    D --> R{Device credential ready?}
+    R -->|Yes| T[Connect and verify the exit]
+    R -->|Expired| S[Check coverage and refresh the credential]
+    S -->|Same registered key| T
+    S -->|Key unavailable| U[Recover access using the existing account]
     B -->|No| E[Tap Try 3 days free if offered]
     E --> F[Allow VPN setup and verify the exit]
     F --> G[Account confirms the gateway receipt and starts 72 hours]
@@ -43,9 +48,9 @@ flowchart TD
     H -->|Yes| J[Protected on the verified connection]
     J --> K{Continue with a paid plan?}
     K -->|No| L[Free access ends without a charge]
-    K -->|Yes| M[Open My Account on the registered phone]
+    K -->|Yes| M[View plans on the registered phone]
     L -->|Subscribe later| M
-    M --> N[Choose monthly or yearly and approve in the store]
+    M --> N[Choose a billing period and approve in the store]
     N --> O{Purchase verified?}
     O -->|Pending| P[Check existing purchase before paying again]
     P --> O
@@ -62,11 +67,27 @@ flowchart TD
 3. **Wait for Protected.** FortisNet starts the trial when it accepts the gateway’s signed confirmation. The gateway must then acknowledge activation before general traffic can flow. If activation stalls, use **Retry activation**. The clock keeps running. Reconnect first if the tunnel is down.
 4. **Check the deadline** under **⚙ → My Account → Trial timeline**. A confirmation at 10:00 UTC on Monday gives access until 10:00 UTC on Thursday. Disconnecting, switching countries or restarting the app does not pause or reset the trial. You can reconnect during those 72 hours without creating a personal account.
 
+### Connecting again
+
+Press **Quick Connect**. If your credential has expired, the app checks your coverage and tries to restore access with your registered key. A missing CPU sample does not prevent a connection to an eligible gateway. A missing key requires **Recover access**. Buying another plan will not restore the old identity.
+
+**Check payment** checks an outstanding order when the service supports it. If you started from the connection button, the app can continue the request after verified payment. Close My Account to cancel the pending connection. This does not cancel a purchase. A purchase started independently in My Account does not request a connection.
+
 ### Buying from the app
+
+After access ends, tap the main subscription button or the expiry message to see your options. The message distinguishes a free trial from a subscription and shows the end date when available. Choose a store offer, open the account portal on supported direct builds, or use **Use voucher** when enabled. Opening the dialog never charges you.
+
+| Billing period | Standard web total in USD | Saving compared with monthly billing |
+|---|---:|---:|
+| 1 month | $2.99 | — |
+| 6 months | $16.15 | 10% |
+| 12 months | $28.70 | 20% |
+
+The total covers the full period and renews at that interval. The app reads web offers from the account service. Apple and Google supply local prices and may offer different periods or savings. Check the final checkout terms before approving.
 
 You can subscribe during the trial or after it expires. **The trial never converts to a paid plan automatically.** An early store purchase can overlap the remaining free time. To use all 72 hours before paying, wait until the deadline.
 
-1. Open **⚙ → My Account** on the phone you registered. Choose a monthly or yearly plan. You do not need a FortisNet passkey, email address or recovery code to pay through the store.
+1. Open **⚙ → My Account** on the phone you registered. Choose an available billing period. You do not need a FortisNet passkey, email address or recovery code to pay through the store.
 2. Check the price and renewal terms. Approve the purchase with your Apple or Google account. Wait for FortisNet to verify the transaction. If the payment is pending, check the existing order before trying again.
 3. Check **Access until**. Tap **Quick Connect** if disconnected. Buying from My Account alone does not start a tunnel. If you were charged but access is missing, use **Restore purchases** with the same store account and VPN profile.
 
@@ -81,6 +102,8 @@ Your phone keeps its key. The paid plan moves to the personal account with its e
 **A store receipt alone cannot recover a lost guest profile.** If you postpone linking, save and confirm a recovery code under My Account. Paid recovery with a code also requires an enrolled device or [manual review](docs/subscription-journey.md#recovering-a-paid-guest-subscription). Losing the only installation without a passkey or saved code can leave you paying for access you cannot recover.
 
 ## How a device belongs to an account
+
+Open **My Client → Identity and public key** to inspect the ID registered to this device, copy the public key, and check whether the two match. The dates show separate limits for account access, credentials and gateway reservations when available. A matching key confirms the local fingerprint corresponds to the registration. Check the VPN status separately to confirm protection.
 
 FortisNet gives the installation a guest profile behind the scenes. The **Device ID** identifies its signing key. The **Account ID** identifies the owner of access. The subscription belongs to that owner, so approving a second phone does not require buying a second plan.
 
@@ -109,7 +132,7 @@ flowchart LR
 |---|---|---|
 | Device ID | `91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80` | 64 lowercase hexadecimal characters. SHA-256 of the device’s P-256 public key in DER SubjectPublicKeyInfo format. Replacing the key changes this ID. It is independent of the phone’s serial number and public IP. |
 | VPN profile ID / Account ID | `8ee7c8de-0376-48bd-80b7-48dafac7e231` | An example UUID. The guest and destination accounts have distinct UUIDs. Linking changes the owner recorded for the device. |
-| Store product ID | `io.fortisnet.vpn.monthly` or `io.fortisnet.vpn.yearly` | The plan offered for sale. Many customers can buy the same product. The service verifies the provider’s purchase reference and account association before granting access. |
+| Store product ID | `io.fortisnet.vpn.monthly`, `io.fortisnet.vpn.semiannual` or `io.fortisnet.vpn.yearly` | The plan offered for sale. Many customers can buy the same product. The service verifies the provider’s purchase reference and account association before granting access. |
 
 At checkout, the app sends the current profile UUID to the store. When you link, FortisNet keeps a record connecting the original guest UUID to the new owner. A renewal or refund carrying the old UUID still reaches the same plan. The guest session ends. Knowing that UUID cannot transfer the purchase.
 

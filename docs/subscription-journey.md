@@ -172,7 +172,7 @@ a tunnel still requires a connection request.
 ## Mobile store qualification
 
 Both stores use the application ID `io.fortisnet.vpn` and the products
-`io.fortisnet.vpn.monthly` and `io.fortisnet.vpn.yearly`. The free
+`io.fortisnet.vpn.monthly`, optional `io.fortisnet.vpn.semiannual` and `io.fortisnet.vpn.yearly`. Only configured products returned by the store appear. Compare a longer term with the same currency monthly offer and round the saving to a whole percentage. Without a comparable monthly offer, show only the price and term. The free
 72-hour trial belongs to the eligible profile. It never starts a
 recurring store purchase. Before buying, review the first charge date
 in the store. A store subscription can overlap remaining free access.

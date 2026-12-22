@@ -81,6 +81,8 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Expand United Kingdom'));
+    await t.pumpAndSettle();
     final enabled = find.byWidgetPredicate(
       (w) =>
           w is FilledButton &&
@@ -97,7 +99,7 @@ void main() {
   testWidgets('single-line country row picks lower CPU server', (t) async {
     await show(t, const Size(1024, 1366));
     expect(find.text('Avg CPU 45%'), findsNothing);
-    expect(find.text('CPU 10%'), findsOneWidget);
+    expect(find.text('CPU 10%'), findsNothing);
     final countryButton = find.byKey(const ValueKey('country-United Kingdom'));
     expect(
       find.descendant(
@@ -115,6 +117,9 @@ void main() {
     t,
   ) async {
     await show(t, const Size(1024, 1366));
+    await t.tap(find.byTooltip('Expand United Kingdom'));
+    await t.pumpAndSettle();
+    expect(find.text('CPU 10%'), findsOneWidget);
     await t.pump(const Duration(seconds: 31));
     expect(find.text('CPU 10%'), findsNothing);
     await t.pump(const Duration(seconds: 61));
@@ -136,8 +141,6 @@ void main() {
       t,
     ) async {
       await show(t, size);
-      await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
-      await t.pumpAndSettle();
       expect(find.text(other.ip), findsNothing);
       await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
       await t.pumpAndSettle();

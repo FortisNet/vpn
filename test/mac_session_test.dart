@@ -14,6 +14,7 @@ import 'package:fortis_vpn/Service/mac_tunnel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/Service/directory.dart';
 import 'package:fortis_vpn/Service/mac_session.dart';
+import 'package:fortis_vpn/Service/node_load.dart';
 import 'package:fortis_vpn/discovery_dashboard.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -58,9 +59,86 @@ class FakeWorker extends MacTunnel {
   }
 }
 
+class ProfilePlan extends AccountClient {
+  bool expired = false;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    expect(path, 'vpn');
+    return {
+      'account': 'profile-test',
+      'deviceActions': true,
+      'devices': [],
+      'expires': expired ? null : '2030-01-01T20:00:00Z',
+      'webCheckout': true,
+      'access': {
+        'version': 1,
+        'serverTime': '2030-01-01T02:00:00Z',
+        'canSubscribe': true,
+        'exclusiveCoverage': false,
+        if (expired)
+          'lastPeriod': {'kind': 'subscription', 'end': '2029-12-31T20:00:00Z'},
+      },
+    };
+  }
+}
+
 void main() {
+  for (final sales in [true, false]) {
+    testWidgets(
+      'missing profile keeps device access separate from renewal, sales=$sales',
+      (t) async {
+        FlutterSecureStorage.setMockInitialValues({
+          'fortis.vpn.session.v1': 'profile',
+        });
+        final api = ProfilePlan(), worker = FakeWorker();
+        final blocked = const DirectorySnapshot('192.0.2.100', [
+          RegisteredNode('lon', 'London', '198.51.100.2', 1, true),
+        ]).forBrowsing({});
+        await t.pumpWidget(
+          AccountGate(
+            client: api,
+            enablePurchases: sales,
+            directDistribution: true,
+            child: MaterialApp(
+              home: DiscoveryDashboard(
+                tunnel: worker,
+                fetch: () async => blocked,
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(find.text('Activate this device'), findsNothing);
+        expect(find.text('Quick Connect'), findsOneWidget);
+        expect(find.textContaining('Subscription expired'), findsNothing);
+        expect(
+          find.textContaining('View plans'),
+          sales ? findsOneWidget : findsNothing,
+        );
+        if (sales) {
+          await t.tap(find.textContaining('View plans'));
+          await t.pumpAndSettle();
+          expect(find.text('View plans on FortisNet'), findsOneWidget);
+          expect(find.text('Use voucher'), findsOneWidget);
+          await t.tap(find.text('Not now'));
+          await t.pumpAndSettle();
+        }
+        api.expired = true;
+        await t.tap(find.text('Quick Connect'));
+        await t.pumpAndSettle();
+        expect(find.text('Activate this device'), findsNothing);
+        expect(find.textContaining('Subscription expired'), findsWidgets);
+        expect(worker.peer, isNull);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
-    'an unavailable profile explains activation without hiding the node',
+    'profile failure appears only on connect and preserves public CPU',
     (tester) async {
       const node = RegisteredNode(
         'london',
@@ -68,6 +146,10 @@ void main() {
         '138.68.172.190',
         1,
         true,
+        false,
+        12,
+        false,
+        28,
       );
       final data = DirectorySnapshot('192.0.2.100', [node]).forBrowsing({});
       await tester.pumpWidget(
@@ -79,11 +161,58 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('Activate this device'), findsOneWidget);
+      expect(find.textContaining('device profile'), findsNothing);
+      expect(find.text(node.ip), findsNothing);
+      await tester.tap(find.byTooltip('Expand United Kingdom'));
+      await tester.pumpAndSettle();
+      expect(find.text('CPU 12%'), findsOneWidget);
+      expect(find.textContaining('device profile'), findsNothing);
+      await tester.tap(find.text('Quick Connect'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('device profile'), findsOneWidget);
       expect(find.text(node.ip), findsOneWidget);
       expect(data.nodes.single.vpnReady, isFalse);
     },
   );
+
+  testWidgets('refresh CPU only while a country is open', (t) async {
+    var reads = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: DiscoveryDashboard(
+          tunnel: FakeWorker(),
+          fetch: () async => DirectorySnapshot('192.0.2.1', [
+            RegisteredNode(
+              'lon',
+              'London, UK',
+              '192.0.2.2',
+              1,
+              true,
+              false,
+              ++reads,
+              false,
+              28,
+            ),
+          ]),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 22));
+    expect(reads, 1);
+    expect(find.text('192.0.2.2'), findsNothing);
+    await t.tap(find.byTooltip('Expand United Kingdom'));
+    await t.pumpAndSettle();
+    expect(find.text('CPU 2%'), findsOneWidget);
+    await t.pump(const Duration(seconds: 16));
+    await t.pumpAndSettle();
+    expect(find.text('CPU 3%'), findsOneWidget);
+    await t.tap(find.byTooltip('Collapse United Kingdom'));
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 30));
+    expect(reads, 3);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 
   const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
   const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
@@ -117,7 +246,7 @@ void main() {
       for (final label in [
         'The Globe',
         'The network statistics',
-        'My Client Statistics',
+        'My Client',
       ]) {
         expect(find.text(label), findsOneWidget);
       }
@@ -187,8 +316,7 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(t.getTopLeft(country), origin);
     final toggle = find.byKey(const ValueKey('expand-United Kingdom'));
-    await t.tap(toggle);
-    await t.pumpAndSettle();
+    expect(find.text(one.ip), findsNothing);
     await t.tap(toggle);
     await t.pump();
     expect(reads, 3);
@@ -214,6 +342,8 @@ void main() {
         ),
       ),
     );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Expand United Kingdom'));
     await t.pumpAndSettle();
     final header = find.byKey(const ValueKey('country-group-United Kingdom'));
     Color? fill() =>
@@ -257,6 +387,8 @@ void main() {
           ),
         ),
       );
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Expand United Kingdom'));
       await t.pumpAndSettle();
       final action = find.byKey(const ValueKey('connect-node-one'));
       final label = find.descendant(of: action, matching: find.text('Connect'));
@@ -315,8 +447,6 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('globe-node-lon2')), findsNothing);
-      await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
-      await t.pumpAndSettle();
       await t.enterText(find.byType(TextField), 'Paris');
       await t.pumpAndSettle();
       await t.tap(cluster);
@@ -383,7 +513,7 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(
-    'directory refresh lives in the cog and clears the footer warning',
+    'directory refresh lives in the cog and clears a directory failure',
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(360, 640);
@@ -395,9 +525,10 @@ void main() {
           child: MaterialApp(
             home: DiscoveryDashboard(
               tunnel: FakeWorker(),
-              fetch: () async => DirectorySnapshot('198.51.100.50', [
-                one,
-              ], profileUnavailable: ++reads == 1),
+              fetch: () async {
+                if (++reads == 1) throw DirectoryRestricted();
+                return const DirectorySnapshot('198.51.100.50', [one]);
+              },
             ),
           ),
         ),
@@ -405,10 +536,10 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Servers'), findsNothing);
       expect(find.text('Refresh'), findsNothing);
-      final warning = find.textContaining('device profile is unavailable');
+      final warning = find.textContaining('Directory access restricted');
       expect(
         t.getTopLeft(warning).dy,
-        greaterThan(t.getBottomLeft(find.text(one.ip)).dy),
+        greaterThan(t.getBottomLeft(find.byType(TextField)).dy),
       );
       expect(t.widget<Text>(warning).style?.fontSize, 12);
       await t.tap(find.byTooltip('Account and logs'));
@@ -438,6 +569,10 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.text('FortisNet VPN'), findsOneWidget);
+      expect(find.text(one.ip), findsNothing);
+      await t.tap(find.byTooltip('Expand United Kingdom'));
+      await t.pumpAndSettle();
+
       expect(find.text(one.ip), findsOneWidget);
       await t.tap(find.byTooltip('Account and logs'));
       await t.pumpAndSettle();
@@ -634,6 +769,8 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Expand United Kingdom'));
+      await t.pumpAndSettle();
       await t.scrollUntilVisible(
         find.text('Switch'),
         60,
@@ -762,6 +899,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       final node = multiple ? two : one;
+      await tester.tap(find.byTooltip('Expand ${node.country}'));
+      await tester.pumpAndSettle();
       expect(find.text('Quick Connect'), findsOneWidget);
       expect(find.text('You are not protected'), findsOneWidget);
       await tester.scrollUntilVisible(
@@ -908,7 +1047,7 @@ void main() {
         (t.widget<AnimatedContainer>(background).decoration as BoxDecoration)
             .color;
     expect(fill(), Colors.transparent);
-    expect(find.text('London'), findsWidgets);
+    expect(find.text('London'), findsNothing);
     expect(find.text('London, UK'), findsNothing);
     final arrows = find.descendant(
       of: button,

@@ -1,0 +1,275 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fortis_vpn/account.dart';
+import 'package:fortis_vpn/Service/directory.dart';
+import 'package:fortis_vpn/discovery_dashboard.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'guest_checkout_test.dart' show Guest, Store, sku;
+
+import 'package:in_app_purchase/in_app_purchase.dart';
+
+import 'mac_session_test.dart' show FakeWorker;
+
+final identity = List.filled(91, 1);
+
+class Access extends AccountClient {
+  String state = 'active';
+  int checks = 0, binds = 0;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    switch (path) {
+      case 'vpn/challenge':
+        return {'challenge': 'A' * 43};
+      case 'vpn/bind':
+        binds++;
+        return {};
+      case 'vpn/payment-status':
+        checks++;
+        state = 'active';
+        return {'checked': 1};
+      case 'vpn':
+        return {
+          'account': 'A',
+          'deviceActions': true,
+          'devices': [
+            if (state != 'revoked')
+              {
+                'thisDevice': true,
+                'label': 'Test',
+                'digest': sha256.convert(identity).toString(),
+              },
+          ],
+          if (state == 'active') 'expires': '2099-01-01T00:00:00Z',
+          'access': {
+            'version': 1,
+            'capabilities': ['checkoutActions'],
+            'canSubscribe': state == 'expired',
+            if (state == 'pending') 'checkoutState': 'pending',
+            if (state == 'expired')
+              'lastPeriod': {
+                'kind': 'subscription',
+                'end': '2024-01-01T00:00:00Z',
+              },
+          },
+          'webCheckout': true,
+        };
+      default:
+        throw StateError(path);
+    }
+  }
+}
+
+class Shop extends Guest {
+  Shop() : super(true, expired: true);
+  int binds = 0;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path == 'vpn/challenge') return {'challenge': 'A' * 43};
+    if (path == 'vpn/bind') {
+      expect(paid, isTrue);
+      binds++;
+      return {};
+    }
+    final response = await super.request(path, body);
+    if (path == 'vpn') {
+      response['deviceActions'] = true;
+      response['devices'] = [
+        {
+          'thisDevice': true,
+          'label': 'Test',
+          'digest': sha256.convert(identity).toString(),
+        },
+      ];
+    }
+    return response;
+  }
+}
+
+void main() {
+  for (final interruption in ['none','drawer','store']) {
+    final cancel=interruption!='none';
+    testWidgets(
+      'expired guest, pending receipt, verified payment and profile recovery interruption=$interruption',
+      (t) async {
+        FlutterSecureStorage.setMockInitialValues({
+          'fortis.vpn.session.v1': 'guest',
+        });
+        final api = Shop(), store = Store(), worker = FakeWorker();
+        addTearDown(store.stream.close);
+        var installed = false;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+        messenger.setMockMethodCallHandler(channel, (c) async {
+          switch (c.method) {
+            case 'bundledIssuer':
+              return 'fixture';
+            case 'accountProof':
+              return {'device': base64Encode(identity), 'proof': 'fixture'};
+            case 'activateAccount':
+              return 'ok';
+            case 'gateways':
+              return <String>[];
+            case 'recoverAccount':
+              installed = true;
+              return 'installed';
+            default:
+              throw StateError(c.method);
+          }
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        const data = DirectorySnapshot('192.0.2.2', [
+          RegisteredNode('uk', 'London, UK', '192.0.2.3', 1, true),
+        ]);
+        await t.pumpWidget(
+          AccountGate(
+            client: api,
+            enablePurchases: true,
+            purchaseStore: store,
+            child: MaterialApp(
+              home: DiscoveryDashboard(
+                tunnel: worker,
+                fetch: () async => data.forBrowsing(installed ? null : {}),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.text('Renew subscription'));
+        await t.pumpAndSettle();
+        expect(find.text('Already subscribed? Recover access'), findsOneWidget);
+        final buy = find.textContaining('£4 / month').last;
+        await t.ensureVisible(buy);
+        await t.tap(buy);
+        await t.pumpAndSettle();
+        expect(api.checks, 1);
+        void event(PurchaseStatus status) => store.stream.add([
+          PurchaseDetails(
+            productID: sku,
+            verificationData: PurchaseVerificationData(
+              localVerificationData: '',
+              serverVerificationData: 'fixture',
+              source: 'fixture',
+            ),
+            transactionDate: null,
+            status: status,
+          ),
+        ]);
+        event(PurchaseStatus.pending);
+        await t.pumpAndSettle();
+        expect(worker.peer, isNull);
+        expect(api.binds, 0);
+        if(interruption=='store'){
+          event(PurchaseStatus.canceled);
+          await t.pumpAndSettle();
+        }
+        if (interruption=='drawer') {
+          await t.tap(find.byTooltip('Close account'));
+          await t.pumpAndSettle();
+        }
+        event(PurchaseStatus.purchased);
+        await t.pumpAndSettle();
+        expect(api.paid, isTrue);
+        expect(api.binds, cancel ? 0 : 1);
+        expect(worker.peer, cancel ? null : '192.0.2.3');
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      skip: !Platform.isMacOS,
+    );
+  }
+  for (final scenario in [
+    'recover',
+    'changed key',
+    'revoked',
+    'expired',
+    'pending',
+    'interrupted',
+  ]) {
+    testWidgets('quick access $scenario', (t) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'test',
+      });
+      final api = Access(), worker = FakeWorker();
+      if (['expired', 'pending'].contains(scenario)) api.state = scenario;
+      var installed = scenario == 'pending';
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      messenger.setMockMethodCallHandler(channel, (c) async {
+        switch (c.method) {
+          case 'bundledIssuer':
+            return 'fixture';
+          case 'accountProof':
+            return {
+              'device': base64Encode(
+                scenario == 'changed key' ? [2] : identity,
+              ),
+              'proof': 'test',
+            };
+          case 'activateAccount':
+            return 'ok';
+          case 'gateways':
+            return <String>[];
+          case 'recoverAccount':
+            if (scenario == 'interrupted') return 'failed';
+            installed = true;
+            return 'installed';
+          default:
+            throw StateError(c.method);
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const data = DirectorySnapshot('192.0.2.2', [
+        RegisteredNode('uk', 'London, UK', '192.0.2.3', 1, true),
+      ]);
+      await t.pumpWidget(
+        AccountGate(
+          client: api,
+          enablePurchases: true,
+          directDistribution: true,
+          child: MaterialApp(
+            home: DiscoveryDashboard(
+              tunnel: worker,
+              fetch: () async => data.forBrowsing(installed ? null : {}),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      if (scenario == 'revoked') api.state = 'revoked';
+      await t.tap(
+        find.text(switch (scenario) {
+          'expired' => 'Renew subscription',
+          'pending' => 'Check payment',
+          _ => 'Quick Connect',
+        }),
+      );
+      await t.pumpAndSettle();
+      if (scenario == 'expired') {
+        expect(find.text('View plans on FortisNet'), findsOneWidget);
+      }
+      if (scenario == 'pending') expect(api.checks, 1);
+      expect(
+        worker.peer,
+        ['recover', 'pending'].contains(scenario) ? '192.0.2.3' : null,
+      );
+      expect(api.binds, ['recover', 'interrupted'].contains(scenario) ? 1 : 0);
+      if (['interrupted', 'changed key', 'revoked'].contains(scenario)) {
+        expect(find.text('Recover access'), findsWidgets);
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+    }, skip: !Platform.isMacOS);
+  }
+}

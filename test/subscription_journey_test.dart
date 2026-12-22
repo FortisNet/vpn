@@ -49,6 +49,19 @@ class JourneyApi extends AccountClient {
         if (restricted) 'checkoutState': 'pending',
       },
       'webCheckout': true,
+      'vpnPlans': [
+        for (final term in [
+          (1, '2.99', 0),
+          (6, '16.15', 10),
+          (12, '28.70', 20),
+        ])
+          {
+            'months': term.$1,
+            'amount': term.$2,
+            'discountPercent': term.$3,
+            'currency': 'USD',
+          },
+      ],
       'portalOnly': true,
       'deviceActions': trial == 'setup',
       'devices': [
@@ -234,6 +247,9 @@ void main() {
         await t.pumpAndSettle();
         await t.tap(find.text('Connect London'));
         await t.pumpAndSettle();
+        expect(find.text(r'1 month · $2.99 USD'), findsOneWidget);
+        expect(find.text(r'6 months · $16.15 USD · Save 10%'), findsOneWidget);
+        expect(find.text(r'12 months · $28.70 USD · Save 20%'), findsOneWidget);
         final buy = find.text('View plans on FortisNet');
         await t.ensureVisible(buy);
         await t.tap(buy);

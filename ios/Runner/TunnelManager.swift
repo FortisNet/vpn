@@ -83,6 +83,13 @@ final class TunnelManager {
       return
     }
     #endif
+    if call.method == "devicePublicKey" {
+      work.async {
+        let publicKey = try? Identity.devicePublicKey()
+        DispatchQueue.main.async { result(publicKey) }
+      }
+      return
+    }
     if call.method == "productExpiry" || call.method == "installProduct" {
       work.async {
         do {

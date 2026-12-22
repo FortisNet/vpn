@@ -10,20 +10,23 @@ void main() {
     bool ready = true,
     String place = 'London, UK',
   }) => RegisteredNode(id, place, '192.0.2.1', age, ready, false, load);
-  test('country ranking excludes stale, foreign, missing and discovery-only readings', () {
-    final nodes = [
-      node('a', 0, age: 32),
-      node('b', null),
-      node('c', 2, ready: false),
-      node('d', 4, place: 'Paris, FR'),
-      node('e', 80),
-      node('f', 67),
-    ];
-    expect(leastBusy(nodes, 'United Kingdom')?.id, 'f');
-    expect(leastBusy(nodes.take(2), 'United Kingdom'), isNull);
-    expect(leastBusy([node('a', null)], 'United Kingdom')?.id, 'a');
-    expect(leastBusy([node('a', 1, age: 90)], 'United Kingdom'), isNull);
-  });
+  test(
+    'country ranking prefers measurements and falls back to fresh peers',
+    () {
+      final nodes = [
+        node('a', 0, age: 32),
+        node('b', null),
+        node('c', 2, ready: false),
+        node('d', 4, place: 'Paris, FR'),
+        node('e', 80),
+        node('f', 67),
+      ];
+      expect(leastBusy(nodes, 'United Kingdom')?.id, 'f');
+      expect(leastBusy(nodes.take(2), 'United Kingdom')?.id, 'b');
+      expect(leastBusy([node('a', null)], 'United Kingdom')?.id, 'a');
+      expect(leastBusy([node('a', 1, age: 90)], 'United Kingdom'), isNull);
+    },
+  );
   test(
     'prefer a stable gateway to a single low reading after sustained load',
     () {
@@ -40,6 +43,39 @@ void main() {
       expect(leastBusy([busy, node('b', 42)], 'United Kingdom')?.id, 'b');
       expect(leastBusy([busy], 'United Kingdom'), busy);
       expect(busy.loadLabel, contains('Busy'));
+    },
+  );
+  test(
+    'no CPU fallback stays within scope and honors gateway cost and expiry',
+    () {
+      final eligible = [
+        node('other', null, place: 'Paris, FR'),
+        node('old', null, age: 90),
+        node('unavailable', null, ready: false),
+        node('saved', null).savedCopy,
+        node('slow', null, age: 20),
+        node('new', null, age: 1),
+      ];
+      expect(leastBusy(eligible.take(4), 'United Kingdom'), isNull);
+      expect(leastBusy(eligible, 'United Kingdom')?.id, 'new');
+      expect(
+        leastBusy([
+          ...eligible,
+          const RegisteredNode(
+            'cost',
+            'London, UK',
+            '192.0.2.5',
+            2,
+            true,
+            false,
+            null,
+            false,
+            1,
+            1100,
+          ),
+        ], 'United Kingdom')?.id,
+        'cost',
+      );
     },
   );
   test('equal readings prefer newest then stable identifier', () {

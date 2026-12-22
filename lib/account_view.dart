@@ -18,7 +18,26 @@ extension _View on _AccountGateState {
           ? null
           : stale
           ? 'Account sync failed'
-          : reminder);
+          : renewalNotice ?? reminder);
+
+  ClientDetails? get clientDetails {
+    final data = plan;
+    if (api.session == null || data == null) return null;
+    final device = data.devices.where((d) => d.local).firstOrNull;
+    return (
+      deviceId: device?.id,
+      label: device?.name,
+      guest: data.deviceProfile != null,
+      registered: data.deviceProfile?.registered,
+      accessEnd: data.expires,
+      leaseEnd: device?.until,
+      credentialEnd: productExpiry > 0 && productExpiry < 8640000000000
+          ? DateTime.fromMillisecondsSinceEpoch(productExpiry * 1000)
+          : null,
+      stale: stale,
+      revision: activationVersion,
+    );
+  }
 
   Widget accountApp() => MaterialApp(
     navigatorKey: navigator,
@@ -138,7 +157,7 @@ extension _View on _AccountGateState {
                       onPressed: openAccount,
                       child: Text(
                         devicePeriod != null
-                            ? 'Try $devicePeriod free · No sign-in'
+                            ? 'Already subscribed? Sign in or recover access'
                             : 'New accounts · $offer free without a card',
                       ),
                     ),
@@ -186,7 +205,7 @@ extension _View on _AccountGateState {
               ),
             if (refreshDirectory == null && accountNotice != null)
               TextButton(
-                onPressed: openAccount,
+                onPressed: openNotice,
                 child: Text(
                   accountNotice!,
                   style: const TextStyle(color: Palette.muted),
@@ -197,12 +216,16 @@ extension _View on _AccountGateState {
                 context: context,
                 removeTop: true,
                 child: _Privacy(
+                  primary: primaryAction,
                   notice: refreshDirectory == null ? null : accountNotice,
                   activationVersion: activationVersion,
                   signedOut: api.session == null,
                   period: api.session == null ? devicePeriod : null,
                   hidden: hidden,
-                  child: widget.child,
+                  child: ClientProfile(
+                    details: clientDetails,
+                    child: widget.child,
+                  ),
                 ),
               ),
             ),
@@ -258,6 +281,11 @@ extension _View on _AccountGateState {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 16),
+                    if (needsRecovery)
+                      FilledButton(
+                        onPressed: busy ? null : recoverAccess,
+                        child: const Text('Recover access'),
+                      ),
                     Text(
                       'Settings',
                       style: Theme.of(context).textTheme.titleMedium,
@@ -589,11 +617,11 @@ extension _View on _AccountGateState {
         ),
       if (!stale && data.local && data.actions)
         TextButton(
-          onPressed: busy ? null : () => run(activateDevice),
+          onPressed: busy ? null : repairProfile,
           child: const Text('Retry device activation'),
         ),
     ],
-    if (purchasesEnabled && !store)
+    if (voucherAvailable(data))
       TextButton.icon(
         onPressed: busy ? null : () => claimVoucher(context),
         icon: const Icon(Icons.redeem),
@@ -629,27 +657,7 @@ extension _View on _AccountGateState {
           !data.portalOnly &&
           offers.isNotEmpty &&
           data.supports('purchasePreflight')) ...[
-        Wrap(
-          children: [
-            for (final page in const ['Privacy', 'Terms'])
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => run(
-                        () => external(
-                          Uri.https(
-                            'vpn.fortisnet.io',
-                            '/${page.toLowerCase()}.html',
-                          ),
-                        ),
-                      ),
-                child: Text('VPN $page'),
-              ),
-          ],
-        ),
-        const Text(
-          'FortisNet VPN · 3 simultaneous devices. Payment starts at purchase. Store access overlaps any remaining free or prepaid time. Subscriptions renew automatically until cancelled in your store settings.',
-        ),
+        ...storeTerms(),
         if (guest && data.supports('guestStorePurchase'))
           const Text(
             'Subscribe on this device without signing up. Already subscribed? Link your account first to avoid paying twice. Before reinstalling or changing phones, link your account for recovery.',
@@ -662,48 +670,13 @@ extension _View on _AccountGateState {
         ] else
           for (final p in offers)
             button(
-              '${p.title} · ${p.price} / ${p.id.endsWith('yearly') ? 'year' : 'month'}',
-              () async {
-                if (data.id == null ||
-                    plan?.id != data.id ||
-                    !offers.contains(p)) {
-                  throw const AccountFailure(
-                    'Refresh your account before buying.',
-                  );
-                }
-                final eligible = await api.request('vpn/purchase-check', {
-                  'sku': p.id,
-                  'store': Platform.isAndroid ? 'play' : 'apple',
-                });
-                if (!mounted ||
-                    !foreground ||
-                    eligible['account'] != data.id ||
-                    plan?.id != data.id) {
-                  throw const AccountFailure(
-                    'Refresh your account before buying.',
-                  );
-                }
-                final started = await purchaseStore.buyNonConsumable(
-                  purchaseParam: PurchaseParam(
-                    productDetails: p,
-                    applicationUserName: data.id,
-                  ),
-                );
-                if (!started) {
-                  throw const AccountFailure('Purchase unavailable.');
-                }
-              },
+              '${p.title} · ${storePrice(p, offers)}',
+              () => buyPlan(data, p),
             ),
       ],
     ],
     if (store && !data.portalOnly)
-      button('Restore purchases', () async {
-        pending.selectOwner(data.id, manual: true);
-        await purchaseStore.restorePurchases(
-          applicationUserName: data.id,
-        );
-        await refresh();
-      }),
+      button('Restore purchases', () => restoreStore(data)),
 
     const SizedBox(height: 24),
   ];
@@ -806,7 +779,7 @@ extension _View on _AccountGateState {
               'Only setup services are reachable until verification. The gateway signs a one-time challenge. FortisNet checks the signature, device permission and exit IP. Keep the app open until the first connection is verified. If no start time appears, refresh, then reconnect before the setup deadline. Changing servers never restarts the clock.',
             ),
         ]),
-        details('Registration details', Icons.devices_outlined, [
+        details('Advanced · Registration details', Icons.devices_outlined, [
           row('Platform', profile.platform),
           row(
             'Verification',

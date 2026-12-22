@@ -71,6 +71,37 @@ class StoreNotice {
   }
 }
 
+class WebTerm {
+  const WebTerm(this.months, this.amount, this.discount);
+  final int months, discount;
+  final String amount;
+
+  static Iterable<WebTerm> parse(Object? items) sync* {
+    if (items is! List) return;
+    final seen = <int>{};
+    for (final item in items) {
+      if (item case {
+        'months': final int months,
+        'currency': 'USD',
+        'amount': final String amount,
+        'discountPercent': final int discount,
+      }) {
+        if ({1, 6, 12}.contains(months) &&
+            discount >= 0 &&
+            discount < 100 &&
+            RegExp(r'^[0-9]{1,10}\.[0-9]{2}$').hasMatch(amount) &&
+            amount != '0.00' &&
+            seen.add(months)) {
+          yield WebTerm(months, amount, discount);
+        }
+      }
+    }
+  }
+
+  String get label =>
+      '${months == 1 ? '1 month' : '$months months'} · \$$amount USD${discount > 0 ? ' · Save $discount%' : ''}';
+}
+
 class AccountPlan {
   AccountPlan.fromJson(Map<String, dynamic> data)
     : access = data['access'] is Map && data['access']['version'] == 1
@@ -94,6 +125,7 @@ class AccountPlan {
       pushChannels = List<String>.from(data['pushChannels'] ?? const []),
       pushChannel = data['pushChannel'] as String?,
       storeProducts = data['storeProducts'],
+      webTerms = WebTerm.parse(data['vpnPlans']).toList(),
       webCheckout = data['webCheckout'] == true,
       london = data['londonTest'] == true,
       portalOnly = data['portalOnly'] == true,
@@ -158,6 +190,7 @@ class AccountPlan {
   final String? pushChannel;
   final Object? storeProducts;
   final bool webCheckout;
+  final List<WebTerm> webTerms;
   bool get free => trial == 'active' || trial == 'setup';
   bool get eligible => trial == 'eligible';
   bool get local => devices.any((d) => d.local);
@@ -173,13 +206,48 @@ class AccountPlan {
 
   int reserved(DateTime now) =>
       devices.where((d) => d.reserved(estimatedNow(now))).length;
+  ({String label, DateTime? end})? endedPeriod(DateTime now) {
+    if (active(now) ||
+        eligible ||
+        trial == 'setup' ||
+        trial == 'exhausted' ||
+        paymentIssue ||
+        paymentNotice != null ||
+        billing == 'scheduled') {
+      return null;
+    }
+    final history = access['lastPeriod'];
+    final end =
+        expires ??
+        (history is Map && history['end'] is String
+            ? DateTime.tryParse(history['end'])
+            : null) ??
+        (trial == 'expired' ? deviceProfile?.trialUntil : null);
+    if (end != null && end.isAfter(estimatedNow(now))) return null;
+    final kind = expires != null
+        ? null
+        : history is Map
+        ? history['kind']
+        : null;
+    final label = switch (kind) {
+      'trial' => 'Free trial ended',
+      'subscription' => 'Subscription expired',
+      'prepaid' => 'Prepaid VPN access ended',
+      _ when trial == 'expired' || trial == 'active' => 'Free trial ended',
+      _ when storeCoverage => 'Subscription expired',
+      _ when end != null => 'VPN access expired',
+      _ => null,
+    };
+    return label == null ? null : (label: label, end: end);
+  }
+
   String? reminder(DateTime now) {
     if (paymentNotice != null && access['checkoutState'] != 'failed') {
       return paymentNotice;
     }
     if (paymentIssue) return billingLabel;
     if (eligible) return 'Finish free setup';
-    if (trial == 'expired') return 'Your free VPN access has ended';
+    if (endedPeriod(now) case final ended?) return ended.label;
     if (trial == 'exhausted' && access['retryAt'] != null) {
       return 'Setup paused · See My Account for retry time';
     }

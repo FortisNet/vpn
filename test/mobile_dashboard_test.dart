@@ -45,9 +45,10 @@ void main() {
           const RegisteredNode('uk', 'London, UK', '192.0.2.1', 0, false),
       ]),
     );
-    expect(find.text('Tokyo'), findsOneWidget);
-    expect(find.text('London'), findsOneWidget);
-    expect(find.text('Discovery'), findsOneWidget);
+    expect(find.text('Tokyo'), findsNothing);
+    expect(find.text('London'), findsNothing);
+    expect(find.byTooltip('Expand United Kingdom'), findsOneWidget);
+    expect(find.byTooltip('Expand Japan'), findsOneWidget);
     await t.pump(const Duration(seconds: 100));
     expect(calls, 1);
     await t.pump(const Duration(seconds: 200));
@@ -62,12 +63,19 @@ void main() {
     (t) async {
       var calls = 0;
       await mount(t, () async {
-        if (++calls > 1) throw DirectoryRestricted();
+        if (++calls > 3) throw DirectoryRestricted();
         return const DirectorySnapshot('192.0.2.12', [
           RegisteredNode('uk', 'London, UK', '192.0.2.1', 87, true),
           RegisteredNode('jp', 'Tokyo, Japan', '192.0.2.3', 0, true),
         ]);
       });
+      expect(find.text('Listed'), findsNothing);
+      for (final name in ['Japan', 'United Kingdom']) {
+        final button = find.byTooltip('Expand $name');
+        await t.ensureVisible(button);
+        await t.tap(button);
+        await t.pumpAndSettle();
+      }
       expect(find.text('Listed'), findsNWidgets(2));
       expect(find.text('Discovery'), findsNothing);
       await t.tap(find.text('Tokyo'));

@@ -347,7 +347,7 @@ void main() {
       await tap('My Account');
       await tap('Trial timeline');
       expect(find.text('First verified connection'), findsOneWidget);
-      await tap('Registration details');
+      await tap('Advanced · Registration details');
       expect(find.textContaining('Local test'), findsOneWidget);
       await tap('Purchases and recovery');
       expect(find.text('Link or create FortisNet account'), findsOneWidget);
