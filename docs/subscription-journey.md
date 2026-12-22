@@ -4,6 +4,23 @@
 
 Browse servers without signing in. If **Try 3 days free** appears, choose it to register this installation. Your 72 hours start when FortisNet confirms the first working VPN exit. Device-first mode reserves the free offer for this path. Creating a web account does not issue another trial. No card is required and the trial does not renew automatically.
 
+## Choose your next step
+
+The gear menu opens **My VPN** for the original guest installation. A linked profile uses **My Account**. Open **Subscriptions** for access and **Payments** for receipts. Pull down to refresh. A receipt shows a transaction. The access deadline tells you whether the service currently permits a connection. The dashboard shows whether the VPN is actually protecting traffic.
+
+| What do you want to do? | Start here | What changes? |
+|---|---|---|
+| Try the VPN | [First connection](#first-connection-without-a-personal-account) | The installation gets a key and a guest profile. No personal login or card. |
+| Keep using this device | [Choose and pay](#choose-and-pay) | Verified coverage belongs to the current profile. |
+| Add a phone or laptop | [Share access](#share-access-without-a-personal-account) | The new device gets its own key. The original stays in control. |
+| Manage the plan with a passkey | [Link the installation](#adding-this-installation-to-an-existing-account) | The personal account takes ownership. The original device keeps its key. |
+| Replace a phone | [Recover a paid plan](#recovering-a-paid-guest-subscription) | Moving the plan signs the old installations out. |
+| Understand a charge, cancellation or refund | [Follow the billing status](#renewal-and-expiry) | The service rechecks all remaining coverage. |
+
+If you already paid, **recover or link the original profile before buying again**. A new installation can have a different profile even on the same phone. See [device and profile IDs](../README.md#how-a-device-belongs-to-an-account).
+
+The diagrams describe supported configurations. Features depend on the build, the service and device eligibility. [Local qualification](customer-journey-qualification.md#device-owned-purchase-and-optional-linking) separates simulated purchases from private tunnel tests.
+
 ## First connection without a personal account
 
 During setup the gateway permits only the account and catalogue connections needed to verify the exit. It blocks general forwarding until the issuer signs a separate activation for that grant. If confirmation succeeds but activation is delayed, the displayed trial clock can already be running. Choose **Retry activation** to reload the plan and check the connected gateway again. Reconnect if the tunnel is down. The Logs drawer measures an explicit free-start tap through verified gateway approval with a local monotonic timer. It includes time spent in permission prompts. A process exit can leave an unfinished sample.
@@ -12,65 +29,202 @@ On Android, **Protected** describes a verified active exit. Android can still st
 
 ```mermaid
 flowchart TD
-    A[Select a location and press Connect] --> B[Read disclosure and start setup]
-    B --> C[Device signs a challenge and supplies eligibility evidence]
-    C --> D{Free setup available?}
-    D -->|Yes| E[Allow VPN permission and connect]
-    E --> F{Correct exit and server confirmation?}
-    F -->|No| G[Retry within the setup limits]
-    G --> E
-    F -->|Yes| H[Server records start and deadline once]
-    H --> P[Issuer signs activation for this grant]
-    P --> Q[Gateway confirms forwarding over the tunnel]
-    Q --> I[My Account shows trial progress]
-    D -->|No| J[Restore an eligible purchase or choose a plan]
-    I --> J
-    I --> K[Optional passkey link]
-    J --> S[Store verifies payment and FortisNet checks profile ownership]
-    S --> T[Use paid access on this installation]
-    T -.-> K
-    K --> L[Approve QR pairing and confirm the destination on this device]
-    L --> M[Manage devices with your personal account]
+    A[Open the app and browse locations] --> B[Choose free start or set up this device]
+    B --> C[Register the device key and check eligibility]
+    C --> D{Free setup granted?}
+    D -->|No| E[Use existing coverage or view plans]
+    D -->|Yes| F[Allow VPN setup and establish a restricted tunnel]
+    F --> G{Exit and gateway receipt verified?}
+    G -->|No| H[Check connectivity and retry within setup limits]
+    H --> F
+    G -->|Yes| I[Record the trial start and deadline once]
+    I --> J{Gateway accepts activation?}
+    J -->|Waiting| K[Trial clock running, general traffic blocked]
+    K -->|Retry activation| J
+    J -->|Yes| L[Verify forwarding before showing Protected]
+    L --> M[Use the trial until its deadline]
+    M -->|No purchase| N[Free access ends without charge]
+    M -->|Subscribe| O[Choose a plan in My VPN]
+    N --> O
 ```
 
+If the service offers registration without a free trial, **Set up this device** still creates a guest profile. It does not open a setup tunnel or start a clock. A failed registration is different from an ineligible trial. Retry registration before attempting payment.
+
 1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. New direct clients reserve eligibility at registration. The first signed connection request opens a 15-minute window. The server counts a window when it returns a signed credential. After three windows, an eligible device can retry after each 24-hour cooldown. A credential issued before a gateway failure still counts. An unsuccessful connection consumes setup time only. Retry from **⚙ → My Account** if the window expires.
-2. Open **⚙ → My Account → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
+2. Open **⚙ → My VPN → Subscriptions → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
 3. Expand **Registration details** for the platform, verification method and support identifiers. Keep those IDs private. FortisNet records a pseudonymous VPN profile. Your private signing key stays on the device.
-4. Under **Purchases and recovery**, review how to keep access. For an eligible guest, choose a store plan directly in **My Account**. After payment, use **Link account for recovery and sharing** whenever you are ready. Tester builds disable purchases and restores. Restore checks ownership. Browser checkout and sharing across devices require a personal account.
+4. Under **Purchases and recovery**, review how to keep access. For an eligible guest, choose a plan directly in **My VPN**. After payment, use **Link account for recovery and sharing** whenever you are ready. Tester builds disable purchases and restores. Restore checks ownership. Direct guest checkout and limited sharing use the original device key. See [guest sharing](../README.md#use-another-device-without-signing-up).
 5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account** or the recovery and sharing button after purchase. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. Check which deadline applies in the confirmation dialog. An account with trial history keeps its own deadline, including an expired one. Trials never stack. A new account created through linking keeps the original deadline.
 6. **Delete device profile** requires confirmation and a device signature. It removes access and history from the service. Local keys and a server-side trial claim hash remain. Cancel any recurring subscription separately in the store. Losing the device before linking may prevent recovery.
 
+## Choose and pay
+
+Choose **Subscriptions** on the device that should own the plan. If prices are missing, check whether this is a tester build or a shared device. Neither can start a purchase. The service and the build must both allow the payment method.
+
+```mermaid
+flowchart TD
+    A[Open Subscriptions] --> B{Already paid or waiting?}
+    B -->|Yes| C[Check or restore purchase]
+    B -->|No| D{Available method}
+    D -->|Store| E[Apple or Google]
+    D -->|Direct card| F[Signed checkout]
+    D -->|Bitcoin| G[Pay invoice]
+    D -->|Voucher| H[Redeem code]
+    E --> I{Coverage status}
+    F --> I
+    G --> I
+    H --> I
+    C --> I
+    I -->|Pending| J[Keep existing order]
+    J --> C
+    I -->|Failed or cancelled| K[Review Payments]
+    I -->|Scheduled| L[Check first charge date]
+    I -->|Active| M[Check deadline]
+    M --> N[Resume or tap Quick Connect]
+```
+
+- **Store purchase.** The store account authorizes the charge. A personal FortisNet account is optional for an eligible guest. Use **Restore purchases** on the original profile if delivery is interrupted. A receipt tied to a different profile cannot move the plan.
+- **Direct card.** Choose an offered period of one, three or twelve months. A guest signs a one-time request and goes directly to the payment provider. A linked customer uses the account portal. Check the renewal interval, amount and first charge date before confirming.
+- **Bitcoin.** This is prepaid access. If you sent any funds, check the original invoice. Only set aside an unpaid invoice when nothing was sent. An old payment address may still accept funds.
+- **Voucher.** Enter the code once. If the reply is lost, retry the same code on the same profile to retrieve the receipt. A voucher does not stop an automatic renewal.
+
+A checkout return page never opens the VPN. The app reads the verified plan again. An explicit pending connection may resume after verification. Opening **Subscriptions** on its own never requests a connection. See [buying and renewing](#buying-and-renewing) for polling, cancellation and timing.
+
+## Share access without a personal account
+
+Use this when you want **both devices to keep working**. Start on a fresh installation before it registers a separate guest profile. The paid owner and approved devices share the plan limit, up to three keys including the owner.
+
+```mermaid
+sequenceDiagram
+    participant New as New installation
+    participant API as Account service
+    participant Owner as Original paid device
+    New->>API: Request pairing for its own public key
+    API-->>New: Return code and private redemption secret to the app
+    New-->>Owner: User enters the code or pastes the QR link
+    Owner->>API: Request the proposed device list
+    API-->>Owner: Device ID and challenge for this revision
+    Owner->>Owner: Compare the code and confirm with the device lock
+    Owner->>API: Sign and approve the new list
+    API->>API: Recheck coverage, capacity and current revision
+    New->>API: Redeem with the secret and proof of the new key
+    API-->>New: Restricted VPN session
+    New->>API: Request its own connection permission
+```
+
+1. Choose **Pair with another device** on the new installation. The pairing code expires after five minutes. The app keeps the separate secret private.
+2. On the original installation open **My VPN → Devices → Approve another device**. Enter the 12-character code or paste the matching QR link. Compare both screens before approving. Scanning the browser link instead takes you to the personal passkey flow.
+3. Finish pairing and connect on the new device. It can check its access and use the VPN. It cannot see payments, purchase a plan, approve another device or recover the owner profile.
+4. To withdraw permission, choose **Remove shared device** on the original installation. The service removes the session and renewal eligibility. Existing gateway credentials may continue briefly while revocation propagates.
+
+If the code expires, request a new one. If approval succeeded but redemption failed, inspect **Devices** for an unused approval before trying again. Remove shared access before linking the owner to a personal account. Reapprove additional devices under the linked account.
+
+## Recovery and ownership
+
 ### Recovering a paid guest subscription
+
+**Restore** checks a purchase for its existing owner. **Move** transfers a paid guest plan to a replacement installation. **Link** gives a personal account control of the plan. Choose the action that matches what you still have.
+
+```mermaid
+flowchart TD
+    A[Need access to an existing purchase] --> B{Linked personal account?}
+    B -->|Yes| C[Sign in with a passkey or use browser recovery]
+    B -->|No| D{Original guest profile still available?}
+    D -->|Yes, same device| E[Refresh coverage or restore the store purchase]
+    D -->|Replacing it| F{Confirmed recovery code saved?}
+    D -->|Lost| F
+    F -->|No| G[Can the owner still save a code?]
+    G -->|Yes| H
+    G -->|No| X[Transfer unavailable]
+    F -->|Yes| H{Original owner device available?}
+    H -->|Yes| I[Get a five-minute approval on the original device]
+    H -->|No| J[Request independent support review]
+    J -->|Approved| K[Use the one-time approval within 15 minutes]
+    I --> L[Enter both codes on an empty replacement profile]
+    K --> L
+    L --> M{Transfer verified?}
+    M -->|No| N[Check the codes and destination before retrying]
+    M -->|Yes| O[Old sessions retired and paid deadline preserved]
+    O --> P[Save a new recovery code and reconnect]
+```
+
+**If the owner device is gone and no code was saved**, a receipt or shared installation alone cannot authorize a transfer. Support approval replaces the second factor only. Check recurring billing with the original provider before buying again. Never send your recovery code to support.
 
 Link a passkey and register a second authenticator if possible. If you stay a guest, generate a recovery code before you lose the installation. Save the full code in a password manager. The app hides the code and asks for the full saved copy. Confirm within ten minutes. If the response is lost, keep both codes and use **Retry activation** with the same candidate. The server may already have replaced the old code. Cancelling before sending a confirmation leaves the existing code active. A passkey is the recommended recovery method.
 
-On a replacement installation, open **My Account → Recover account**. If a new guest profile already exists, choose **Recover a previous VPN profile**. For paid profiles, open **Approve account recovery** on a still-enrolled device. Enter its five-minute approval and your saved recovery code in the portal, then create a new passkey. If you have neither a working passkey nor an enrolled device, select **Lost access to every registered device?** in the portal. Request manual review without sending credentials. After independent review a one-use support approval can replace the device approval for 15 minutes. You still need your saved code. Completing recovery consumes the code and signs out the previous devices. Return to the app and sign in or link your replacement installation. Check the existing paid-through date before starting a purchase. Create a fresh account recovery code in Security.
+**Without signing up**, set up the replacement as a new guest and select **My VPN → Subscriptions → Move a paid plan here**. Use the saved code and the approval described below. Only a fresh destination with no purchases can receive a paid guest plan. The old installation and shares lose access. Verify the deadline and create a new backup. A replacement trial is discarded.
+
+**For browser recovery**, open **My Account → Subscriptions → Recover account**. If a new guest profile already exists, choose **Recover a previous VPN profile**. For paid profiles, open **Approve account recovery** on a still-enrolled device. Enter its five-minute approval and your saved recovery code in the portal, then create a new passkey. If you have neither a working passkey nor an enrolled device, select **Lost access to every registered device?** in the portal. Request manual review without sending credentials. After independent review a one-use support approval can replace the device approval for 15 minutes. You still need your saved code. Completing recovery consumes the code and signs out the previous devices. Return to the app and sign in or link your replacement installation. Check the existing paid-through date before starting a purchase. Create a fresh account recovery code in Security.
 
 If you already linked a passkey, use it directly. A store receipt alone cannot authorize a transfer. Never give a recovery code to support. Deleting a profile is different from reinstalling the app and can permanently remove access.
 
 ### Adding this installation to an existing account
 
-Suppose your laptop is already registered and you have used a phone as a guest. Open **⚙ → My Account** and choose **Link or create FortisNet account** or **Link account for recovery and sharing**. Open the link on the phone or scan the QR code with another device. Choose your existing passkey and approve the matching code. Back on the phone, choose **Review account link**, compare the destination ID and select **Link device**. Confirm with biometrics or the device screen lock. Both devices appear automatically. The original laptop stays signed in. The guest session is retired. An account with any previous trial or setup keeps that history. Linking discards the new guest trial or reservation, even when the account trial already expired. Cancel before linking to keep using the guest trial on that installation. If all three places are occupied, review your registered devices first.
+Linking is optional. Resolve overlapping paid plans or open checkouts before combining profiles. A store launch can reserve checkout for up to five minutes. If you paid, wait for the result before retrying. Remove any guest shares first. The guest device must approve the destination even after a successful browser sign-in.
+
+```mermaid
+sequenceDiagram
+    participant App as Guest installation
+    participant Web as Account portal
+    participant API as Account service
+    App->>API: Request pairing for the current key
+    API-->>App: Pairing code
+    App-->>Web: User opens the sign-in link and compares codes
+    Web->>API: Approve this key using the destination passkey
+    App->>API: Request link preview
+    API-->>App: Destination ID, trial impact and challenge
+    alt User cancels
+        App->>App: Keep the guest profile and purchases
+    else User confirms the intended destination
+        App->>API: Sign the transfer with the original device key
+        API->>API: Recheck eligibility and lock both owners
+        alt Conflicting purchases or missing approval
+            API-->>App: Reject the transfer without moving purchases
+        else Accepted
+            API->>API: Move history, preserve provider references and retire the guest session
+            API-->>App: Return the new session and credential retention result
+        end
+    end
+```
+
+| Destination at confirmation | Result for free time |
+|---|---|
+| No trial or setup history | Keep the guest's original deadline or pending setup reservation. |
+| Prior trial, expired trial or setup reservation | Keep the destination history. The guest's remaining free time is discarded. |
+| User cancels before transfer | The guest keeps its existing access. Check the portal for any key approval already recorded. |
+
+The paid subscription keeps its verified deadline. For example, a later store refund may still arrive with the old guest UUID. The service looks up the current owner through the purchase alias before updating coverage.
+
+**Example with two devices.** Your laptop already uses a personal account and the phone has a guest profile.
+
+1. On the phone, open **⚙ → My VPN → Subscriptions**. Choose **Link or create FortisNet account** or **Link account for recovery and sharing**.
+2. Open the link on the phone or scan the QR code on the laptop. Choose the laptop account's passkey and approve the matching code.
+3. Back on the phone, choose **Review account link**. Compare the destination ID and check the trial deadline. If all three places are occupied, review registered devices first.
+4. Choose **Link device** and verify with biometrics or the device lock. Refresh **Devices** to see both installations. The laptop stays signed in. The phone keeps its key and receives a new session.
 
 The browser approval records an authorized public key. The phone must still sign the transfer to move the guest profile and its eligible purchases. Cancelling the final dialog leaves the guest profile in place. If you approved the key in error, remove that authorization in the account portal. A web login alone cannot move a profile.
 
 When the destination account covers a current signed product grant for its full remaining lifetime, the service transfers the grant to the new session. The app keeps the installed credential. A shorter plan, expired coverage or insufficient capacity can interrupt the connection. Check the VPN indicator after linking.
 
-To approve from an existing device, open **Approve another device**. Enter the 12-character code from the new installation and confirm locally. The browser opens the matching passkey approval. Verify both codes. Approval still requires your account passkey.
+For a paid guest, use [device sharing](../README.md#use-another-device-without-signing-up). To approve from an existing personal account device, open **Approve another device**. Enter the 12-character code from the new installation and confirm locally. The browser opens the matching passkey approval. Verify both codes. Approval still requires your account passkey.
 
 ### Recovery before you create a personal account
 
-Choose **⚙ → My Account → Create recovery code**, verify locally and save the code in a password manager. It replaces the previous code only after confirmation. Keep it secret. An unpaid profile can be recovered with this code alone. Purchase history, including an unpaid open checkout or expired coverage, requires device or support approval. No code is sent by email. On a replacement device, choose **Recover account**, use the code to create a new passkey and approve the replacement device. Recovery invalidates the old sessions and retires product credentials. Existing coverage keeps its deadline. After linking, use the destination account's recovery settings.
+Choose **⚙ → My VPN → Subscriptions → Create recovery code**. Confirm the saved copy before relying on it. No code is sent by email.
+
+- **No purchase history.** Browser recovery can use the saved code alone to create a passkey.
+- **Purchase history.** Even an unpaid open checkout or an expired subscription can require separate device or support approval for browser recovery. Moving a paid guest plan in the app also requires an existing VPN contract.
+- **Already linked.** Use the destination personal account’s recovery settings. The former guest code no longer controls the plan.
 
 **Recent security activity** shows the latest 30 account events in local time, including approvals, registrations, recovery, trial activation and linking. No browsing destinations or packet contents are recorded in this history.
 
-### How the app verifies the exit
+## How the app verifies the exit
 
 The app checks the selected public IP and requests a unique challenge. The connected gateway signs that challenge and its active access grant inside the tunnel. The account server checks both before starting the timer. The server can reject a late receipt after switching gateways. Refresh the plan and reconnect if the start time is missing. This step is needed only during setup.
 
-### Local verification
+## Local verification
 
-Run `flutter test --no-pub test/device_first_test.dart test/guest_checkout_test.dart test/trial_receipt_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
+Run `flutter test --no-pub test/device_first_test.dart test/guest_checkout_test.dart test/guest_direct_test.dart test/trial_receipt_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
 
 ## Personal account flow when the separate signup offer is enabled
 
@@ -99,7 +253,9 @@ flowchart TD
     L -->|Direct| N[FortisNet browser checkout]
     M --> O{Account verifies access}
     N --> O
-    O -->|Pending or failed| P
+    O -->|Pending| Wait[Check the existing purchase]
+    Wait --> O
+    O -->|Failed| P
     O -->|Verified| R[Resume requested connection or keep existing tunnel]
     R --> S{End of term}
     S -->|Renewed| I
@@ -119,16 +275,39 @@ flowchart TD
 
 ## Buying and renewing
 
-The tester build and tester service disable purchases. The review build is for a separate sandbox. Follow [the release guide](../RELEASE.md) to select the appropriate helper. A raw Flutter build is unsuitable for either environment. Browser checkout requires a personal account. Apple and Google checkout also support a registered guest when the service returns `guestStorePurchase`.
+The tester build and tester service disable purchases. The review build is for a separate sandbox. Follow [the release guide](../RELEASE.md) to select the appropriate helper. A raw Flutter build is unsuitable for either environment. A direct guest with `guestCheckout` goes to the payment provider with a signed checkout request. The portal route for a linked account requires browser sign-in. Apple and Google checkout also support a registered guest when the service returns `guestStorePurchase`.
 
 - Open **My Account** or tap the countdown. Store builds use the platform purchase sheet and support **Restore purchases**. Check the localized price, billing period and first charge before approval.
-- Eligible direct builds show **View plans on FortisNet**. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. The app refreshes on resume, checks up to ten times at three-second intervals after opening checkout, then resumes two-minute foreground refreshes. **Refresh account** checks immediately.
+- In **Subscriptions**, eligible direct builds show **Buy 1 month**, **Buy 3 months** and **Buy 12 months** for available card plans. For a linked account, the browser highlights the selected term after ticket verification. The selection is a display hint only. The portal confirms the current offer and the server verifies the price and duration. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. The app refreshes on resume, checks up to ten times at three-second intervals after opening checkout, then resumes two-minute foreground refreshes. Open **My Account** or pull down at the top of any account tab to check immediately.
 - Closing the drawer during a pending sign-in preserves the selected gateway while approval is pending. Cancel sign-in to stop that request. Closing during checkout or signing out cancels the pending connection. A new connection request is valid for up to ten minutes in memory. After a restart or a longer checkout, press **Connect** again. A purchase made through My Account alone never requests a tunnel.
 - A card subscription can be scheduled to follow a trial or voucher with more than 49 hours left. With less time remaining, checkout can charge immediately. Check the first billing date before paying. Store terms and the checkout confirmation govern when billing starts. Verified prepaid USDC and voucher terms can extend the trial. A voucher does not cancel a recurring plan.
-- Manage or cancel with the original store or use **Manage FortisNet account** for card billing. Check the access end date after cancellation. For failed renewals, update the payment method. The app displays account status while open. There are no new background marketing notifications.
+- Manage or cancel with the original store or use **Manage card subscription** as a direct guest or **Manage FortisNet account** after linking. Check the access end date after cancellation. For failed renewals, update the payment method. The app displays account status while open. There are no new background marketing notifications.
 - If access has ended, a new lease requires renewed coverage. Inspect the tunnel status before browsing. A blocked tunnel can prevent payment pages from loading. Disconnecting can restore ordinary, unprotected routing depending on the OS kill-switch settings. You can also renew on another device.
 
+### Renewal and expiry
+
+```mermaid
+flowchart TD
+    A[Provider event or payment status check] --> B[Verify provider record and resolve current owner]
+    B --> C{Result}
+    C -->|Successful renewal| D[Record the verified period once]
+    C -->|Cancellation| E[Keep any remaining paid term]
+    C -->|Payment problem| F[Check grace deadline and update payment method]
+    C -->|Refund or reversal| G[Recheck the affected purchase]
+    D --> H{Any valid coverage left?}
+    E --> H
+    F --> H
+    G --> H
+    H -->|Yes| I[Show current deadline and allow eligible credential renewal]
+    H -->|No| J[No new VPN authorization]
+    J --> K[Renew or restore existing coverage]
+```
+
+A cancelled renewal and an expired plan are different states. Cancellation normally leaves an existing paid period usable until its deadline. A refund can change that deadline. A failed payment can leave temporary grace coverage. **Payments** shows the events. **Subscriptions** shows what is usable now. After a lapse, the app must obtain valid connection permission again. [Credential renewal](app-navigation.md#device-profile-and-renewal-shortcuts) does not charge the customer.
+
 ## Developer handoff
+
+Start with [account state](../lib/account.dart), [guest actions](../lib/guest_access.dart), [plan interpretation](../lib/account_plan.dart) and the [native connection flow](connection-flow.md). In a sibling account-page checkout, read `docs/purchases.md` for the purchase-to-gateway diagram and ownership transitions, then `docs/vpn-trials.md` for the signed activation sequence. Keep claims about fixtures separate from [device and provider qualification](customer-journey-qualification.md#device-owned-purchase-and-optional-linking).
 
 | Area | Source | Key rule |
 | --- | --- | --- |
@@ -172,7 +351,7 @@ a tunnel still requires a connection request.
 ## Mobile store qualification
 
 Both stores use the application ID `io.fortisnet.vpn` and the products
-`io.fortisnet.vpn.monthly`, optional `io.fortisnet.vpn.semiannual` and `io.fortisnet.vpn.yearly`. Only configured products returned by the store appear. Compare a longer term with the same currency monthly offer and round the saving to a whole percentage. Without a comparable monthly offer, show only the price and term. The free
+`io.fortisnet.vpn.monthly`, optional `io.fortisnet.vpn.quarterly` and `io.fortisnet.vpn.yearly`. Only configured products returned by the store appear. Compare a longer term with the same currency monthly offer and round the saving to a whole percentage. Without a comparable monthly offer, show only the price and term. The free
 72-hour trial belongs to the eligible profile. It never starts a
 recurring store purchase. Before buying, review the first charge date
 in the store. A store subscription can overlap remaining free access.
@@ -245,7 +424,7 @@ response. A temporary network error keeps the last known state marked stale.
 
 ## Optional device alerts
 
-With a configured account service, open **My Account → Enable subscription alerts**.
+With a configured account service, open **My Account → Settings → Enable subscription alerts**.
 The OS permission prompt appears only after this action. Push uses a generic
 message. Open the app to read the verified account history. Denial and token
 failures leave VPN access unchanged. Disabling alerts removes the server

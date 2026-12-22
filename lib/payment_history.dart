@@ -68,6 +68,7 @@ class PaymentCard extends StatelessWidget {
             'P30D': '30 days',
             'P7D': '1 week',
             'P1M': '1 month',
+            'P3M': '3 months',
             'P6M': '6 months',
             'P1Y': '1 year',
           }[f['duration']] ??

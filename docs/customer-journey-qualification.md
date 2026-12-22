@@ -219,3 +219,17 @@ Flutter analysis reported no issues. The separate FortisWire admission check pas
 [Dashboard scenarios](../test/automatic_access_test.dart) simulate a guest choosing a store plan, receiving a pending event, verification, repair and the requested gateway connection. Closing the drawer or cancelling at the store prevented a late purchase event from starting a tunnel. These scenarios use a fake store, account and tunnel. [Direct renewal](../test/idle_renewal_test.dart) uses the separate test command in the [navigation guide](app-navigation.md#device-profile-and-renewal-shortcuts).
 
 Still unproven together on physical devices: platform identity and consent, actual store checkout and provider reconciliation, native credential installation, a verified public internet exit, real elapsed trial and subscription deadlines, and recovery after app suspension or device loss. The local results are not release authorization.
+
+## Device-owned purchase and optional linking
+
+These checks used a disposable PostgreSQL cluster, generated keys, mock providers, a host network block allowing loopback and Unix sockets, and an internal Docker network. No installed VPN app ran. Each suite has a separate scope and counts overlap.
+
+| Local check | Passed | Skipped | Failed | What it covers |
+|---|---:|---:|---:|---|
+| Account service with FORTIS_FLUTTER_LOCAL=1 | 113 | 0 | 0 | Provider fixtures, trial-disabled guest registration, signed checkout and replay rejection, prepaid settlement, ownership aliases, recovery, sharing and removal. The Flutter loopback case reads seeded account states. |
+| Flutter default | 229 | 5 | 0 | Includes [guest actions](../test/guest_direct_test.dart), payment buttons, external URL rejection, local approval, recovery and restricted shared views. Native libraries and the TUN control socket were supplied separately below. |
+| Flutter direct renewal | 9 | 0 | 0 | Fixture CA and fake device storage. |
+| Native library Flutter tests | 5 | 0 | 0 | Debug and release exports plus codec round trip. Both CTest variants and the platform-key adapter also passed with OpenSSL 3.6.2. The host OpenSSL 4 headers triggered deprecation errors under the adapter's warnings-as-errors build. |
+| Private Linux link | 12 | 0 | 0 | Private peer verification, DNS, TCP, routing and cleanup after peer loss. Used the cached fw-adaptive-builder image because the default builder lacked OpenSSL headers. |
+
+Flutter analysis, TypeScript checks and the release guide test passed. The local runs do not demonstrate an uninterrupted purchase-to-tunnel journey. Outstanding work includes real platform attestation, provider sandbox purchases, refund delivery, QR capture on hardware, replacement between phones, approval by support staff and a public exit check. The test payment fixtures provide no evidence that hosted payment routes or provider credentials are configured.

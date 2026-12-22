@@ -18,6 +18,29 @@ The account shell and platform dashboards have separate widget trees.
 | Cog, login, device details, privacy or logs | [Account view](../lib/account_view.dart), [account state](../lib/account.dart), [log drawer](../lib/log_drawer.dart) | The cog opens My Account and Logs. The Mac dashboard registers Refresh with `bindDirectory`. Hide public IP is available under My Account before login. |
 | Sample nodes or simulated connections | [Preview service](../lib/Service/preview_vpn_service.dart) | The preview also supplies local map coordinates. Its connection result cannot establish that internet traffic used a gateway. |
 
+## My Account tabs
+
+[Customer journey diagrams](subscription-journey.md#choose-your-next-step) cover checkout, sharing, linking and replacement.
+
+The same drawer is titled **My VPN** for a device owner. [Guest actions](../lib/guest_access.dart) sign short-lived checkout and recovery challenges using the native device channel. Sharing presents a separate review and signs a registry revision. A shared installation only receives a limited access summary. Its session must never fetch payments or initiate store restoration. See [guest widget tests](../test/guest_direct_test.dart).
+
+The cog opens a drawer over the running dashboard. Each opening starts on
+**Subscriptions**. Opening My Account with a session fetches current account data.
+Pull down from the top of any tab to refresh, including by mouse drag on desktop.
+Opening Payments loads the newest receipts automatically. Switching tabs keeps
+the loaded pages. Pull down or reopen the drawer and select Payments to fetch fresh data.
+The Subscriptions action bar stays outside the scrolling content. It shows only eligible server terms or products returned by the platform store.
+The tab selector stays above the scrolling content and
+wraps to two rows in narrow drawers. See `accountTabs` and `accountDrawer` in
+[account_view.dart](../lib/account_view.dart).
+
+| Tab | Controls |
+| --- | --- |
+| Subscriptions | Sign in, check coverage, activate, renew, redeem a voucher, manage store subscriptions and link a guest profile. |
+| Payments | Receipts appear automatically. Recent store updates also appear here. |
+| Devices | Check reservations, manage registered devices, approve another device and inspect guest registration details. |
+| Settings | Hide public IP and control local history even before sign-in. Signed-in users can manage alerts, recovery and sign-out. |
+
 ## Follow a click
 
 ```mermaid
@@ -198,6 +221,6 @@ The sidebar, phone and tablet use `AccountGate.primaryAction`. Disconnect takes 
 - [Renewal dialog](../lib/renewal_dialog.dart) uses the account plan, independent of gateway availability. Eligible customers can see renewal options during the last seven days of trial or prepaid access. The app checks current eligibility again when the dialog closes. Store approval alone does not establish coverage.
 - An explicit connection request lasts at most ten minutes. Closing the drawer during checkout or cancelling a store purchase clears it. Verification and receipt processing can still complete. `continueRequest` consumes the callback once and waits for profile-change listeners before retrying the selected destination. The dashboard still requires an exit check to display protection.
 - Active tunnels keep the native renewal path. The foreground app checks on resume and every two minutes. For a disconnected direct profile with at most 285 seconds left and more than 30 seconds of additional coverage, it can request a replacement. It rechecks native status and expiry before installing a longer-lived credential. A transient refresh failure leaves the valid one in place. This is not a guarantee that a suspended app will wake up.
-- My Account → Advanced · Registration details holds guest identifiers. Keep recovery codes, payment tokens and device identifiers out of logs.
+- My Account → Devices → Advanced · Registration details holds guest identifiers. Keep recovery codes, payment tokens and device identifiers out of logs.
 
 Use `flutter test --no-pub test/automatic_access_test.dart test/node_load_test.dart` on a Mac with the Flutter test runner. The macOS widget cases use a fake tunnel and method channel. Separately run `flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture test/idle_renewal_test.dart`. The fixture flag selects the direct-profile suite and must never be used in a distributed build.

@@ -1,19 +1,26 @@
 import 'package:in_app_purchase/in_app_purchase.dart';
 
-const vpnProducts = {
+const saleProducts = {
   'io.fortisnet.vpn.monthly',
-  'io.fortisnet.vpn.semiannual',
+  'io.fortisnet.vpn.quarterly',
   'io.fortisnet.vpn.yearly',
 };
 
+// Retired offers can still deliver a renewal or a restored receipt.
+const vpnProducts = {...saleProducts, 'io.fortisnet.vpn.semiannual'};
+
 int storeMonths(ProductDetails p) => switch (p.id) {
   'io.fortisnet.vpn.monthly' => 1,
-  'io.fortisnet.vpn.semiannual' => 6,
+  'io.fortisnet.vpn.quarterly' => 3,
   'io.fortisnet.vpn.yearly' => 12,
   _ => throw ArgumentError('Unknown VPN plan'),
 };
 
-String storePrice(ProductDetails p, List<ProductDetails> offers) {
+String storePrice(
+  ProductDetails p,
+  List<ProductDetails> offers, {
+  bool includePeriod = true,
+}) {
   final months = storeMonths(p);
   final period = months == 1 ? 'month' : '$months months';
   final monthly = offers
@@ -22,13 +29,14 @@ String storePrice(ProductDetails p, List<ProductDetails> offers) {
   final savings = monthly == null || monthly.rawPrice <= 0 || p.rawPrice <= 0
       ? 0
       : (100 * (1 - p.rawPrice / (monthly.rawPrice * months))).round();
-  return '${p.price} / $period${savings > 0 && savings < 100 ? ' · Save $savings%' : ''}';
+  final price = includePeriod ? '${p.price} / $period' : p.price;
+  return '$price${savings > 0 && savings < 100 ? ' · Save $savings%' : ''}';
 }
 
 /// Only the intersection can be offered. Restore also handles retired offers.
 Set<String> availableProducts(Object? catalogue, String platform) {
   if (catalogue is! Map || catalogue[platform] is! List) return {};
-  return vpnProducts.intersection(
+  return saleProducts.intersection(
     (catalogue[platform] as List).whereType<String>().toSet(),
   );
 }

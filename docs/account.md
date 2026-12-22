@@ -4,6 +4,12 @@
 
 The account interface is enabled by default on Android, iOS and macOS. Use `--dart-define=FORTIS_ACCOUNT=false` only for standalone test harnesses. Supply the trusted public issuer using FORTISWIRE_ISSUER_SPKI on Android and iOS and the existing Issuer.spki resource on macOS. A build without a trusted issuer can check UI behavior only.
 
+## Device first
+
+Choose **Set up this device** when available or start with **Try 3 days free**. Buy and manage the plan in **My VPN**. Linking a passkey is optional. [Sharing, recovery and device ownership](../README.md#use-another-device-without-signing-up) describes what to save before uninstalling.
+
+## Personal account or legacy setup
+
 1. Browse the public server directory. Choose **⚙ → My Account** in the top bar or press **Connect** and confirm the login prompt. Read the disclosure and continue. Open the account portal in the system browser. Approve only the code shown on your device within five minutes.
 2. Finish sign-in in the app. Use the same FortisNet account on every device. A VPN session is scoped to this service.
 3. New accounts start a 72-hour VPN trial at signup when offered. Check your expiry, purchase or restore access, or refresh your existing entitlement. Direct builds can open the account checkout.
@@ -41,13 +47,13 @@ The **This device** marker identifies a key bound to the current app session. It
 
 ## Payments
 
-Choose **My Account → View VPN payments**. Expand a purchase for the product, coverage, tax, conversion and transaction details available from the provider. Use **Show older payments** to load the next page. **Hide payments** clears the in-memory list. Sign-out clears it as well.
+Choose **My Account → Payments**. Expand a purchase for the product, coverage, tax, conversion and transaction details available from the provider. Use **Show older payments** to load the next page. Pull down for the latest receipts. Switching tabs keeps the loaded pages. Reopening My Account or signing out clears the in-memory list.
 
-The paired VPN session can only request VPN purchases. Use **Manage FortisNet account** to see other services in the signed-in portal. Payment history is loaded on demand and kept separate from the countdown to access expiry. A test grant can provide access without a purchase. The shared API and deployment requirements are in the account-page architecture guide.
+The paired VPN session can only request VPN purchases. Use **Manage FortisNet account** to see other services in the signed-in portal. Payment history loads automatically when you open Payments and kept separate from the countdown to access expiry. A test grant can provide access without a purchase. The shared API and deployment requirements are in the account-page architecture guide.
 
 ## Claim a voucher
 
-On direct builds sign in and open **My Account → Claim voucher**. Enter the code and choose **Redeem voucher**. Your access starts immediately or after existing VPN coverage. The receipt shows a week, calendar month or calendar year of service and the exact start and end dates. A zero total means nothing was charged when you redeemed the code. Open **View VPN payments** to see the receipt again.
+When available, open **My VPN → Subscriptions → Voucher** as a guest or **My Account → Subscriptions → Voucher** after linking. Enter the code and choose **Redeem voucher**. Your access starts immediately or after existing VPN coverage. The receipt shows a week, calendar month or calendar year of service and the exact start and end dates. A zero total means nothing was charged when you redeemed the code. Open **Payments** to see the receipt again.
 
 If the connection drops, retry the same code on the same account. A retry returns the existing receipt. A voucher does not cancel an existing store subscription. Check the renewal settings separately. Activate this device while disconnected before starting a new tunnel.
 

@@ -30,7 +30,9 @@ extension _Renewals on _AccountGateState {
         data.billing != 'scheduled' &&
         data.reminder(now) != null &&
         (canOfferStore(data) ||
-            (direct && !guest && data.webCheckout) ||
+            (direct &&
+                (!guest || data.supports('guestCheckout')) &&
+                data.webCheckout) ||
             voucherAvailable(data));
   }
 
@@ -43,7 +45,10 @@ extension _Renewals on _AccountGateState {
       if (!canRenewEarly(data)) return null;
       final label = data.free ? 'Free trial' : 'VPN access';
       final action =
-          canOfferStore(data) || (direct && !guest && data.webCheckout)
+          canOfferStore(data) ||
+              (direct &&
+                  (!guest || data.supports('guestCheckout')) &&
+                  data.webCheckout)
           ? 'View plans'
           : 'Use voucher';
       return '$label ends ${date(overlay, data.expires!)} · $action';
@@ -52,7 +57,11 @@ extension _Renewals on _AccountGateState {
     final monthly = canOfferStore(data)
         ? offers.where((p) => p.id.endsWith('.monthly')).firstOrNull
         : null;
-    final webMonth = direct && !guest && data.canSubscribe && data.webCheckout
+    final webMonth =
+        direct &&
+            (!guest || data.supports('guestCheckout')) &&
+            data.canSubscribe &&
+            data.webCheckout
         ? data.webTerms.where((p) => p.months == 1).firstOrNull
         : null;
     final action = purchasesEnabled && webMonth != null
@@ -61,7 +70,10 @@ extension _Renewals on _AccountGateState {
         ? 'Subscribe for ${monthly.price} / month'
         : purchasesEnabled &&
               data.canSubscribe &&
-              (canOfferStore(data) || (direct && !guest && data.webCheckout))
+              (canOfferStore(data) ||
+                  (direct &&
+                      (!guest || data.supports('guestCheckout')) &&
+                      data.webCheckout))
         ? 'View plans'
         : 'My Account';
     return '${ended.label}$when · $action';
@@ -134,6 +146,10 @@ extension _RenewalDialog on _AccountGateState {
         !purchasesEnabled ||
         overlay == null ||
         !data.canSubscribe) {
+      openAccount();
+      return;
+    }
+    if (direct && guest && data.supports('guestCheckout')) {
       openAccount();
       return;
     }

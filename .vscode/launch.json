@@ -5,11 +5,19 @@
       "name": "Fortis VPN (macOS)",
       "request": "launch",
       "type": "dart",
-      "deviceId": "macos",
+      "templateFor": "lib/main.dart",
       "cwd": "${workspaceFolder}",
       "program": "${workspaceFolder}/lib/main.dart",
       "flutterMode": "debug",
-      "customTool": "${workspaceFolder}/tool/flutter-macos-debug",
+      "osx": {
+        "deviceId": "macos",
+        "customTool": "${workspaceFolder}/tool/flutter-macos-debug",
+        "toolArgs": [
+          "--dart-define=FORTIS_ACCOUNT=true",
+          "--dart-define=FORTIS_DIRECT_DISTRIBUTION=true",
+          "--dart-define=FORTIS_PAYMENTS=true"
+        ]
+      },
       "toolArgs": [
         "--dart-define=FORTIS_ACCOUNT=true"
       ]

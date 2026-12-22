@@ -86,7 +86,7 @@ class WebTerm {
         'amount': final String amount,
         'discountPercent': final int discount,
       }) {
-        if ({1, 6, 12}.contains(months) &&
+        if ({1, 3, 12}.contains(months) &&
             discount >= 0 &&
             discount < 100 &&
             RegExp(r'^[0-9]{1,10}\.[0-9]{2}$').hasMatch(amount) &&
@@ -98,8 +98,10 @@ class WebTerm {
     }
   }
 
+  String get priceLabel =>
+      '\$$amount USD${discount > 0 ? ' · Save $discount%' : ''}';
   String get label =>
-      '${months == 1 ? '1 month' : '$months months'} · \$$amount USD${discount > 0 ? ' · Save $discount%' : ''}';
+      '${months == 1 ? '1 month' : '$months months'} · $priceLabel';
 }
 
 class AccountPlan {
@@ -125,6 +127,11 @@ class AccountPlan {
       pushChannels = List<String>.from(data['pushChannels'] ?? const []),
       pushChannel = data['pushChannel'] as String?,
       storeProducts = data['storeProducts'],
+      sharedDevices = List<String>.from(data['sharedDevices'] ?? const [])
+          .where((id) => RegExp(r'^[a-f0-9]{64}$').hasMatch(id))
+          .toList(),
+      bitcoinOrigin = data['bitcoinOrigin'] as String?,
+      bitcoinUsd = data['bitcoinUsd'] as String?,
       webTerms = WebTerm.parse(data['vpnPlans']).toList(),
       webCheckout = data['webCheckout'] == true,
       london = data['londonTest'] == true,
@@ -189,6 +196,9 @@ class AccountPlan {
   final List<String> pushChannels;
   final String? pushChannel;
   final Object? storeProducts;
+  bool get shared => access['shared'] == true;
+  final List<String> sharedDevices;
+  final String? bitcoinOrigin, bitcoinUsd;
   final bool webCheckout;
   final List<WebTerm> webTerms;
   bool get free => trial == 'active' || trial == 'setup';

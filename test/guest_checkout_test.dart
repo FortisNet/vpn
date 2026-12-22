@@ -161,7 +161,7 @@ void main() {
         await t.pumpAndSettle();
         AccountGate.showAccount(t.element(find.text('Globe')));
         await t.pumpAndSettle();
-        final offer = find.textContaining('Monthly · £4');
+        final offer = find.text('Buy 1 month');
         if (!enabled) {
           expect(offer, findsNothing);
           expect(

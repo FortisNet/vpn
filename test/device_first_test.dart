@@ -161,7 +161,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Account and logs'));
       await tester.pumpAndSettle();
-      await tap('My Account');
+      await tap('My VPN');
       await tap('Create recovery code');
       await tap('Cancel');
       expect(api.confirmations, 0);
@@ -231,7 +231,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Account and logs'));
       await tester.pumpAndSettle();
-      await tap('My Account');
+      await tap('My VPN');
       await tap('Link or create FortisNet account');
       await tap('Review account link');
       expect(find.textContaining(LinkAccount.target), findsOneWidget);
@@ -244,7 +244,10 @@ void main() {
       await tap('Review account link');
       await tap('Link device');
       expect(api.redeems, 1);
-      expect(find.text('Devices · 2 / 3'), findsOneWidget);
+      await tap('Devices');
+      expect(find.textContaining('Devices ·'), findsNothing);
+      expect(find.textContaining('Device limit reached'), findsNothing);
+      expect(find.text('Laptop'), findsOneWidget);
       expect(find.textContaining('Device linked.'), findsOneWidget);
       expect(find.text('Delete device profile'), findsNothing);
     },
@@ -344,11 +347,13 @@ void main() {
 
       await tester.tap(find.byTooltip('Account and logs'));
       await tester.pumpAndSettle();
-      await tap('My Account');
+      await tap('My VPN');
       await tap('Trial timeline');
       expect(find.text('First verified connection'), findsOneWidget);
+      await tap('Devices');
       await tap('Advanced · Registration details');
       expect(find.textContaining('Local test'), findsOneWidget);
+      await tap('Subscriptions');
       await tap('Purchases and recovery');
       expect(find.text('Link or create FortisNet account'), findsOneWidget);
       expect(find.text('Manage FortisNet account'), findsNothing);

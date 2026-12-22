@@ -4,8 +4,16 @@
 set -eu
 umask 077
 tier=${FORTIS_ENV:-tester}
-case "$tier" in tester) payments=false; tester=true;; review) payments=true; tester=false;; *) echo "Only isolated tester and review builds are enabled" >&2; exit 2;; esac
-echo "Shared app ID: installing over Fortis VPN may replace it and reuse data. Use a dedicated test device." >&2
+case "$tier" in
+  tester) payments=false; tester=true ;;
+  review|production) payments=true; tester=false ;;
+  *) echo "Expected tester, review or production" >&2; exit 2 ;;
+esac
+if test "$tier" = production; then
+  echo "Production endpoints selected. Keep unsigned artifacts private until release qualification." >&2
+else
+  echo "Shared app ID: installing over Fortis VPN may replace it and reuse data. Use a dedicated test device." >&2
+fi
 test "$#" = 3 || { echo "usage: $0 check|apk|ios|appbundle public-ca.pem expected-sha256" >&2; exit 2; }
 case "$1" in check|apk|ios|appbundle) ;; *) exit 2;; esac
 tmp=$(mktemp -d)
@@ -21,7 +29,7 @@ openssl verify -CAfile "$2" "$2"
 openssl x509 -in "$2" -checkend 604800 -noout
 pin=$(openssl base64 -A -in "$tmp/ca.der")
 probe=$(python3 -c 'import ipaddress,sys; print(ipaddress.IPv4Address(sys.argv[1]))' "${FORTIS_TRIAL_ACCOUNT_IP:?Set the fleet account IPv4 address}")
-cat >"$tmp/tester.json" <<JSON
+cat >"$tmp/consumer.json" <<JSON
 {"FORTIS_TESTER":$tester,"FORTIS_TRIAL_ACCOUNT_IP":"$probe","FORTIS_ACCOUNT":true,"FORTIS_DIRECT_PRODUCT":true,"FORTIS_GATEWAY_CA":"$pin","FORTIS_HYBRID_IDENTITY":true,"FORTIS_ADAPTIVE_SESSION":true,"FORTIS_PAYMENTS":$payments}
 JSON
 test "$1" != check || exit 0
@@ -37,7 +45,9 @@ rsync -a --exclude=.gradle --exclude=build --exclude=Pods --exclude=.symlinks --
   lib android ios native tool pubspec.yaml pubspec.lock "$out/"
 for dir in assets fonts; do if test -d "$dir"; then cp -R "$dir" "$out/"; fi; done
 if test "$1" != ios && test -d build/android-wire/openssl-3.5.10; then cp -R build/android-wire/openssl-3.5.10 "$out/build/android-wire/"; fi
-python3 -B tool/consumer-sources.py "$out" "$tier"
+if test "$tier" != production; then
+  python3 -B tool/consumer-sources.py "$out" "$tier"
+fi
 cd "$out"
 flutter --no-version-check pub get --offline
 target=$1
@@ -46,7 +56,7 @@ case "$1" in
   appbundle) set -- appbundle --target-platform android-arm64 ;;
   ios) sh tool/build-ios-wire.sh; set -- ios --no-codesign ;;
 esac
-flutter --no-version-check build "$@" --release --no-pub --dart-define-from-file="$tmp/tester.json"
+flutter --no-version-check build "$@" --release --no-pub --dart-define-from-file="$tmp/consumer.json"
 case "$target" in
   apk) artifact=build/app/outputs/flutter-apk/app-release.apk;;
   appbundle) artifact=build/app/outputs/bundle/release/app-release.aab;;

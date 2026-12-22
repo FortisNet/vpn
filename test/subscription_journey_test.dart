@@ -50,11 +50,7 @@ class JourneyApi extends AccountClient {
       },
       'webCheckout': true,
       'vpnPlans': [
-        for (final term in [
-          (1, '2.99', 0),
-          (6, '16.15', 10),
-          (12, '28.70', 20),
-        ])
+        for (final term in [(1, '2.99', 0), (3, '8.07', 10), (12, '28.70', 20)])
           {
             'months': term.$1,
             'amount': term.$2,
@@ -75,6 +71,61 @@ class JourneyApi extends AccountClient {
 }
 
 void main() {
+  for (final months in [1, 3, 12]) {
+    testWidgets('subscription bar selects the $months month web offer', (
+      t,
+    ) async {
+      t.view.physicalSize = Size(months == 3 ? 1250 : 350, 720);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'signed',
+      });
+      Uri? opened;
+      await t.pumpWidget(
+        AccountGate(
+          client: JourneyApi(),
+          directDistribution: true,
+          enablePurchases: true,
+          openExternal: (uri) async {
+            opened = uri;
+            return true;
+          },
+          child: const Text('Tunnel'),
+        ),
+      );
+      await t.pumpAndSettle();
+      AccountGate.showAccount(t.element(find.text('Tunnel')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Test build'), findsNothing);
+      expect(find.text(r'$2.99 USD'), findsOneWidget);
+      expect(find.text(r'$8.07 USD · Save 10%'), findsOneWidget);
+      expect(find.text(r'$28.70 USD · Save 20%'), findsOneWidget);
+      for (final label in [
+        'Buy 1 month',
+        'Buy 3 months',
+        'Buy 12 months',
+        'Voucher',
+      ]) {
+        expect(find.text(label).hitTestable(), findsOneWidget);
+      }
+      final buy = find.text(months == 1 ? 'Buy 1 month' : 'Buy $months months');
+      final position = t.getCenter(buy);
+      await t.drag(find.byType(RefreshIndicator), const Offset(0, -200));
+      await t.pumpAndSettle();
+      expect(t.getCenter(buy), position);
+      expect(opened, isNull);
+      await t.tap(buy);
+      await t.pumpAndSettle();
+      expect(opened?.fragment, 'checkout=vpn.${'a' * 43}&months=$months');
+      expect(opened?.query, isEmpty);
+      await t.tap(find.text('Payments'));
+      await t.pumpAndSettle();
+      expect(find.text('Voucher'), findsNothing);
+      expect(buy, findsNothing);
+    });
+  }
+
   testWidgets(
     'N39 activation stall explains clock and retries without reconfirming',
     (t) async {
@@ -126,14 +177,18 @@ void main() {
     await t.pumpAndSettle();
     AccountGate.showAccount(t.element(find.text('Tunnel')));
     await t.pumpAndSettle();
-    expect(find.textContaining('New purchases are disabled'), findsOneWidget);
+    expect(find.textContaining('Test build'), findsNothing);
     for (final label in [
-      'Claim voucher',
+      'Voucher',
+      'Buy 3 months',
       'Manage FortisNet account',
       'Check payment status',
     ]) {
       expect(find.text(label), findsNothing);
     }
+    await t.tap(find.text('Settings'));
+    await t.pumpAndSettle();
+    expect(find.text('Manage FortisNet account'), findsNothing);
   });
   for (final restricted in [false, true]) {
     testWidgets('N31 signed in offline, known restriction=$restricted', (
@@ -248,7 +303,7 @@ void main() {
         await t.tap(find.text('Connect London'));
         await t.pumpAndSettle();
         expect(find.text(r'1 month · $2.99 USD'), findsOneWidget);
-        expect(find.text(r'6 months · $16.15 USD · Save 10%'), findsOneWidget);
+        expect(find.text(r'3 months · $8.07 USD · Save 10%'), findsOneWidget);
         expect(find.text(r'12 months · $28.70 USD · Save 20%'), findsOneWidget);
         final buy = find.text('View plans on FortisNet');
         await t.ensureVisible(buy);
