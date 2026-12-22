@@ -208,7 +208,14 @@ extension _RenewalDialog on _AccountGateState {
                         : 'Choose how to continue using Fortis VPN.',
                   ),
                   const SizedBox(height: 12),
-                  if (web) ...[
+                  if (web && inlinePlans(data)) ...[
+                    for (final term in data.webTerms)
+                      planButton(term, () => select(term)),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Review and confirm your selected plan at account.fortisnet.io.',
+                    ),
+                  ] else if (web) ...[
                     for (final term in data.webTerms)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
@@ -318,7 +325,9 @@ extension _RenewalDialog on _AccountGateState {
     // Keep the explicit connection request alive while checkout is in progress.
     // Existing account handling resumes it only after verified coverage returns.
     openAccount(reload: false);
-    if (choice == _RenewChoice.web && web) {
+    if (choice is WebTerm && web) {
+      await selectPlan(data, choice, session);
+    } else if (choice == _RenewChoice.web && web) {
       if (data.supports('hostedCheckout') && hasWebOffers(data)) {
         await chooseSubscription(overlay, data);
       } else {

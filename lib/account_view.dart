@@ -900,7 +900,15 @@ extension _View on _AccountGateState {
         );
       },
     );
-    if (!mounted || selected == null || session != api.session || busy) return;
+    if (selected != null) await selectPlan(data, selected, session);
+  }
+
+  Future<void> selectPlan(
+    AccountPlan data,
+    Object selected,
+    String? session,
+  ) async {
+    if (!mounted || session != api.session || busy) return;
     await run(() async {
       final current = plan;
       if (current == null ||
@@ -929,6 +937,38 @@ extension _View on _AccountGateState {
     });
   }
 
+  bool inlinePlans(AccountPlan data) =>
+      data.supports('hostedCheckout') &&
+      hasWebOffers(data) &&
+      mayOfferPlans(data);
+
+  Widget planButton(WebTerm term, VoidCallback onSelected) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: SizedBox(
+      width: double.infinity,
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 58),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        onPressed: busy || stale || recoveryWarning != null ? null : onSelected,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              term.months == 1 ? 'Buy 1 month' : 'Buy ${term.months} months',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            Text(term.priceLabel, textAlign: TextAlign.center),
+          ],
+        ),
+      ),
+    ),
+  );
+
   Widget subscriptionBar(BuildContext context, AccountPlan data) {
     final disabled = busy || stale || recoveryWarning != null;
     Widget actionButton(IconData icon, String label, VoidCallback action) =>
@@ -945,7 +985,9 @@ extension _View on _AccountGateState {
           label: Text(label),
         );
     final buttons = <Widget>[
-      if (mayOfferPlans(data) && (hasWebOffers(data) || canOfferStore(data)))
+      if (!inlinePlans(data) &&
+          mayOfferPlans(data) &&
+          (hasWebOffers(data) || canOfferStore(data)))
         actionButton(
           Icons.shopping_bag_outlined,
           'Buy',
@@ -995,6 +1037,14 @@ extension _View on _AccountGateState {
 
   List<Widget> subscription(BuildContext context, AccountPlan data) => [
     summary(context, data),
+    if (inlinePlans(data)) ...[
+      for (final term in data.webTerms)
+        planButton(term, () => selectPlan(data, term, api.session)),
+      const SizedBox(height: 8),
+      const Text(
+        'Review and confirm your selected plan at account.fortisnet.io.',
+      ),
+    ],
     if (data.paymentNotice case final notice?)
       Semantics(liveRegion: true, child: Text(notice)),
     if (guest && direct && purchasesEnabled && data.supports('guestManageCard'))

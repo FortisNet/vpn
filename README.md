@@ -69,7 +69,7 @@ Press **Quick Connect**. If your credential has expired, the app checks your cov
 
 ### Buying from the app
 
-Go to **My Account → Subscriptions**. The macOS debug app uses web checkout by default. Even before sign-in, **Buy** previews current prices from the public VPN offer. Sign in or register a device to purchase. Choose **Buy** to compare available periods, totals and discounts. **Voucher** is beside it when enabled. A device profile offers **Sign in** to link an account. A linked account offers **Log out** with confirmation. On a narrow phone the buttons wrap into two rows. Direct checkout marks the selected offer in the portal for review. Choosing a web plan does not authorize payment.
+Go to **My Account → Subscriptions**. The macOS debug app uses web checkout by default. Even before sign-in, **Buy** previews current prices from the public VPN offer. Sign in or register a device to purchase. With a registered device or signed-in account, tap **Buy 1 month**, **Buy 3 months** or **Buy 12 months** directly in Subscriptions or the expiry dialog. Each button shows the current total and any discount. The browser opens account.fortisnet.io with that plan already selected for confirmation. **Voucher** stays in the bottom bar when enabled. A device profile offers **Sign in** to link an account. A linked account offers **Log out** with confirmation. Choosing a web plan does not authorize payment.
 
 After access ends, tap the main subscription button or the expiry message to see your options. The message distinguishes a free trial from a subscription and shows the end date when available. Choose a store offer, open the account portal on supported direct builds, or use **Use voucher** when enabled. Opening the dialog never charges you.
 
