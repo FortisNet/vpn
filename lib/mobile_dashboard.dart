@@ -110,7 +110,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   RegisteredNode? explicitChoice;
   String query = '';
   bool searching = false;
-  final collapsed = <String>{};
+  final expanded = <String>{};
+  final statsRefresh = CountryStatsRefresh();
   final _city = CityScroll();
   TabletVpn? get vpn => widget.tablet ?? widget.phone;
 
@@ -153,11 +154,24 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     if (!AccountGate.allowConnection(
       context,
       preferred: exact?.ip,
+      profileMissing: profileMissing && vpn?.active == false,
       freeStart: freeStart,
       resume: vpn?.active == true
           ? null
           : () async {
               if (loading) await inFlight;
+              if (mounted && foreground && profileMissing) {
+                await refresh(background: true);
+                if (profileMissing) {
+                  if (mounted) {
+                    setState(
+                      () => note =
+                          'Could not restore access. Retry from My Account.',
+                    );
+                  }
+                  return;
+                }
+              }
               if (mounted && foreground && vpn?.active == false) {
                 connectCountry(country, exact);
               }
@@ -213,7 +227,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       setState(
         () => note = exact != null
             ? 'This server is no longer available.'
-            : 'No current CPU samples for $country. Select a server directly.',
+            : 'No available gateway in $country. Refresh and retry.',
       );
       return;
     }
@@ -229,6 +243,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     }
   }
 
+  bool profileMissing = false;
   String? checkingSwitch;
   Future<void>? inFlight;
   bool loading = false, fresh = false;
@@ -279,6 +294,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     } else {
       epoch++;
       expiry?.cancel();
+      statsRefresh.cancel();
       setState(() {
         clientIp = null;
         checkingSwitch = null;
@@ -290,6 +306,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    statsRefresh.cancel();
     warmup.cancel();
     polling?.cancel();
     expiry?.cancel();
@@ -304,6 +321,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
 
   Future<void> fetchView(bool background, String? country) async {
     final request = ++epoch;
+    statsRefresh.cancel();
     setState(() {
       recheck = false;
       loading = true;
@@ -335,7 +353,18 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         }
       });
       received = true;
+      profileMissing = result.profileUnavailable;
       servers = result.nodes;
+      expanded.retainAll(servers.map((s) => s.country));
+      statsRefresh.schedule(servers, expanded, (country) {
+        if (mounted &&
+            foreground &&
+            vpn?.active != true &&
+            vpn?.busy != true &&
+            !loading) {
+          unawaited(refresh(background: true, country: country));
+        }
+      });
       selected =
           servers.where((s) => s.ip == vpn?.gateway).firstOrNull?.id ??
           servers.where((s) => s.id == selected).firstOrNull?.id ??
@@ -398,6 +427,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   // Avoid inventing coordinates for locations the directory does not geocode.
   @override
   Widget build(BuildContext context) {
+    final primary = AccountGate.primaryAction(context);
     final points = servers.map(directoryMarker).whereType<VpnNode>().toList();
     if (widget.tablet case final vpn?) {
       final best =
@@ -408,11 +438,15 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         quick:
             vpn.busy ||
                 vpn.active ||
-                best == null ||
-                loading ||
-                (!fresh && !recheck)
+                (primary == null &&
+                    !profileMissing &&
+                    (best == null || loading || (!fresh && !recheck)))
             ? null
-            : () => connectCountry(best.country, null, free),
+            : () => connectCountry(
+                best?.country ?? servers.firstOrNull?.country ?? '',
+                null,
+                free,
+              ),
         connectCountry: connectCountry,
         canCheck:
             checkingSwitch == null && (loading ? vpn.active : fresh || recheck),
@@ -425,6 +459,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         clientIp: AccountGate.hideIp(context) ? null : clientIp,
         note: loading && servers.isEmpty ? 'Fetching servers…' : note,
         fresh: fresh,
+        expanded: expanded,
         expandCountry: (c) => unawaited(refresh(background: true, country: c)),
         refresh: loading ? null : refresh,
       );
@@ -466,16 +501,20 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 ? null
                 : phone.active
                 ? phone.disconnect
-                : choice == null || loading || (!fresh && !recheck)
+                : primary == null &&
+                      !profileMissing &&
+                      (choice == null || loading || (!fresh && !recheck))
                 ? null
                 : () => connectCountry(
-                    choice.country,
+                    choice?.country ?? servers.firstOrNull?.country ?? '',
                     explicitChoice,
                     period != null,
                   ),
             child: Text(
               phone.active
                   ? strings.disconnect
+                  : primary != null
+                  ? strings.localize(primary)
                   : period != null
                   ? strings.tryFree(period)
                   : explicitChoice == null
@@ -519,17 +558,23 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         SizedBox(
           height: (MediaQuery.sizeOf(context).height * .30).clamp(180, 320),
           child: StatisticsPanel(
+            gateway: phone?.active == true ? phone?.gateway : null,
             globe: NetworkGlobe(
               nodes: points,
               selected: focus,
-              onSelect: (p) => setState(() {
-                searching = false;
-                query = '';
-                collapsed.remove(p.country);
-                selected = p.id;
-                explicitChoice = servers.where((s) => s.id == p.id).firstOrNull;
-                if (!consumer || phone == null) _city.reveal(p.id);
-              }),
+              onSelect: (p) {
+                unawaited(refresh(background: true, country: p.country));
+                setState(() {
+                  searching = false;
+                  query = '';
+                  expanded.add(p.country);
+                  selected = p.id;
+                  explicitChoice = servers
+                      .where((s) => s.id == p.id)
+                      .firstOrNull;
+                  if (!consumer || phone == null) _city.reveal(p.id);
+                });
+              },
             ),
           ),
         ),
@@ -572,12 +617,12 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             name: group.key,
             nodes: servers.where((s) => s.country == group.key).toList(),
             fresh: fresh,
-            expanded: !collapsed.contains(group.key),
+            expanded: expanded.contains(group.key),
             onToggle: () {
               setState(() {
-                if (!collapsed.add(group.key)) collapsed.remove(group.key);
+                if (!expanded.add(group.key)) expanded.remove(group.key);
               });
-              if (!collapsed.contains(group.key)) {
+              if (expanded.contains(group.key)) {
                 unawaited(refresh(background: true, country: group.key));
               }
             },
@@ -590,7 +635,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 ? () => connectCountry(group.key)
                 : null,
           ),
-          if (!collapsed.contains(group.key))
+          if (expanded.contains(group.key))
             for (final s in group.value)
               CountryNodeRow(
                 key: _city.keyFor(s.id),

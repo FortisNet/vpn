@@ -2,6 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:fortis_vpn/account.dart';
+
+import 'account_devices_test.dart' show DeviceApi;
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/Service/client_history.dart';
 import 'package:fortis_vpn/Service/network_statistics.dart';
@@ -30,6 +37,23 @@ String report({int checks = 2, String period = '1d'}) => jsonEncode({
       },
   },
 });
+
+class MultipleDevices extends DeviceApi {
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    final result = await super.request(path, body);
+    if (path == 'vpn') {
+      result['devices'] = [
+        {'digest': 'b' * 64, 'label': 'Other device', 'thisDevice': false},
+        ...result['devices'] as List,
+      ];
+    }
+    return result;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -133,6 +157,138 @@ void main() {
     );
   });
 
+  testWidgets(
+    'My Client follows the current account binding and drops it on revocation',
+    (t) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'vpnonly',
+      });
+      final api = MultipleDevices();
+      await t.pumpWidget(
+        AccountGate(
+          client: api,
+          child: StatisticsPanel(history: store, globe: const Text('Map')),
+        ),
+      );
+      await t.pumpAndSettle();
+      final reads = api.reads;
+      await t.tap(find.text('My Client'));
+      await t.pumpAndSettle();
+      expect(find.text('aaaaaaaa…aaaaaaaa'), findsOneWidget);
+      expect(find.text('bbbbbbbb…bbbbbbbb'), findsNothing);
+      expect(api.reads, reads);
+      api.revoked = true;
+      await t.pump(const Duration(minutes: 2));
+      await t.pumpAndSettle();
+      expect(api.reads, greaterThan(reads));
+      expect(find.text('aaaaaaaa…aaaaaaaa'), findsNothing);
+      expect(find.text('bbbbbbbb…bbbbbbbb'), findsNothing);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final scenario in ['match', 'different', 'unavailable', 'invalid']) {
+    testWidgets('My Client identity $scenario, independent of usage history', (
+      t,
+    ) async {
+      await t.runAsync(() => store.setEnabled(false));
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      final bytes = [
+        ...base64Decode('MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE'),
+        ...List.filled(64, 1),
+      ];
+      final publicKey = base64Encode(bytes);
+      final fingerprint = sha256.convert(bytes).toString();
+      final registered = scenario == 'different' ? 'a' * 64 : fingerprint;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return switch (scenario) {
+          'unavailable' => null,
+          'invalid' => 'unexpected-secret',
+          _ => publicKey,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+        if (c.method == 'Clipboard.setData') copied = c.arguments['text'];
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(316, 740);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ClientProfile(
+              details: (
+                deviceId: registered,
+                label: 'My phone',
+                guest: true,
+                registered: DateTime.utc(2026),
+                accessEnd: null,
+                leaseEnd: null,
+                credentialEnd: null,
+                stale: false,
+                revision: 0,
+              ),
+              child: StatisticsPanel(
+                history: store,
+                globe: const Text('Map'),
+                gateway: '192.0.2.42',
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('My Client'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('History is off'), findsOneWidget);
+      expect(find.text('192.0.2.42'), findsOneWidget);
+      expect(find.text(registered), findsNothing);
+      expect(calls, isEmpty);
+      await t.tap(find.bySemanticsLabel('Copy device ID'));
+      await t.pumpAndSettle();
+      expect(copied, registered);
+      await t.tap(find.text('Identity and public key'));
+      await t.pumpAndSettle();
+      expect(calls, ['devicePublicKey']);
+      expect(find.text(registered), findsOneWidget);
+      expect(find.text('unexpected-secret'), findsNothing);
+      if (scenario == 'match' || scenario == 'different') {
+        expect(find.text(publicKey), findsOneWidget);
+        expect(
+          find.textContaining(
+            scenario == 'match' ? 'Public key matches' : 'local key differs',
+          ),
+          findsOneWidget,
+        );
+        final copy = find.bySemanticsLabel(
+          'Copy P-256 public key · Base64 SPKI',
+        );
+        await Scrollable.ensureVisible(t.element(copy), alignment: .5);
+        await t.pumpAndSettle();
+        await t.tap(copy);
+        await t.pumpAndSettle();
+        expect(copied, publicKey);
+      } else {
+        expect(find.textContaining('Public key unavailable'), findsOneWidget);
+      }
+      await t.tap(find.text('The Globe'));
+      await t.pumpAndSettle();
+      expect(find.text(publicKey), findsNothing);
+      expect(store.entries, isEmpty);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('slow earlier request cannot replace a newer time range', (
     t,
   ) async {
@@ -212,7 +368,7 @@ void main() {
     await t.pump(const Duration(minutes: 15));
     await t.pumpAndSettle();
     expect(calls, 3);
-    await t.tap(find.text('My Client Statistics'));
+    await t.tap(find.text('My Client'));
     await t.pumpAndSettle();
     expect(find.textContaining('No samples yet'), findsOneWidget);
     await t.pump(const Duration(minutes: 16));

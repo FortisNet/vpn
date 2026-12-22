@@ -1,6 +1,29 @@
 import 'package:in_app_purchase/in_app_purchase.dart';
 
-const vpnProducts = {'io.fortisnet.vpn.monthly', 'io.fortisnet.vpn.yearly'};
+const vpnProducts = {
+  'io.fortisnet.vpn.monthly',
+  'io.fortisnet.vpn.semiannual',
+  'io.fortisnet.vpn.yearly',
+};
+
+int storeMonths(ProductDetails p) => switch (p.id) {
+  'io.fortisnet.vpn.monthly' => 1,
+  'io.fortisnet.vpn.semiannual' => 6,
+  'io.fortisnet.vpn.yearly' => 12,
+  _ => throw ArgumentError('Unknown VPN plan'),
+};
+
+String storePrice(ProductDetails p, List<ProductDetails> offers) {
+  final months = storeMonths(p);
+  final period = months == 1 ? 'month' : '$months months';
+  final monthly = offers
+      .where((m) => storeMonths(m) == 1 && m.currencyCode == p.currencyCode)
+      .firstOrNull;
+  final savings = monthly == null || monthly.rawPrice <= 0 || p.rawPrice <= 0
+      ? 0
+      : (100 * (1 - p.rawPrice / (monthly.rawPrice * months))).round();
+  return '${p.price} / $period${savings > 0 && savings < 100 ? ' · Save $savings%' : ''}';
+}
 
 /// Only the intersection can be offered. Restore also handles retired offers.
 Set<String> availableProducts(Object? catalogue, String platform) {

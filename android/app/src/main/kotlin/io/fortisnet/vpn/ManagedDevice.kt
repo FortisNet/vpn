@@ -95,6 +95,11 @@ internal class ManagedDevice(private val context: Context) {
         return RenewalPolicy.next(current.expires - System.currentTimeMillis() / 1000)
     }
 
+    // Read only the existing public certificate, without creating a signing key.
+    fun devicePublicKey(): String? = synchronized(lock) {
+        store.getCertificate(SIGN)?.publicKey?.encoded?.let { Base64.getEncoder().encodeToString(it) }
+    }
+
     private fun pair() = KeyPair(store.getCertificate(SIGN).publicKey,
         (store.getKey(SIGN, null) as PrivateKey).also { check(it.encoded == null) })
 

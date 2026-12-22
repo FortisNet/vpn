@@ -18,6 +18,27 @@ PurchaseDetails item(
 )..pendingCompletePurchase = true;
 
 void main() {
+  test('savings use the actual store prices in one currency', () {
+    ProductDetails plan(String id, double amount, [String currency = 'USD']) =>
+        ProductDetails(
+          id: 'io.fortisnet.vpn.$id',
+          title: id,
+          description: id,
+          price: amount.toStringAsFixed(2),
+          rawPrice: amount,
+          currencyCode: currency,
+        );
+    final offers = [
+      plan('monthly', 2.99),
+      plan('semiannual', 16.15),
+      plan('yearly', 28.70),
+    ];
+    expect(storePrice(offers.first, offers), '2.99 / month');
+    expect(storePrice(offers[1], offers), '16.15 / 6 months · Save 10%');
+    expect(storePrice(offers.last, offers), '28.70 / 12 months · Save 20%');
+    expect(storePrice(plan('yearly', 23, 'EUR'), offers), '23.00 / 12 months');
+    expect(storePrice(offers.last, [offers.last]), '28.70 / 12 months');
+  });
   test(
     'another owner is retried only after explicit restore or account change',
     () async {

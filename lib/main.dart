@@ -132,8 +132,6 @@ class _VpnDashboardState extends State<VpnDashboard> {
       setState(() {
         _nodes = nodes;
         _selected = _fastest();
-        final firstCountry = _selected?.countryCode;
-        if (firstCountry != null) _expanded.add(firstCountry);
         _loading = false;
       });
     } catch (_) {

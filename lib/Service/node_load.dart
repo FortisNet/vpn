@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'vpn_service.dart';
 import 'directory.dart';
 import 'preview_vpn_service.dart';
@@ -70,15 +72,21 @@ RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, [String? country]) {
         (n) =>
             (country == null || n.country == country) &&
             n.vpnReady &&
+            !n.saved &&
             n.age < n.lifetime,
       )
       .toList();
   // A sole endpoint needs no load comparison. Unknown is never treated as zero.
   if (ready.length == 1) return ready.single;
-  final candidates = ready.where(_measured).toList()
+  final measured = ready.where(_measured).toList();
+  // A missing CPU sample cannot disqualify a current, authorized heartbeat.
+  final candidates = (measured.isEmpty ? ready : measured)
     ..sort((a, b) {
       if (a.sustainedLoad != b.sustainedLoad) return a.sustainedLoad ? 1 : -1;
-      final cost = a.selectionCost.compareTo(b.selectionCost);
+      int costOf(RegisteredNode n) => measured.isNotEmpty
+          ? n.selectionCost
+          : n.gatewayCost ?? (10000 - (n.availableSlots ?? 0));
+      final cost = costOf(a).compareTo(costOf(b));
       if (cost != 0) return cost;
       final age = a.age.compareTo(b.age);
       if (age != 0) return age;
@@ -176,4 +184,37 @@ DirectorySnapshot mergeScope(
     profileUnavailable: result.profileUnavailable,
     pending: result.pending,
   );
+}
+
+/// Keep short-lived CPU readings fresh while browsing. A closed list, offline
+/// snapshot or failed fetch never schedules a polling loop.
+class CountryStatsRefresh {
+  Timer? _timer;
+
+  void cancel() => _timer?.cancel();
+
+  void schedule(
+    List<RegisteredNode> nodes,
+    Set<String> expanded,
+    void Function(String?) refresh,
+  ) {
+    cancel();
+    final live = nodes.where(
+      (n) =>
+          expanded.contains(n.country) && !n.saved && n.availableSlots != null,
+    );
+    if (live.isEmpty) return;
+    // Allow network time before the earliest heartbeat expires. Bound retries
+    // when the directory keeps serving an old heartbeat.
+    final delay = live.fold<int>(
+      15,
+      (seconds, n) => (n.lifetime - n.age - 2).clamp(5, seconds),
+    );
+    _timer = Timer(Duration(seconds: delay), () {
+      if (expanded.isEmpty) return;
+      // A scoped response marks other groups as saved. Use one snapshot
+      // when comparing multiple countries rather than alternating them.
+      refresh(expanded.length == 1 ? expanded.single : null);
+    });
+  }
 }

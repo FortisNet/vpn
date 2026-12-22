@@ -81,13 +81,16 @@ void main() {
         home: DiscoveryDashboard(
           tunnel: DisconnectedTunnel(),
           fetch: () async {
-            if (++calls == 1) return read([node]);
-            if (calls == 2) throw DirectoryRestricted();
+            if (++calls <= 2) return read([node]);
+            if (calls == 3) throw DirectoryRestricted();
             throw const FormatException();
           },
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    expect(find.text('138.68.172.190'), findsNothing);
+    await tester.tap(find.byTooltip('Expand United Kingdom'));
     await tester.pumpAndSettle();
     expect(find.text('138.68.172.190'), findsOneWidget);
     expect(find.text('198.51.100.9'), findsOneWidget);

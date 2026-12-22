@@ -202,3 +202,20 @@ These changes are subsequent to the candidate identified in the fifth brief. Rev
 - N39 keeps the 72-hour clock anchored to confirmation. The existing activation notice and retry remain. No new first-run steps were added.
 
 Account tests passed 102/102 with synthetic accounts, including both historical classifications, reviewer separation, expiry, wrong owner and one-time recovery. Synthetic restore and repeated migration passed. Flutter passed 196 with five skipped and zero failures. The explicit tester banner widget case also passed with FORTIS_TESTER enabled. No live support request, real approval delivery or installed device was tested.
+
+## Automatic access and renewal — local qualification
+
+These results cover separate layers. The tests ran with outbound traffic blocked on the host and disposable Linux peers on an internal Docker network. No production account, provider or Mac VPN configuration was used.
+
+| Scope | Passed | Skipped | Failed | Evidence |
+|---|---:|---:|---:|---|
+| Flutter suite with local preview, release and codec libraries | 216 | 2 | 0 | Dashboard, guest checkout, trial setup, vouchers, device recovery, cancellation, ranking and FFI. The two control-socket tests ran separately below. |
+| Direct-profile credential suite with a fixture CA | 9 | 0 | 0 | Fake native storage and account responses. Covers idle refresh, live ownership, lost key, unreadable credential, capped expiry, replacement race, expired token, revocation and retry after failure. |
+| Account service with PostgreSQL and Flutter loopback | 108 | 0 | 0 | Isolated provider fixtures. Flutter read account responses for a seeded trial, expiry, pending checkout, payment, renewal and refund. |
+| Private Linux link suite | 12 | 0 | 0 | Includes the two control-socket tests skipped above. Native encrypted DNS, private TCP, disconnect, route checks, mismatched pin and peer loss cleanup. Most tests overlap the Flutter suite. |
+
+Flutter analysis reported no issues. The separate FortisWire admission check passed encrypted IPv4 with disposable credentials. The default Linux builder lacked OpenSSL headers, so the current workers were built offline with the local `fw-lab-cross:local` image and passed to `vpn/point/linux-test.sh` with `FW_FLUTTER_TEST=1`. The temporary network was removed.
+
+[Dashboard scenarios](../test/automatic_access_test.dart) simulate a guest choosing a store plan, receiving a pending event, verification, repair and the requested gateway connection. Closing the drawer or cancelling at the store prevented a late purchase event from starting a tunnel. These scenarios use a fake store, account and tunnel. [Direct renewal](../test/idle_renewal_test.dart) uses the separate test command in the [navigation guide](app-navigation.md#device-profile-and-renewal-shortcuts).
+
+Still unproven together on physical devices: platform identity and consent, actual store checkout and provider reconciliation, native credential installation, a verified public internet exit, real elapsed trial and subscription deadlines, and recovery after app suspension or device loss. The local results are not release authorization.

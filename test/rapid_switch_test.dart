@@ -51,7 +51,7 @@ void main() {
                     );
                     final atlas = ServerAtlas(
                       fetch: () async =>
-                          ++requests == 2 ? response.future : listing,
+                          ++requests == 3 ? response.future : listing,
                       tablet: tablet ? vpn : null,
                       phone: tablet ? null : vpn,
                       devicePanel: const SizedBox(),
@@ -63,10 +63,12 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
+          await t.tap(find.byTooltip('Expand United Kingdom'));
+          await t.pumpAndSettle();
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
           await t.pump();
-          expect(requests, 2);
+          expect(requests, 3);
           final button = find.text('Switch').last;
           await t.ensureVisible(button);
           await t.tap(button);
@@ -106,7 +108,7 @@ void main() {
           }
           await t.pumpAndSettle();
           expect(switches, outcome == 'ready' ? [second.ip] : isEmpty);
-          if (outcome == 'ready') expect(requests, 2);
+          if (outcome == 'ready') expect(requests, 3);
           await t.pumpWidget(const SizedBox.shrink());
         },
       );

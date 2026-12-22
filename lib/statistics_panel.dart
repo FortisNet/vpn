@@ -1,4 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart' show MethodChannel;
+
+import 'copyable_value.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -9,13 +17,15 @@ import 'Service/preview_vpn_service.dart' show previewLocations;
 import 'Service/client_history.dart';
 import 'palette.dart';
 
+part 'client_identity.dart';
+
 const _muted = TextStyle(color: Palette.secondary, fontSize: 12, height: 1.4);
 const _heading = TextStyle(
   fontWeight: FontWeight.bold,
   fontSize: 17,
   color: Palette.text,
 );
-const _tabs = ['The Globe', 'The network statistics', 'My Client Statistics'];
+const _tabs = ['The Globe', 'The network statistics', 'My Client'];
 
 class StatisticsPanel extends StatefulWidget {
   const StatisticsPanel({
@@ -24,8 +34,10 @@ class StatisticsPanel extends StatefulWidget {
     this.showTabs = true,
     this.fetch = fetchStatistics,
     this.history,
+    this.gateway,
   });
   final Widget globe;
+  final String? gateway;
   final bool showTabs;
   final Future<NetworkStatistics> Function(String) fetch;
   final ClientHistory? history;
@@ -113,6 +125,7 @@ class _StatisticsPanelState extends State<StatisticsPanel> {
               if (active == 1) _NetworkView(fetch: widget.fetch),
               if (active == 2)
                 ClientStatistics(
+                  gateway: widget.gateway,
                   history: widget.history ?? ClientHistory.shared,
                 ),
             ],
@@ -536,7 +549,8 @@ class HistorySetting extends StatelessWidget {
 }
 
 class ClientStatistics extends StatefulWidget {
-  const ClientStatistics({super.key, required this.history});
+  const ClientStatistics({super.key, required this.history, this.gateway});
+  final String? gateway;
   final ClientHistory history;
   @override
   State<ClientStatistics> createState() => _ClientStatisticsState();
@@ -573,10 +587,12 @@ class _ClientStatisticsState extends State<ClientStatistics> {
       return ListView(
         padding: const EdgeInsets.symmetric(vertical: 12),
         children: [
-          const Text('This device', style: _heading),
+          _ClientIdentity(gateway: widget.gateway),
+          const SizedBox(height: 16),
+          const Text('Usage history', style: _heading),
           const SizedBox(height: 6),
           const Text(
-            'Only aggregate counters observed by this app are saved. No destinations, IPs or browsing history. Nothing is uploaded.',
+            'Usage history stays on this device. It excludes identity details, IP addresses and browsing activity.',
             style: _muted,
           ),
           if (history.warning case final warning?)

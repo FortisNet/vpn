@@ -81,6 +81,13 @@ class MainActivity : FlutterFragmentActivity() {
         channel.setMethodCallHandler { call, result ->
                 val managed = ManagedDevice(applicationContext)
                 when (call.method) {
+                    "devicePublicKey" -> {
+                        kotlin.concurrent.thread {
+                            val publicKey = runCatching { managed.devicePublicKey() }.getOrNull()
+                            runOnUiThread { result.success(publicKey) }
+                        }
+                        return@setMethodCallHandler
+                    }
                     "productExpiry", "installProduct", "accountProof", "activateAccount", "enroll", "forget", "revocationID" -> {
                         val renewal = call.method == "productExpiry" || (managed.hasProduct() &&
                             call.method in setOf("installProduct", "accountProof"))
