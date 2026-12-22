@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fortis_vpn/guest_recovery.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -69,7 +71,127 @@ class LinkAccount extends DeviceAccount {
   }
 }
 
+class RecoveryAccount extends DeviceAccount {
+  final code = '${'a' * 37}T3sT_z';
+  int confirmations = 0;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path == 'vpn/device/backup-challenge') return {'challenge': 'c' * 43};
+    if (path == 'vpn/device/backup') {
+      expect(body?['proof'], 'proof-${'c' * 43}');
+      expect(body?['stage'], true);
+      return {'code': code, 'staged': true};
+    }
+    if (path == 'vpn/device/backup-confirm') {
+      expect(body, {'code': code});
+      confirmations++;
+      if (confirmations == 1) {
+        throw const SocketException('Lost acknowledgement');
+      }
+      return {'recoveryReady': true};
+    }
+    final plan = await super.request(path, body);
+    plan['deviceAccount']['recoveryReady'] = confirmations > 0;
+    return plan;
+  }
+}
+
 void main() {
+  testWidgets('expired activation cannot loop on the same recovery code', (
+    tester,
+  ) async {
+    final code = 'a' * 43;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: GuestRecoveryDialog(
+            code: code,
+            activate: () async => throw const RecoveryRejected('Code expired'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('I saved it'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), code);
+    await tester.pump();
+    await tester.tap(find.text('Activate code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create a new code'), findsOneWidget);
+    expect(find.text('Activate code'), findsNothing);
+  });
+  testWidgets(
+    'guest recovery keeps the old code until the saved copy is checked',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'fortis.vpn.session.v1': 'guest',
+      });
+      final api = RecoveryAccount();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'device': 'd' * 124,
+          'proof': 'proof-${call.arguments}',
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        AccountGate(
+          client: api,
+          confirmOwner: (_) async => true,
+          directDistribution: true,
+          child: const Text('Globe'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String text) async {
+        final item = find.text(text).first;
+        await tester.ensureVisible(item);
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(item);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
+      await tap('My Account');
+      await tap('Create recovery code');
+      await tap('Cancel');
+      expect(api.confirmations, 0);
+      await tap('Create recovery code');
+      await tap('I saved it');
+      expect(find.text(api.code), findsNothing);
+      await tester.enterText(find.byType(TextField).last, 'T3st_z');
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Activate code'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(find.byType(TextField).last, api.code);
+      await tester.pump();
+      await tap('Activate code');
+      // The account drawer stays busy while the modal owns the operation.
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(api.confirmations, 1);
+      expect(find.textContaining('Activation unconfirmed'), findsOneWidget);
+      await tap('Retry activation');
+      await tester.pumpAndSettle();
+      expect(api.confirmations, 2);
+      expect(find.text('Replace recovery code'), findsOneWidget);
+      expect(find.text(api.code), findsNothing);
+    },
+  );
   testWidgets(
     'guest reviews existing account and sees both devices after linking',
     (tester) async {

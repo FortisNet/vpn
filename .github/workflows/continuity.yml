@@ -88,6 +88,10 @@ jobs:
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/28.2.13676358"
           test -x "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           sh tool/build-android-wire.sh
-          flutter build appbundle --release --no-pub --target-platform android-arm64
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 10 -subj /CN=OfflineSmoke -addext basicConstraints=critical,CA:TRUE -keyout "$RUNNER_TEMP/fixture.key" -out "$RUNNER_TEMP/fixture.pem"
+          pin=$(openssl x509 -in "$RUNNER_TEMP/fixture.pem" -outform DER | sha256sum | cut -d ' ' -f1)
+          FORTIS_TRIAL_ACCOUNT_IP=192.0.2.1 sh tool/build-consumer.sh appbundle "$RUNNER_TEMP/fixture.pem" "$pin"
           python3 -B tool/check-android-release.py
+          # Generate the wrapper here too. The consumer bundle uses a separate tree and test hosts.
+          flutter build apk --debug --config-only --no-pub --target-platform android-arm64
           (cd android && ./gradlew :app:testDebugUnitTest)

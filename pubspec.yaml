@@ -7,6 +7,9 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.20.2
   ffi: ^2.1.4
   file_picker: ^13.6.3
   local_auth: ^3.0.2

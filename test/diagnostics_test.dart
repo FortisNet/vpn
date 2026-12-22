@@ -6,6 +6,15 @@ import 'package:fortis_vpn/log_drawer.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('free start measurement logs one result without identity data', () {
+    final log = Diagnostics();
+    final attempt = log.trialStart();
+    attempt.success();
+    attempt.success();
+    expect(log.newest.first, contains('Free start tap to verified gateway'));
+    expect(log.newest.where((e) => e.contains('OK')).length, 1);
+    expect(log.newest.first, contains('ms'));
+  });
   test('exports only fixed labels and bounded metadata', () {
     final log = Diagnostics();
     log.account('vpn/devices/SECRET/rename?token=SECRET', true)

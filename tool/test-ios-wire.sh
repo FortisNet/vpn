@@ -14,7 +14,9 @@ modes="auto chacha"
 if test "${FW_TEST_AEGIS:-no}" = yes; then
   modes="auto aegis chacha"
   cd "$tmp"
-  sh "$root/../fortiswire/vpn/tests/prepare-aegis.sh"
+  sh "$root/tool/unpack-lab-aegis.sh"
+  cmake -S src -B lib -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+  cmake --build lib -j4
   if test "${FW_AEGIS_FIRST:-no}" = yes; then modes="aegis auto chacha"; fi
   cd "$root"
 fi

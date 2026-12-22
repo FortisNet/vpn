@@ -30,9 +30,19 @@ if adb devices | grep -q "^${FW_EMULATOR}[[:space:]]"; then
   exit 1
 fi
 (cd "$app"
+ if test "$1" = --aegis; then
+   # The disposable peer needs the explicit lab controls. Do not contact the
+   # account service, resolve a live directory, or install missing build inputs.
+   test -f .dart_tool/package_config.json
+   test -s ../fortiswire/.deps/openssl-3.5.10.tar.gz
+   test -s ../fortiswire/.deps/libaegis-fb173f3ea32e16c1c93c43035804ba6daf3adc59.tar.gz
+   (cd android; ./gradlew --offline :app:assembleDebug -Ptarget-platform=android-arm64 \
+      -Pdart-defines="$(printf %s FORTIS_ACCOUNT=false | base64)")
+   exit 0
+ fi
  flutter pub get --offline
  if test "$release" = yes; then
-   flutter build apk --release --target-platform android-arm64 --no-pub
+   sh tool/build-consumer.sh apk "${FW_TEST_CA_PEM:?Supply a disposable CA}" "${FW_TEST_CA_SHA256:?Supply its DER fingerprint}"
    exit 0
  fi
  sh tool/build-android-wire.sh
@@ -73,7 +83,7 @@ if test "$release" = yes; then
   "$JAVA_HOME/bin/keytool" -genkeypair -alias smoke -keyalg RSA -validity 1 -dname CN=FortisLab \
     -keystore "$tmp/key.p12" -storepass:env FW_TEST_PASS
   "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$tmp/key.p12" --ks-pass env:FW_TEST_PASS \
-    --out "$tmp/smoke.apk" "$app/build/app/outputs/apk/release/app-release-unsigned.apk"
+    --out "$tmp/smoke.apk" "$app/build/app/outputs/flutter-apk/app-release.apk"
   unset FW_TEST_PASS
 fi
 echo no | avdmanager create avd -n FortisLab -k 'system-images;android-35;google_apis_playstore;arm64-v8a' -d pixel_6
@@ -91,30 +101,61 @@ if test "$1" = --london-udp; then
   . "$app/tool/test-london-udp.sh"
   exit 0
 elif test "$1" = --aegis; then
+  if test -z "${FW_AEGIS_LONDON_SINK:-}"; then
+    echo "Isolating FortisLab before APK install"
+    adb -s "$FW_EMULATOR" shell cmd connectivity airplane-mode enable
+    adb -s "$FW_EMULATOR" shell svc wifi disable
+    adb -s "$FW_EMULATOR" shell svc data disable
+    for i in $(seq 1 20); do
+      routes=$(adb -s "$FW_EMULATOR" shell 'ip -4 route show table all && ip -6 route show table all')
+      # Android keeps a local discard route on dummy0 even in airplane mode.
+      routes=$(printf '%s\n' "$routes" | sed '/^default dev dummy0 /d')
+      if ! printf '%s\n' "$routes" | grep -q '^default '; then break; fi
+      sleep 1
+    done
+    adb -s "$FW_EMULATOR" shell cmd connectivity airplane-mode | grep -q enabled || {
+      echo 'Airplane mode unavailable' >&2; exit 1;
+    }
+    if printf '%s\n' "$routes" | grep '^default '; then
+      echo 'FortisLab still has an external route' >&2; exit 1
+    fi
+    echo "FortisLab offline, no external default routes"
+  fi
   . "$app/tool/test-aegis-emulator.sh"
   exit 0
 fi
 if test "$release" = yes; then
   device() { adb -s "$FW_EMULATOR" "$@"; }
+  device shell cmd connectivity airplane-mode enable
+  device shell svc wifi disable
+  device shell svc data disable
+  device shell cmd connectivity airplane-mode | grep -q enabled
+  for _ in $(seq 1 20); do
+    routes=$(device shell 'ip -4 route show table all && ip -6 route show table all')
+    if ! printf '%s\n' "$routes" | grep '^default ' | grep -v 'dev dummy0'; then break; fi
+    sleep 1
+  done
+  if printf '%s\n' "$routes" | grep '^default ' | grep -v 'dev dummy0'; then
+    echo 'Refusing to launch release with external routes' >&2
+    exit 1
+  fi
   device install "$tmp/smoke.apk"
   device shell am start -W -n io.fortisnet.vpn/.MainActivity
   for _ in $(seq 1 12); do
     sleep 1
     device shell uiautomator dump /sdcard/smoke.xml >/dev/null || continue
     device exec-out cat /sdcard/smoke.xml >"$tmp/screen"
-    # The phone dashboard places the collapsed enrollment panel below the globe.
-    if grep -q 'Full emulator' "$tmp/screen" || tr '<' '\n' <"$tmp/screen" |
-      grep -E '(text|content-desc)="Connect"' | grep -q 'enabled="true"'; then
-      echo 'Unexpected test mode or enabled Connect before enrollment' >&2
+    if grep -Eq 'Full emulator|No device profile|Simulate connection' "$tmp/screen"; then
+      echo 'Operator or simulation controls are exposed on first launch' >&2
       exit 1
     fi
-    if grep -q 'Device enrollment' "$tmp/screen" && grep -q 'No device profile' "$tmp/screen"; then
-      echo 'Release requires enrollment before Connect.'
+    if grep -Eq 'Quick Connect|Szybkie połączenie' "$tmp/screen" && grep -Eq 'FortisNet VPN' "$tmp/screen"; then
+      echo 'Offline consumer dashboard is present. Device eligibility still needs an isolated online test.'
       exit 0
     fi
     device shell input swipe 30 1800 30 500 350
   done
-  echo 'Release enrollment screen unavailable' >&2
+  echo 'Release consumer dashboard unavailable' >&2
   exit 1
 fi
 adb -s "$FW_EMULATOR" install "$app/build/app/outputs/flutter-apk/app-debug.apk"

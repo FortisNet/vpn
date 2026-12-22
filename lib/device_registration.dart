@@ -49,6 +49,7 @@ Future<String> registerInstallation({
   }
   final result = await request('vpn/device/finish', {
     'device': device,
+    if (begin['deferSetup'] == true) 'deferSetup': true,
     'proof': signed!['proof'],
     'challenge': challenge,
     'binding': binding,
@@ -65,7 +66,8 @@ Future<String> registerInstallation({
 
 class DeviceProfile {
   DeviceProfile(Map<String, dynamic> data)
-    : platform = data['platform'] as String,
+    : recoveryReady = data['recoveryReady'] == true,
+      platform = data['platform'] as String,
       assurance = data['assurance'] as String,
       registered = DateTime.parse(data['registeredAt'] as String),
       hours = data['hours'] as int?,
@@ -73,6 +75,7 @@ class DeviceProfile {
       setupUntil = DateTime.tryParse(data['setupUntil'] ?? ''),
       startedAt = DateTime.tryParse(data['startedAt'] ?? ''),
       trialUntil = DateTime.tryParse(data['trialUntil'] ?? '');
+  final bool recoveryReady;
   final String platform, assurance;
   final DateTime registered;
   final DateTime? setupUntil, startedAt, trialUntil;

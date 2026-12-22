@@ -35,7 +35,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
 
   Future<void> checkExit(String peer) async {
     final token = ++proofEpoch;
-    final evidence = await verifyExit(peer);
+    var evidence = await verifyExit(peer);
     if (!mounted ||
         !foreground ||
         !active ||
@@ -44,14 +44,29 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         peer != gatewayIP) {
       return;
     }
-    if (evidence == ExitEvidence.matched) AccountGate.verifiedExit(context);
+    if (evidence == ExitEvidence.matched &&
+        !await AccountGate.verifiedExit(context, recheck: () async {
+          if (mounted && foreground && active && !switching && gatewayIP != null) {
+            await checkExit(gatewayIP!);
+          }
+        })) {
+      evidence = ExitEvidence.unavailable;
+    }
+    if (!mounted ||
+        token != proofEpoch ||
+        !foreground ||
+        !active ||
+        switching ||
+        peer != gatewayIP) {
+      return;
+    }
     setState(() {
       verifiedPeer = evidence == ExitEvidence.matched ? peer : null;
       proofAge
         ..reset()
         ..start();
       message = switch (evidence) {
-        ExitEvidence.matched => 'Verified exit · $peer',
+        ExitEvidence.matched => 'Protected · Verified exit · $peer',
         ExitEvidence.mismatch => 'Unexpected exit IP · Check connection',
         ExitEvidence.unavailable => 'Exit IP unverified',
       };
@@ -91,6 +106,17 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   Timer? timer;
   int generation = 0;
   bool interacted = false;
+  bool configuredShell = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!configuredShell && AccountGate.present(context)) {
+      configuredShell = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && foreground && !pending) unawaited(run('status'));
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -131,7 +157,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         active = false;
         observed = false;
       });
-    } else if (!pending && interacted) {
+    } else if (!pending && (configuredShell || interacted)) {
       unawaited(run('status'));
     }
   }
@@ -294,7 +320,9 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           'Device cleanup incomplete. Unlock the device and retry removal.',
         'removalFailed' => 'iOS could not remove the configuration. Device credentials were kept.',
         'unconfigured' =>
-          'No device profile. Open Device enrollment to get started.',
+          configuredShell
+              ? 'You are not protected'
+              : 'No device profile. Open Device enrollment to get started.',
         'disconnected' => 'Disconnected',
         'recovering' => 'Traffic paused. Retrying up to four times. If this persists, disconnect and reconnect.',
         'connecting' => 'Connecting or restoring the tunnel…',
@@ -303,11 +331,11 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           gatewayIP == null
               ? 'iOS reported a connected tunnel. Traffic has not been verified.'
               : verifiedPeer == gatewayIP
-              ? 'Verified exit · $gatewayIP'
+              ? 'Protected · Verified exit · $gatewayIP'
               : 'Checking exit IP…',
         'installed' =>
           'Device profile saved. Connect to authorize the VPN in iOS.',
-        'denied' => 'iOS did not save the VPN configuration.',
+        'denied' => 'iOS did not save the VPN configuration. Tap Connect again and allow VPN setup.',
         'wrongGateway' => 'This device profile belongs to another server. Check Device enrollment.',
         'failed' => 'iOS could not start the tunnel.',
         'invalid' => 'Check the enrollment data, certificate validity and access to the device key.',
@@ -339,34 +367,45 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       disconnect: () => run('disconnect'),
       busy: pending,
       active: active,
-      message: message,
+      message:
+          verifiedPeer != null &&
+              verifiedPeer == gatewayIP &&
+              AccountGate.hideIp(context)
+          ? 'Protected'
+          : message,
     ),
     controls: [
       if (active && gatewayIP != null)
         TrafficChart(history, null, showNode: false),
-      if (message != null) Text(message!, textAlign: TextAlign.center),
+      if (message != null && !configuredShell)
+        Text(message!, textAlign: TextAlign.center),
       const SizedBox(height: 12),
-      if (revocationID != null) SelectableText(revocationID!),
-      if (observed && !active)
-        TextButton(
-          onPressed: pending ? null : () => run('revocationID'),
-          child: const Text('Show device ID for revocation'),
-        ),
-      if (observed)
+      if (!configuredShell && observed)
         FilledButton(
           onPressed: pending
               ? null
               : () => run(active ? 'disconnect' : 'connect'),
           child: Text(active ? 'Disconnect' : 'Connect'),
         ),
-      TextButton(
-        onPressed: pending ? null : () => run('status'),
-        child: const Text('Check iOS VPN status'),
-      ),
+      if (!configuredShell)
+        TextButton(
+          onPressed: pending ? null : () => run('status'),
+          child: const Text('Check iOS VPN status'),
+        ),
       if (!active)
         ExpansionTile(
-          title: const Text('Device enrollment'),
+          title: Text(
+            configuredShell
+                ? 'Advanced · Device enrollment'
+                : 'Device enrollment',
+          ),
           children: [
+            if (revocationID != null) SelectableText(revocationID!),
+            if (observed && !active)
+              TextButton(
+                onPressed: pending ? null : () => run('revocationID'),
+                child: const Text('Show device ID for revocation'),
+              ),
             TextField(
               controller: input,
               enabled: !pending,
@@ -410,11 +449,12 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           ],
         ),
       const SizedBox(height: 16),
-      const Text(
-        'Device testing only. Enrollment shares your public key and proof with the operator. Connecting routes device traffic through the enrolled gateway. It sees your source IP, destination addresses and traffic timing. DNS queries go to 1.1.1.1. Use only a trusted operator.',
-        style: TextStyle(fontSize: 12, color: Colors.white70),
-        textAlign: TextAlign.center,
-      ),
+      if (!configuredShell)
+        const Text(
+          'Device testing only. Enrollment shares your public key and proof with the operator. Connecting routes device traffic through the enrolled gateway. It sees your source IP, destination addresses and traffic timing. DNS queries go to 1.1.1.1. Use only a trusted operator.',
+          style: TextStyle(fontSize: 12, color: Colors.white70),
+          textAlign: TextAlign.center,
+        ),
       const SizedBox(height: 16),
     ],
   );

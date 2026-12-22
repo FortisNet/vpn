@@ -47,6 +47,9 @@ void main() {
       await tester.tap(find.text('Check iOS VPN status'));
       await tester.pumpAndSettle();
       expect(find.text(digest), findsNothing);
+      expect(find.text('Show device ID for revocation'), findsNothing);
+      await tester.tap(find.text('Device enrollment'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Show device ID for revocation'));
       await tester.pumpAndSettle();
       expect(find.text(digest), findsOneWidget);

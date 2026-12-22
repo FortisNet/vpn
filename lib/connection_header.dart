@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'copyable_value.dart';
+import 'journey_strings.dart';
 import 'palette.dart';
 
 class ConnectionHeader extends StatelessWidget {
@@ -36,17 +37,23 @@ class ConnectionHeader extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text(
-                disconnected ? 'You are not protected' : status,
-                style: TextStyle(
-                  color: color,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 20,
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  disconnected
+                      ? JourneyStrings.of(context).unprotected
+                      : JourneyStrings.of(context).localize(status),
+                  style: TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 20,
+                  ),
                 ),
               ),
             ),
             IconButton(
-              tooltip: expanded ? 'Hide globe' : 'Show globe',
+              tooltip: JourneyStrings.of(context)
+                  .localize(expanded ? 'Hide globe' : 'Show globe'),
               onPressed: onToggle,
               style: IconButton.styleFrom(
                 backgroundColor: Palette.surface,
@@ -97,7 +104,7 @@ class ConnectionHeader extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-          child: Text(action),
+          child: Text(JourneyStrings.of(context).localize(action)),
         ),
       ],
     );

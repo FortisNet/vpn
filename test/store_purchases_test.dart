@@ -18,6 +18,36 @@ PurchaseDetails item(
 )..pendingCompletePurchase = true;
 
 void main() {
+  test(
+    'another owner is retried only after explicit restore or account change',
+    () async {
+      final inbox = PurchaseInbox()
+        ..selectOwner('A')
+        ..add(item('other'));
+      var calls = 0;
+      Future<void> check() async {
+        await inbox.deliver(
+          sameSession: () => true,
+          verify: (_) async {
+            calls++;
+            throw const WrongStoreOwner();
+          },
+          finishApple: null,
+        );
+      }
+
+      await check();
+      inbox.add(item('other'));
+      await check();
+      expect(calls, 1);
+      inbox.selectOwner('A', manual: true);
+      await check();
+      expect(calls, 2);
+      inbox.selectOwner('B');
+      await check();
+      expect(calls, 3);
+    },
+  );
   test('platform-specific offers require both server and client approval', () {
     const catalogue = {
       'apple': ['io.fortisnet.vpn.monthly', 'unknown'],

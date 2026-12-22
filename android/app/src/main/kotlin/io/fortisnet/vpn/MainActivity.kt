@@ -111,6 +111,14 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         return@setMethodCallHandler
                     }
+                    "lastAdmission" -> {
+                        result.success(getSharedPreferences("protection", MODE_PRIVATE).getLong("lastAdmission", 0L))
+                        return@setMethodCallHandler
+                    }
+                    "protectionPolicy" -> {
+                        result.success(FortisService.policy(this))
+                        return@setMethodCallHandler
+                    }
                     "vpnSettings" -> {
                         val opened = managed.present() && runCatching {
                             startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))

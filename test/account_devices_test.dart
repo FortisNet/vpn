@@ -244,8 +244,12 @@ void main() {
     api.approved = true;
     await click(find.text('Finish revocation'));
     expect(find.text('No devices registered.'), findsOneWidget);
-    await click(find.text('Open VPN controls'));
-    expect(find.textContaining('24 hours'), findsOneWidget);
+    await click(find.text('Back to VPN'));
+    expect(
+      find.textContaining('24 hours'),
+      findsNothing,
+      reason: 'Unknown store renewal is not a confirmed expiry',
+    );
     final before = api.reads;
     api.offline = true;
     await tester.pump(const Duration(minutes: 2));

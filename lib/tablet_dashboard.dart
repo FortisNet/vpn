@@ -32,6 +32,7 @@ class _TabletDashboard extends StatefulWidget {
   const _TabletDashboard({
     required this.vpn,
     required this.connectCountry,
+    this.quick,
     required this.canCheck,
     required this.checkingSwitch,
     required this.connectNode,
@@ -46,6 +47,7 @@ class _TabletDashboard extends StatefulWidget {
     required this.refresh,
   });
   final TabletVpn vpn;
+  final VoidCallback? quick;
   final ValueChanged<String> connectCountry;
   final bool canCheck;
   final String? checkingSwitch;
@@ -250,6 +252,8 @@ class _TabletDashboardState extends State<_TabletDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = JourneyStrings.of(context);
+    final period = AccountGate.freePeriod(context);
     final pins = widget.points;
     final node =
         widget.servers.where((s) => s.id == selected).firstOrNull ??
@@ -278,7 +282,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                   const SizedBox(width: 12),
                   const Expanded(
                     child: Text(
-                      'Fortis VPN',
+                      'FortisNet VPN',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
@@ -351,6 +355,22 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
                     children: [
+                      if (AccountGate.present(context) &&
+                          !widget.vpn.active &&
+                          query.isEmpty) ...[
+                        if (period != null)
+                          Text(strings.trialDetails(period), style: muted),
+                        const SizedBox(height: 8),
+                        FilledButton(
+                          onPressed: widget.quick,
+                          child: Text(
+                            period == null
+                                ? strings.automatic
+                                : strings.tryFree(period),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       if (widget.note != null)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
@@ -383,10 +403,15 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        widget.vpn.message ?? 'VPN status unchecked',
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          strings.localize(
+                            widget.vpn.message ?? 'VPN status unchecked',
+                          ),
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ],
@@ -421,7 +446,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                 if (widget.vpn.active)
                   FilledButton(
                     onPressed: widget.vpn.busy ? null : widget.vpn.disconnect,
-                    child: const Text('Disconnect'),
+                    child: Text(strings.disconnect),
                   ),
               ],
             ],

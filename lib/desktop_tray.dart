@@ -172,7 +172,7 @@ class _NativeMenuTray with TrayListener, WindowListener implements DesktopTray {
   Future<void> update(TraySnapshot snapshot) => trayManager.setContextMenu(
     Menu(
       items: [
-        MenuItem(label: 'Fortis VPN · ${snapshot.mode}', disabled: true),
+        MenuItem(label: 'FortisNet VPN · ${snapshot.mode}', disabled: true),
         MenuItem(label: snapshot.status, disabled: true),
         if (snapshot.error case final error?)
           MenuItem(label: error, disabled: true),
@@ -197,8 +197,8 @@ class _NativeMenuTray with TrayListener, WindowListener implements DesktopTray {
             ),
           ),
         MenuItem.separator(),
-        MenuItem(key: 'show', label: 'Show Fortis VPN'),
-        MenuItem(key: 'quit', label: 'Quit Fortis VPN'),
+        MenuItem(key: 'show', label: 'Show FortisNet VPN'),
+        MenuItem(key: 'quit', label: 'Quit FortisNet VPN'),
       ],
     ),
   );

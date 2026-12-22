@@ -126,7 +126,11 @@ final class TunnelManager {
       }
       return
     }
-    guard ["switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
+    if call.method == "reconnectPreference" {
+      result(UserDefaults.standard.bool(forKey: "reconnectAfterRestart"))
+      return
+    }
+    guard ["setReconnect", "switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -231,9 +235,36 @@ final class TunnelManager {
         }
         return
       }
+      if call.method == "setReconnect" {
+        guard let enabled = call.arguments as? Bool else { finish("invalid"); return }
+        // Retire legacy rules until expired-access recovery passes device tests.
+        guard !enabled else { finish("denied"); return }
+        if !enabled, let manager = existing, manager.isOnDemandEnabled {
+          manager.isOnDemandEnabled = false
+          manager.onDemandRules = nil
+          manager.saveToPreferences { error in
+            guard error == nil else { finish("denied"); return }
+            UserDefaults.standard.set(false, forKey: "reconnectAfterRestart")
+            finish("ok")
+          }
+        } else {
+          UserDefaults.standard.set(enabled, forKey: "reconnectAfterRestart")
+          finish("ok")
+        }
+        return
+      }
       if call.method == "disconnect" {
-        existing?.connection.stopVPNTunnel()
-        finish("disconnecting")
+        if let manager = existing, manager.isOnDemandEnabled {
+          manager.isOnDemandEnabled = false
+          manager.onDemandRules = nil
+          manager.saveToPreferences { error in
+            manager.connection.stopVPNTunnel()
+            finish(error == nil ? "disconnecting" : "denied")
+          }
+        } else {
+          existing?.connection.stopVPNTunnel()
+          finish("disconnecting")
+        }
         return
       }
       guard status == .invalid || status == .disconnected else { finish("busy"); return }
@@ -336,6 +367,8 @@ final class TunnelManager {
     manager.protocolConfiguration = config
     manager.localizedDescription = "FortisNet VPN"
     manager.isEnabled = true
+    manager.onDemandRules = nil
+    manager.isOnDemandEnabled = false
     manager.saveToPreferences { error in
       guard error == nil else { finish("denied"); return }
       manager.loadFromPreferences { error in
@@ -345,6 +378,10 @@ final class TunnelManager {
               saved.serverAddress == profile.gateway,
               saved.providerConfiguration?["profile"] as? String == id,
               saved.includeAllNetworks, !saved.excludeLocalNetworks else { finish("unknown"); return }
+        if [.connecting, .connected, .reasserting].contains(manager.connection.status) {
+          finish("connecting")
+          return
+        }
         do {
           try manager.connection.startVPNTunnel()
           finish("connecting")

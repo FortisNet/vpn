@@ -1,5 +1,6 @@
 """Inspect the unsigned ARM64 bundle before handing it to release signing."""
 from pathlib import Path
+import os
 import struct
 import sys
 import zipfile
@@ -54,9 +55,16 @@ def check(bundle):
             require(b'Java_io_fortisnet_vpn_FortisService_' + method + b'\0' in client,
                     f'missing JNI entry point {method!r}')
         dex = b''.join(archive.read(n) for n in names if n.endswith('.dex'))
-        for marker in (b'fortiswire.managed.mac.v1', b'fortiswire.managed.sign.v1',
+        tier = os.environ.get('FORTIS_ENV','tester')
+        require(tier in ('tester','review'), 'unknown tier')
+        host = ('https://vpn-'+tier+'.fortisnet.io/api/').encode()
+        for data in (dex,archive.read(prefix+'libapp.so')):
+            for service in ('account','vpn'):
+                require((service+'-'+tier+'.fortisnet.io').encode() in data, 'missing isolated host')
+                require((service+'.fortisnet.io').encode() not in data, 'live mobile endpoint')
+        for marker in (f'fortiswire.managed.mac.{tier}.v1'.encode(), f'fortiswire.managed.sign.{tier}.v1'.encode(),
                        b'Lio/fortisnet/vpn/SigningMaterial;', b'Lio/fortisnet/vpn/FortisService;',
-                       b'https://vpn.fortisnet.io/api/enroll', b'https://vpn.fortisnet.io/api/lease', b'\x04sign\x00'):
+                       host+b'enroll', host+b'lease', b'\x04sign\x00'):
             require(marker in dex, f'missing {marker!r}')
         require(b'fortiswire.lab' not in dex and b'london-aegis' not in dex, 'emulator fixture in release')
         manifest = archive.read('base/manifest/AndroidManifest.xml')

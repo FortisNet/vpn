@@ -16,7 +16,7 @@ class Diagnostics extends ChangeNotifier {
   int _sequence = 0;
   List<String> get newest => _entries.toList().reversed.toList();
   String export() =>
-      'Fortis VPN · ${Platform.operatingSystem} · UTC\n${_entries.join('\n')}\n';
+      'FortisNet VPN · ${Platform.operatingSystem} · UTC\n${_entries.join('\n')}\n';
 
   void clear() {
     _epoch++;
@@ -29,6 +29,8 @@ class Diagnostics extends ChangeNotifier {
     _entries.add('${DateTime.now().toUtc().toIso8601String()}  $text');
     notifyListeners();
   }
+
+  Trace trialStart() => Trace._(this, 'Free start tap to verified gateway');
 
   Trace account(String path, bool post) {
     final route = path.split('?').first;

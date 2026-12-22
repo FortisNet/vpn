@@ -111,6 +111,23 @@ class FakeAccount extends AccountClient {
 }
 
 void main() {
+  testWidgets('shared tester identity warns without a blocking prompt', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await t.pumpWidget(
+      AccountGate(client: FakeAccount(), child: const Text('Dashboard')),
+    );
+    await t.pumpAndSettle();
+    expect(
+      find.textContaining('shares the app ID'),
+      const bool.fromEnvironment('FORTIS_TESTER')
+          ? findsOneWidget
+          : findsNothing,
+    );
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
   testWidgets(
     'disclosure, explicit pairing, pending approval, VPN session and logout',
     (tester) async {
@@ -125,6 +142,7 @@ void main() {
             return true;
           },
           directDistribution: true,
+          enablePurchases: true,
           child: const MaterialApp(home: Text('Tunnel')),
         ),
       );
@@ -232,7 +250,7 @@ void main() {
       await click('Sign out');
       expect(find.text('0xabc'), findsNothing);
       expect(client.session, isNull);
-      await click('Open VPN controls');
+      await click('Back to VPN');
       expect(find.text('Tunnel'), findsOneWidget);
       await tester.tap(find.byTooltip('Account and logs'));
       await tester.pumpAndSettle();
