@@ -33,6 +33,9 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Temporary audits
+docs/audits/
+
 # Symbolication related
 app.*.symbols
 
