@@ -33,7 +33,6 @@ class JourneyStrings {
       : const {
               'Unexpected exit IP · Check connection':
                   'Nieoczekiwany adres IP · Sprawdź połączenie',
-              'You are not protected': 'Brak ochrony',
               'Protected': 'Połączenie chronione',
               'Disconnected': 'Rozłączono',
               'Checking protection…': 'Sprawdzanie ochrony…',
@@ -83,7 +82,7 @@ class JourneyStrings {
   String get disconnect => polish ? 'Rozłącz' : 'Disconnect';
   String connectTo(String city) =>
       polish ? 'Połącz z lokalizacją $city' : 'Connect to $city';
-  String get unprotected => polish ? 'Brak ochrony' : 'You are not protected';
+  String get protectedStatus => polish ? 'Połączenie chronione' : 'You are protected';
   String get protected => polish ? 'Połączenie chronione' : 'Protected';
 
   // Keep exact provider decimals, including long crypto amounts and trailing

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../diagnostics.dart';
+
 const networkWindows = <String, String>{
   '1h': '1 hour',
   '12h': '12 hours',
@@ -126,6 +128,7 @@ class NetworkStatistics {
 
 Future<NetworkStatistics> fetchStatistics(String period) async {
   if (!networkWindows.containsKey(period)) throw ArgumentError.value(period);
+  final trace = diagnostics.statistics();
   final http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   Future<NetworkStatistics> read() async {
     final request = await http.getUrl(
@@ -133,6 +136,7 @@ Future<NetworkStatistics> fetchStatistics(String period) async {
     );
     request.followRedirects = false;
     final reply = await request.close();
+    trace.status = reply.statusCode;
     if (reply.statusCode != 200 ||
         reply.headers.contentType?.mimeType != 'application/json') {
       throw const FormatException('Statistics unavailable');
@@ -143,6 +147,7 @@ Future<NetworkStatistics> fetchStatistics(String period) async {
         throw const FormatException('Statistics too large');
       }
       bytes.addAll(part);
+      trace.received = bytes.length;
     }
     final result = NetworkStatistics.parse(utf8.decode(bytes));
     if (result.period != period) throw const FormatException();
@@ -150,7 +155,12 @@ Future<NetworkStatistics> fetchStatistics(String period) async {
   }
 
   try {
-    return await read().timeout(const Duration(seconds: 10));
+    final value = await read().timeout(const Duration(seconds: 10));
+    trace.success();
+    return value;
+  } catch (error) {
+    trace.failure(error);
+    rethrow;
   } finally {
     http.close(force: true);
   }

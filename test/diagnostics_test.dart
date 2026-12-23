@@ -2,10 +2,60 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/diagnostics.dart';
+import 'package:fortis_vpn/copyable_value.dart';
 import 'package:fortis_vpn/log_drawer.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets(
+    'request details follow the matching completion and redact secrets',
+    (tester) async {
+      diagnostics.clear();
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: LogDrawer())),
+      );
+      final trace = diagnostics.account(
+        'vpn/devices/SECRET/revoke?token=SECRET',
+        true,
+      );
+      await tester.pump();
+      await tester.tap(find.textContaining('started'));
+      await tester.pumpAndSettle();
+      expect(find.text('Request details'), findsOneWidget);
+      expect(
+        find.text('https://account.fortisnet.io/v1/vpn/devices/…'),
+        findsOneWidget,
+      );
+      diagnostics.directory()
+        ..status = 200
+        ..success();
+      trace
+        ..sent = 34
+        ..received = 56
+        ..status = 403
+        ..failure(const SocketException('SECRET'));
+      await tester.pumpAndSettle();
+      expect(find.text('HTTP 403'), findsOneWidget);
+      expect(find.text('34 bytes'), findsOneWidget);
+      expect(find.text('56 bytes'), findsOneWidget);
+      expect(find.textContaining('SECRET'), findsNothing);
+      final copy = tester.widget<CopyButton>(find.byType(CopyButton));
+      expect(copy.text, contains('Response: HTTP 403'));
+      expect(copy.text, isNot(contains('SECRET')));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      diagnostics.exchange([2, 200, 44, 1]);
+      await tester.pump();
+      await tester.tap(find.textContaining('/api/lease'));
+      await tester.pumpAndSettle();
+      expect(find.text('Native VPN'), findsOneWidget);
+      expect(find.text('44 ms'), findsOneWidget);
+      expect(find.text('https://vpn.fortisnet.io/api/lease'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      diagnostics.clear();
+    },
+  );
   test('free start measurement logs one result without identity data', () {
     final log = Diagnostics();
     final attempt = log.trialStart();

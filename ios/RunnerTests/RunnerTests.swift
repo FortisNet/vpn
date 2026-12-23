@@ -48,15 +48,19 @@ struct RunnerTests {
     #expect(step.phase == .preparing)
     _ = try step.admitted()
     let first = try #require(step.probe)
+    #expect(step.pending(first.packet, phase: .checking))
+    #expect(!step.pending(first.packet, phase: .confirming))
     let wrong = step.accept(reply(first, "203.0.113.41"))
     #expect(!wrong && step.phase == .checking)
     let packet = reply(first, step.target)
     var reserve = step
     let parked = reserve.accept(packet, park: true)
     #expect(parked && reserve.phase == .parked)
+    #expect(!reserve.pending(first.packet, phase: .checking))
     _ = try reserve.promote()
     let canceled = try #require(reserve.probe)
     reserve.withdrawPromotion()
+    #expect(!reserve.pending(canceled.packet, phase: .confirming))
     #expect(reserve.phase == .parked && reserve.probe == nil)
     _ = try reserve.promote()
     let stale = reserve.accept(reply(canceled, reserve.target))
@@ -67,8 +71,11 @@ struct RunnerTests {
     let replay = step.accept(packet)
     #expect(!replay && step.phase == .confirming)
     let last = try #require(step.probe)
+    #expect(step.pending(last.packet, phase: .confirming))
+    #expect(!step.pending(first.packet, phase: .checking))
     let done = step.accept(reply(last, step.target))
     #expect(done && step.phase == .complete)
+    #expect(!step.pending(last.packet, phase: .confirming))
     #expect(throws: WireError.self) { _ = try step.admitted() }
   }
 

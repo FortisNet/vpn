@@ -1,5 +1,22 @@
 # Fortis VPN app navigation and debugging
 
+Choose **Help Desk** below **Logs** in the cog menu. **Visit website**
+opens [vpn.fortisnet.io](https://vpn.fortisnet.io/). **Send email** opens
+a draft to `support@fortisnet.io` without attaching account details or logs.
+If the browser or email app cannot open, copy the link or address from the
+dialog. The caption at the bottom of the menu shows the app version and
+build number supplied by Flutter at build time.
+
+Open the cog, select **Logs**, then click any row. A request that is still
+running updates in place when the matching request ID completes. The detail
+window shows UTC times, the route template, method, HTTP status, duration and
+available payload sizes. Native events may supply only a result and duration.
+Use the copy icon for a single entry or **Save logs** for the session summary.
+Headers, request and response contents, query parameters, device identifiers,
+addresses and tokens are intentionally excluded. The app keeps 500 events in
+memory. A successful lease alone does not prove that a node accepted a tunnel.
+For that failure see [Mac extension selection](../DEVELOPMENT.md#when-the-lease-succeeds-but-london-rejects-admission).
+
 Use this map to find the code behind a user action. Paths are relative to the VPN
 repository. Follow the linked symbols in the current branch when behavior differs
 from a screenshot or an older benchmark.
@@ -57,17 +74,41 @@ flowchart TD
     H --> K[Check selected gateway and device access]
     J --> K
     K --> L[Native connection or eligible switch]
-    L --> M[Confirm observed exit]
+    L --> M{Verified exit matches the tunnel?}
+    M -->|Yes| N[Highlight the matching gateway and country]
+    M -->|No| O[Clear the connection highlight]
+    N -->|Disconnect| O
 ```
 
 **Example with two London nodes.** The globe shows one marker labelled 2.
-Click it to see both IP cards. On Mac this can preselect a candidate without
-starting a tunnel. Clicking the UK country body asks for the best eligible
+Click it to see both IP cards. Browsing keeps the current connection highlight
+unchanged. Clicking the UK country body asks for the best eligible
 gateway in that country. Clicking a London IP requests that specific gateway.
 If it becomes ineligible, surface the failure instead of silently choosing a
 different IP for that click. Automatic recovery has separate rules.
 
 ### Where selection happens
+
+[Gateway selection](../lib/Service/gateway_selection.dart) separates three
+questions that used to share one mutable value.
+
+| Question | Source | Effect |
+| --- | --- | --- |
+| What is the user looking at? | Search, expanded groups and globe navigation | Reveal rows. A phone can offer a specific city on its next Connect button. |
+| What should Connect request? | One exact target or the current eligible ranking | Carry the request through authorization. Compare ID, IP and location after refresh. |
+| Which gateway is connected? | Verified exit and the current tunnel peer matched to the directory | Highlight one row, its country and the matching globe marker when mapped. |
+
+The third answer is empty at startup, during initial setup, on a failed
+exit check, when the peer is missing and after disconnect. A saved address
+alone cannot select a gateway. A switch candidate cannot replace the
+verified incumbent by being tapped. Once the association changes, verify
+the new exit. Hover, keyboard focus and expanded-group shading remain
+independent of connection state. Keep Disconnect available whenever an
+OS tunnel can be stopped, including during verification.
+
+Run `flutter test --no-pub test/gateway_selection_test.dart test/mac_session_test.dart test/rapid_switch_test.dart`
+to exercise these transitions with controlled directory and tunnel responses.
+
 
 - [CountryHeader and CountryNodeRow](../lib/country_header.dart) separate the
   country action from the disclosure arrow. A continuous background spans the
@@ -78,14 +119,27 @@ different IP for that click. Automatic recovery has separate rules.
   A sole eligible node needs no CPU comparison. With several candidates,
   missing measurements must never count as zero load. Follow `selectionCost`
   in [RegisteredNode](../lib/Service/directory.dart) for current scoring.
-- On Mac, `connectCountry(null)` ranks across countries. The header can also
-  connect an existing selection directly. `cityCard` wires the entire
-  [CityCard](../lib/city_card.dart) to `change(true)` or an eligible `switchTo`.
+- On Mac, the header and tray share `quickConnect`. One candidate can be
+  checked directly. Otherwise `connectCountry(null)` ranks across countries.
+  [CityCard](../lib/city_card.dart) calls `connectNode` or an eligible `switchTo`.
   The hover label is part of the same tap target. Keep the gateway IP through
   `AccountGate.allowConnection` and check the selection again after async work.
 - On phones, `nodeAction` passes an exact node to `connectCountry`. On tablets,
   `serverRow` calls `connectNode`. Check stale data, busy state and switch
   eligibility on both paths. A signed-in account can still need activation.
+
+### SOLID review of the connection screens
+
+| Principle | Finding and next improvement |
+| --- | --- |
+| Single responsibility | The tablet no longer maintains a second selected ID. [DiscoveryDashboard](../lib/discovery_dashboard.dart) and [ServerAtlas](../lib/mobile_dashboard.dart) still coordinate refresh, timers and rendering. Extract a directory controller first, with explicit cancellation for stale replies. |
+| Open/closed | Ranking and verified selection are independent functions. Keep new ranking rules in [node_load.dart](../lib/Service/node_load.dart) and test them without changing the views. |
+| Liskov substitution | The fake Mac worker tests delayed and failed transitions. Add shared contract tests for the native status adapters, including unknown replies, before treating them as interchangeable. |
+| Interface segregation | [TabletVpn](../lib/tablet_dashboard.dart) passes status and commands to both mobile layouts. Read-only widgets only need a verified peer. Keep permission, switch and disconnect actions in controls that use them. |
+| Dependency inversion | Mac accepts injected directory, tunnel, tray and exit checks. The platform screens still call native channels directly. Move those calls behind typed adapters. [AccountGate](../lib/account.dart) also owns billing, identity and access decisions. Separate entitlement checks from account presentation before adding more purchase paths. |
+
+These observations cover the Flutter connection flow. Widget tests do not
+establish the behavior of native routing, device permissions or live services.
 
 ### What updates on screen
 
@@ -190,9 +244,66 @@ old carries a warning. Availability is the fraction of valid directory samples
 that reported ready. CPU is weighted by CPU sample count. A missing observation
 cannot establish uptime. The portal's probe times may differ from your own.
 
-**My Client** starts with a [device card](../lib/client_identity.dart). The account shell projects only the current session’s `thisDevice` record, account type, last known deadlines and refresh status. The dashboard supplies the gateway while active. The row can show the registered ID even when the key store is unavailable. Expanding the row reads only the existing public key via `devicePublicKey`. Apple uses the shared TunnelManager and Identity code. Android reads the public certificate from ManagedDevice. Do not substitute `accountProof`, which signs a challenge and may create a new key.
+**My Client** starts with a [device card](../lib/client_identity.dart). The account shell projects only the current session’s `thisDevice` record, account type, last known deadlines and refresh status. The dashboard supplies the gateway when verified and listed. The row can show the registered ID even when the key store is unavailable. Expanding the row reads only the existing public key via `devicePublicKey`. Apple uses the shared TunnelManager and Identity code. Android reads the public certificate from ManagedDevice. Do not substitute `accountProof`, which signs a challenge and may create a new key.
 
 The local SHA-256 digest covers the DER-encoded P-256 SubjectPublicKeyInfo. The comparison checks the account binding. It cannot attest that a gateway accepted this particular key in a handshake. A reservation deadline is independent of tunnel status. No identity data enters ClientHistory. The card remains available when history is off. Rebuild native targets after changing the method channel. Use `test/statistics_test.dart` for account refresh, mismatches, unavailable keys and copy actions.
+
+If Connect arrives during startup or a foreground account read, the account
+gate holds one explicit request and checks authorization again when the read
+finishes. Leaving the foreground or opening My Account cancels the wait.
+A server refresh already in progress can supply the list for that tap.
+Country selection ranks the refreshed eligible nodes. A city tap must still
+match the requested identity and address. The selected country's background
+stays highlighted when collapsed and follows the active gateway.
+
+The [connection progress card](../lib/connection_progress.dart) appears above
+the footer during a connection attempt. It shows the requested address as
+soon as a target is known. Hide IP applies to the current and proposed exits.
+Account preparation, directory checks, Android permission, tunnel startup
+and exit verification follow actual app or platform events. Authentication
+and key exchange share one handshake label because the native status API
+does not report these steps separately. No timer advances the card.
+
+During a manual switch the original traffic panel stays in place until the
+native client reports a new gateway. An authenticated standby may already
+have keys. A failed switch leaves the original panel if that path is still
+active. A successful handoff still needs a separate exit check before the
+app reports protection. Automatic failover may report only the new gateway,
+without advance notice of the candidate.
+
+While connected, the [traffic panel](../lib/traffic_chart.dart) sits above the
+app counters. It matches the native gateway IP to a directory entry for the
+city, country and node CPU, independently of the highlighted search result.
+Hide IP also hides the gateway address. The visible panel refreshes just
+the active node using `GET /api/nodes/{id}/health` approximately every 15
+seconds. It checks the node ID and IP, expires readings at 30 seconds and
+stops polling when hidden or disconnected. A missing reading stays blank
+with a dash. The address icon opens HTTPS directly
+on the gateway in the browser. A gateway may have no web interface.
+The CPU icon explains the latest reading. Connection time uses the Apple
+VPN session start or the Android elapsed counter, displayed in local time.
+With older Apple runners, the client uses the observed transition to connected.
+If the app first sees an already running tunnel without a native time, it
+labels that first observation “Observed at”.
+Downloaded and uploaded show the native tunnel byte counters. On Apple,
+they span gateway changes during the same VPN session. Peak rates are
+the highest sampled rates in the chart's last 60 seconds. Packet loss and
+jitter are estimated from gateway heartbeats.
+
+The [interactive chart](../lib/traffic_trend.dart) keeps up to an hour of
+samples in memory for the current gateway. It clears on disconnect, gateway
+change or counter reset. Missing readings and long pauses break the line.
+Hover, press or drag on the chart to inspect a sample's local time, rates
+and cumulative bytes. Hover over a metric for its definition. Select a metric
+to see its own history and select it again to restore both transfer rates.
+The tray still uses one minute of samples. The live panel does not write its
+samples to disk or read back the separate seven-day usage summaries.
+
+The [dashboard footer](../lib/app_stats_footer.dart) shows App CPU and App Memory
+on one line. Connected sessions reuse tunnel updates, including the packet
+provider on Apple devices. While disconnected, the foreground app samples its
+own process every five seconds. These idle samples stay out of usage history.
+CPU needs two readings. A dash means a reading is unavailable.
 
 **Usage history** shows traffic, observed time, app resource use,
 loss and jitter from [existing native counter updates](../lib/traffic_chart.dart).

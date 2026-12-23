@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,7 +20,9 @@ import 'mac_session_test.dart' show FakeWorker;
 final identity = List.filled(91, 1);
 
 class Access extends AccountClient {
+  Completer<void>? startup;
   String state = 'active';
+  bool autoRenew = false;
   int checks = 0, binds = 0;
   @override
   Future<Map<String, dynamic>> request(
@@ -37,6 +40,7 @@ class Access extends AccountClient {
         state = 'active';
         return {'checked': 1};
       case 'vpn':
+        if (startup != null) await startup!.future;
         return {
           'account': 'A',
           'deviceActions': true,
@@ -51,7 +55,7 @@ class Access extends AccountClient {
           if (state == 'active') 'expires': '2099-01-01T00:00:00Z',
           'access': {
             'version': 1,
-            'capabilities': ['checkoutActions'],
+            'capabilities': ['checkoutActions', if (autoRenew) 'certificateRenewal'],
             'canSubscribe': state == 'expired',
             if (state == 'pending') 'checkoutState': 'pending',
             if (state == 'expired')
@@ -98,6 +102,71 @@ class Shop extends Guest {
 }
 
 void main() {
+  for (final background in [false, true]) {
+    testWidgets('Quick Connect during startup, background=$background', (t) async {
+      FlutterSecureStorage.setMockInitialValues({'fortis.vpn.session.v1': 'test'});
+      final api = Access()..startup = Completer<void>();
+      final worker = FakeWorker();
+      await t.pumpWidget(
+        AccountGate(
+          client: api,
+          child: MaterialApp(
+            home: DiscoveryDashboard(
+              tunnel: worker,
+              fetch: () async => const DirectorySnapshot('192.0.2.2', [
+                RegisteredNode('uk', 'London, UK', '192.0.2.3', 1, true),
+              ]),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Quick Connect'));
+      await t.pump();
+      expect(worker.peer, isNull);
+      expect(find.text('Preparing FortisWire'), findsOneWidget);
+      if (background) {
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          t.binding.handleAppLifecycleStateChanged(state);
+        }
+        await t.pump();
+      }
+      api.startup!.complete();
+      await t.pumpAndSettle();
+      expect(worker.peer, background ? null : '192.0.2.3');
+      expect(worker.starts, background ? 0 : 1);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  testWidgets('automatic certificate checks require active coverage and are throttled', (t) async {
+    FlutterSecureStorage.setMockInitialValues({'fortis.vpn.session.v1': 'test'});
+    final api = Access()..autoRenew = true..state = 'expired';
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+    var checks = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'renewAccount') checks++;
+      return 'current';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(AccountGate(client: api, child: const Text('Dashboard')));
+    await t.pumpAndSettle();
+    expect(checks, 0);
+    api.state = 'active';
+    AccountGate.showAccount(t.element(find.text('Dashboard')));
+    await t.pumpAndSettle();
+    expect(checks, 1);
+    await t.pump(const Duration(minutes: 2));
+    await t.pumpAndSettle();
+    expect(checks, 1);
+  });
   for (final interruption in ['none','drawer','store']) {
     final cancel=interruption!='none';
     testWidgets(
@@ -266,7 +335,12 @@ void main() {
         ['recover', 'pending'].contains(scenario) ? '192.0.2.3' : null,
       );
       expect(api.binds, ['recover', 'interrupted'].contains(scenario) ? 1 : 0);
-      if (['interrupted', 'changed key', 'revoked'].contains(scenario)) {
+      if (scenario == 'interrupted') {
+        expect(find.text('Recover access'), findsNothing);
+        expect(find.textContaining('Could not renew this device certificate'), findsOneWidget);
+        expect(find.text('Retry device activation'), findsOneWidget);
+      }
+      if (['changed key', 'revoked'].contains(scenario)) {
         expect(find.text('Recover access'), findsWidgets);
       }
       await t.pumpWidget(const SizedBox.shrink());

@@ -1,5 +1,53 @@
 part of 'account.dart';
 
+class _ProtectionLabel extends StatelessWidget {
+  const _ProtectionLabel(this.status);
+  final _Protection status;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = JourneyStrings.of(context);
+    final verified = status == _Protection.verified;
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        children: [
+          if (verified)
+            Image.asset(
+              'assets/fortis_mark.png',
+              width: 20,
+              height: 20,
+              excludeFromSemantics: true,
+            )
+          else
+            const Icon(Icons.gpp_bad_outlined, size: 20, color: Colors.grey),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              switch (status) {
+                _Protection.verified => strings.protectedStatus,
+                _Protection.disconnected => strings.localize('VPN disconnected'),
+                _Protection.unverified => strings.localize('Checking protection…'),
+              },
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: switch (status) {
+                  _Protection.verified => Palette.accent,
+                  _Protection.disconnected => const Color(0xffff627c),
+                  _Protection.unverified => Palette.muted,
+                },
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 String delegationUrl(String code) {
   if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(code)) {
     throw const FormatException('Invalid pairing code');
@@ -19,9 +67,91 @@ enum _AccountTab {
   final String label;
 }
 
-enum _MenuDestination { account, refresh, logs }
+enum _MenuDestination { account, refresh, logs, helpDesk }
+
+const _helpEmail = 'support@fortisnet.io';
+const _buildName = String.fromEnvironment('FLUTTER_BUILD_NAME');
+const _buildNumber = String.fromEnvironment('FLUTTER_BUILD_NUMBER');
 
 extension _View on _AccountGateState {
+  Future<void> _openHelpDesk(BuildContext context) async {
+    final website = Uri.https('vpn.fortisnet.io', '/');
+    final email = Uri(scheme: 'mailto', path: _helpEmail);
+    Uri? failed;
+    bool opening = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) {
+          Future<void> open(Uri target) async {
+            if (opening) return;
+            update(() {
+              opening = true;
+              failed = null;
+            });
+            try {
+              await external(target);
+              if (context.mounted) Navigator.pop(context);
+            } catch (_) {
+              if (!context.mounted) return;
+              update(() {
+                opening = false;
+                failed = target;
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Help Desk'),
+            scrollable: true,
+            insetPadding: const EdgeInsets.all(20),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Visit vpn.fortisnet.io to learn more about Fortis VPN, '
+                  'or email our support team for help.',
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: opening ? null : () => open(website),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('Visit website'),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: opening ? null : () => open(email),
+                  icon: const Icon(Icons.mail_outline, size: 18),
+                  label: const Text('Send email'),
+                ),
+                if (failed != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    failed == website
+                        ? 'Could not open a browser. Copy the link instead.'
+                        : 'Could not open an email app. Copy the address instead.',
+                  ),
+                ],
+                CopyableValue(
+                  failed == website ? website.toString() : _helpEmail,
+                  label: failed == website ? 'website link' : 'email address',
+                  style: const TextStyle(color: Palette.secondary, fontSize: 13),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   String? get accountNotice =>
       recoveryWarning ??
       (api.session == null
@@ -70,6 +200,7 @@ extension _View on _AccountGateState {
         endDrawerEnableOpenDragGesture: false,
         onEndDrawerChanged: (open) {
           if (!open) {
+            stopWatchingPayment();
             _paymentsRequested = false;
             if (pair == null || api.session != null) resumeConnection = null;
             if (requested) {
@@ -92,21 +223,18 @@ extension _View on _AccountGateState {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
                     children: [
-                      Image.asset(
-                        'assets/fortis_mark.png',
-                        width: 14,
-                        height: 14,
-                      ),
-                      const SizedBox(width: 4),
-                      const Expanded(
-                        child: Text(
-                          'FortisNet VPN',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
+                      Expanded(
+                        child: ValueListenableBuilder<_Protection>(
+                          valueListenable: protection,
+                          builder: (context, status, _) {
+                            final restricted = verificationDelayed ||
+                                plan?.trial == 'setup' || plan?.setupRestricted == true;
+                            return _ProtectionLabel(
+                              restricted && status == _Protection.verified
+                                  ? _Protection.unverified
+                                  : status,
+                            );
+                          },
                         ),
                       ),
                       PopupMenuButton<_MenuDestination>(
@@ -117,6 +245,7 @@ extension _View on _AccountGateState {
                           _MenuDestination.account => openAccount(),
                           _MenuDestination.refresh => refreshDirectory?.call(),
                           _MenuDestination.logs => openLogs(),
+                          _MenuDestination.helpDesk => _openHelpDesk(context),
                         },
                         itemBuilder: (_) => [
                           PopupMenuItem(
@@ -150,6 +279,48 @@ extension _View on _AccountGateState {
                               ],
                             ),
                           ),
+                          const PopupMenuItem(
+                            value: _MenuDestination.helpDesk,
+                            child: Row(
+                              children: [
+                                Icon(Icons.support_agent_outlined),
+                                SizedBox(width: 12),
+                                Flexible(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Help Desk'),
+                                      Text(
+                                        _helpEmail,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Palette.secondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_buildName.isNotEmpty) ...[
+                            const PopupMenuDivider(color: Palette.secondary),
+                            PopupMenuItem(
+                              enabled: false,
+                              height: 28,
+                              child: Text(
+                                _buildNumber.isEmpty
+                                    ? 'Version $_buildName'
+                                    : 'Version $_buildName ($_buildNumber)',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Palette.secondary,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -231,6 +402,9 @@ extension _View on _AccountGateState {
                 context: context,
                 removeTop: true,
                 child: _Privacy(
+                  preparation: _afterRead != null
+                      ? (ip: _waitingIP)
+                      : preparing ? (ip: preferred) : null,
                   primary: primaryAction,
                   notice: refreshDirectory == null ? null : accountNotice,
                   activationVersion: activationVersion,

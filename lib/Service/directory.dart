@@ -21,6 +21,7 @@ class RegisteredNode {
   final int? availableSlots;
   final int? gatewayCost;
   final bool saved;
+  final int? connectedClients;
   RegisteredNode get savedCopy => RegisteredNode(
     id,
     location,
@@ -58,6 +59,7 @@ class RegisteredNode {
     this.availableSlots,
     this.gatewayCost,
     this.saved = false,
+    this.connectedClients,
   ]);
 }
 
@@ -107,6 +109,8 @@ class DirectorySnapshot {
               n.sustainedLoad,
               n.availableSlots,
               n.gatewayCost,
+              n.saved,
+              n.connectedClients,
             ),
       ],
       profileUnavailable: peers?.isEmpty == true,
@@ -150,6 +154,11 @@ class DirectorySnapshot {
           (cost is! int || cost < 0 || cost > 10000 || slots == null)) {
         throw const FormatException('Invalid gateway cost');
       }
+      final clients = entry['connectedClients'];
+      if (clients != null &&
+          (clients is! int || clients < 0 || clients > 32 || slots == null)) {
+        throw const FormatException('Invalid client count');
+      }
       final cpu = entry['cpuPercent'];
       if (cpu != null && (cpu is! int || cpu < 0 || cpu > 100)) {
         throw const FormatException('Invalid CPU reading');
@@ -177,6 +186,8 @@ class DirectorySnapshot {
             age < 30 && cpu != null && entry['sustainedLoad'] == true,
             slots as int?,
             cost as int?,
+            false,
+            age < 20 && entry["vpnReady"] == true ? clients as int? : null,
           ),
         );
       }
@@ -267,13 +278,22 @@ Future<DirectorySnapshot> fetchScope(String path) async {
   }
 }
 
+/// Read only public telemetry. A health refresh cannot change peer permissions.
+Future<RegisteredNode?> fetchGatewayHealth(RegisteredNode node) async {
+  if (!RegExp(r'^[a-z][a-z0-9-]{1,31}$').hasMatch(node.id)) return null;
+  final data = await _readDirectory('/api/nodes/${node.id}/health');
+  return data.nodes
+      .where((n) => n.id == node.id && n.ip == node.ip)
+      .firstOrNull;
+}
+
 Future<DirectorySnapshot> _readIp() => _readDirectory('/api/ip');
 Future<DirectorySnapshot> _readDirectory(
   String path, [
   Duration timeout = const Duration(seconds: 8),
 ]) async {
   final ipOnly = path == '/api/ip';
-  final trace = ipOnly ? diagnostics.exitIp() : diagnostics.directory();
+  final trace = ipOnly ? diagnostics.exitIp() : diagnostics.directory(path);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     Future<DirectorySnapshot> read() async {
@@ -311,6 +331,7 @@ Future<DirectorySnapshot> _readDirectory(
           throw const FormatException('Directory too large');
         }
         bytes.addAll(chunk);
+        trace.received = bytes.length;
       }
       final body = utf8.decode(bytes);
       final snapshot = DirectorySnapshot.parse(

@@ -11,6 +11,50 @@ const listing = DirectorySnapshot('192.0.2.1', [first, second]);
 
 void main() {
   for (final tablet in [false, true]) {
+    testWidgets(
+      'first country tap joins an in-flight refresh, tablet=$tablet',
+      (t) async {
+        t.view.physicalSize = tablet
+            ? const Size(1024, 1366)
+            : const Size(390, 880);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final response = Completer<DirectorySnapshot>();
+        final starts = <String>[];
+        var reads = 0;
+        final vpn = TabletVpn(
+          active: false,
+          busy: false,
+          connect: starts.add,
+          disconnect: () {},
+        );
+        final atlas = ServerAtlas(
+          fetch: () async => ++reads == 1 ? listing : await response.future,
+          tablet: tablet ? vpn : null,
+          phone: tablet ? null : vpn,
+          devicePanel: const SizedBox(),
+        );
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: tablet ? atlas : SingleChildScrollView(child: atlas),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.byTooltip('Expand United Kingdom'));
+        await t.pump();
+        await t.tap(find.text('United Kingdom'));
+        await t.tap(find.text('United Kingdom'));
+        expect(starts, isEmpty);
+        response.complete(DirectorySnapshot(first.ip, [second]));
+        await t.pumpAndSettle();
+        expect(starts, [second.ip]);
+        expect(reads, 2);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
     for (final outcome in [
       'ready',
       'offline',

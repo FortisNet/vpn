@@ -1,21 +1,58 @@
+import 'dart:ui' show PointerDeviceKind;
+import 'dart:collection';
+import 'dart:io';
 import 'dart:math' as math;
+
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'palette.dart';
 import 'Service/client_history.dart';
 
+part 'traffic_trend.dart';
+
+typedef SessionUsage = ({int elapsed, int down, int up});
+
+String formatTransfer(int? value) {
+  if (value == null) return "—";
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  var unit = 0;
+  var size = value.toDouble();
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit++;
+  }
+  return '${size.toStringAsFixed(unit == 0 ? 0 : 1)} ${units[unit]}';
+}
+
 typedef Rate = ({double down, double up, int time});
 
-/// One minute of inner IP throughput. Never bridge a gap or a counter reset.
+double? processCpuPercent(int? cpu, int? previous, int elapsedNs) =>
+    cpu != null &&
+        previous != null &&
+        cpu >= previous &&
+        elapsedNs > 0 &&
+        elapsedNs <= 15000000000
+    ? (cpu - previous) * 100000 / elapsedNs
+    : null;
+
+String formatAppCpu(double? percent) =>
+    percent == null ? '—' : '${percent.toStringAsFixed(1)}%';
+String formatAppMemory(int? bytes) =>
+    bytes == null ? '—' : '${(bytes / 1048576).toStringAsFixed(1)} MiB';
+
+/// The tray and peak readings use one minute. The interactive graph keeps an hour.
 class TrafficHistory {
   TrafficHistory({this.recorder});
   final ClientHistory? recorder;
   int? _historyRevision;
   int? _lossPermille, _jitterMs;
   final samples = <Rate>[];
-  List<TrafficPoint>? _points;
-  List<TrafficPoint> get _plot => _points ??= trafficPoints(samples);
+  final _trend = ListQueue<_Observation>();
+  int get chartSampleCount => _trend.length;
+  DateTime? firstObserved;
+  void established() => connectedAt ??= DateTime.now();
   int? _time, _cpuMicros, memoryBytes;
   double? cpuPercent;
   String packetLoss = '—', jitter = '—';
@@ -42,16 +79,18 @@ class TrafficHistory {
     }
   }
 
-  String get appCpu =>
-      cpuPercent == null ? '—' : '${cpuPercent!.toStringAsFixed(1)}%';
-  String get appMemory => memoryBytes == null
-      ? '—'
-      : '${(memoryBytes! / 1048576).toStringAsFixed(1)} MiB';
+  String get appCpu => formatAppCpu(cpuPercent);
+  String get appMemory => formatAppMemory(memoryBytes);
   int _down = 0, _up = 0;
+  DateTime? connectedAt;
+  int? get downloaded => _time == null ? null : _down;
+  int? get uploaded => _time == null ? null : _up;
 
   void clear() {
-    _points = null;
+    _trend.clear();
+    firstObserved = null;
     samples.clear();
+    connectedAt = null;
     _quality(null);
     _time = _cpuMicros = memoryBytes = null;
     cpuPercent = null;
@@ -62,6 +101,19 @@ class TrafficHistory {
         ? fields.last
         : null;
     if (quality != null) fields = fields.sublist(0, fields.length - 1);
+    DateTime? since;
+    if (fields.lastOrNull?.startsWith('since:') == true) {
+      final seconds = int.tryParse(fields.last.substring(6));
+      if (seconds != null && seconds > 0 && seconds < 253402300800) {
+        since = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+      }
+      fields = fields.sublist(0, fields.length - 1);
+    }
+    if (fields.isEmpty) {
+      firstObserved ??= DateTime.now();
+      connectedAt = since ?? connectedAt;
+      return;
+    }
     if (![3, 5, 7].contains(fields.length)) return clear();
     final time = int.tryParse(fields[0]);
     final down = int.tryParse(fields[1]);
@@ -74,23 +126,53 @@ class TrafficHistory {
         up < 0) {
       return clear();
     }
+    if (since != null) connectedAt = since;
     // A status event and the chart timer can read the same observation.
     if (time == _time && down == _down && up == _up) return;
     final elapsed = time - (_time ?? time);
-    if (elapsed <= 0 || elapsed > 15000000000 || down < _down || up < _up) {
+    if (_time != null && (elapsed <= 0 || down < _down || up < _up)) {
       clear();
-    } else {
-      if (elapsed < 500000000) return;
+    } else if (_time != null && elapsed > 15000000000) {
+      // Preserve earlier observations, but never interpolate across a sleep.
+      samples.clear();
+      _time = _cpuMicros = null;
+    } else if (_time != null && elapsed < 500000000) {
+      return;
+    }
+    final now = DateTime.now();
+    firstObserved ??= now;
+    connectedAt = since ?? connectedAt;
+    _quality(quality);
+    while (_trend.isNotEmpty && time - _trend.first.time > 3600000000000) {
+      _trend.removeFirst();
+    }
+    if (_time != null) {
       final scale = 8e9 / elapsed;
-      _points = null;
       samples.removeWhere((r) => time - r.time > 60000000000);
-      samples.add((
+      final rate = (
         down: (down - _down) * scale,
         up: (up - _up) * scale,
         time: time,
-      ));
+      );
+      samples.add(rate);
+      double peakDown = 0, peakUp = 0;
+      for (final sample in samples) {
+        peakDown = math.max(peakDown, sample.down);
+        peakUp = math.max(peakUp, sample.up);
+      }
+      _trend.add(
+        _Observation(
+          rate,
+          now,
+          down,
+          up,
+          peakDown,
+          peakUp,
+          _lossPermille,
+          _jitterMs,
+        ),
+      );
     }
-    _quality(quality);
     // CPU microseconds across all threads, measured against monotonic ns.
     // 100% is one full core. Never claim partial Apple data as the total.
     final extra = fields.skip(3).map(int.tryParse).toList();
@@ -99,10 +181,7 @@ class TrafficHistory {
         extra.every((v) => v != null && v >= 0);
     final cpu = valid ? extra[0]! + (singleProcess ? 0 : extra[2]!) : null;
     memoryBytes = valid ? extra[1]! + (singleProcess ? 0 : extra[3]!) : null;
-    cpuPercent =
-        cpu != null && _cpuMicros != null && cpu >= _cpuMicros! && elapsed > 0
-        ? (cpu - _cpuMicros!) * 100000 / elapsed
-        : null;
+    cpuPercent = processCpuPercent(cpu, _cpuMicros, elapsed);
     final usage = recorder ?? ClientHistory.shared;
     if (_time != null && _historyRevision == usage.revision && usage.enabled) {
       usage.record(
@@ -132,97 +211,390 @@ String formatRate(double? n) {
 
 const _blue = Color(0xff94baff);
 
-class TrafficChart extends StatelessWidget {
-  const TrafficChart(this.history, this.cpu, {super.key, this.showNode = true});
+class TrafficChart extends StatefulWidget {
+  const TrafficChart(
+    this.history,
+    this.cpu, {
+    super.key,
+    this.connectedClients,
+    this.location,
+    this.gateway,
+    this.usage,
+  });
   final TrafficHistory history;
-  final bool showNode;
+  final String? location, gateway;
+  final SessionUsage? usage;
   List<Rate> get samples => history.samples;
+  final int? connectedClients;
   final int? cpu;
   @override
-  Widget build(BuildContext context) {
-    final newest = samples.lastOrNull;
-    Widget metric(String title, String value, Color color) => Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: TextStyle(color: color, fontSize: 12)),
-          FittedBox(
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: Palette.text,
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-              ),
-            ),
+  State<TrafficChart> createState() => _TrafficChartState();
+}
+
+class _TrafficChartState extends State<TrafficChart> {
+  TrafficHistory get history => widget.history;
+  String? get location => widget.location;
+  String? get gateway => widget.gateway;
+  int? get cpu => widget.cpu;
+  SessionUsage? get usage => widget.usage;
+  _Metric? selected;
+  static const label = TextStyle(fontSize: 11, color: Palette.secondary);
+
+  Future<void> openGateway(BuildContext context) async {
+    final address = InternetAddress.tryParse(gateway ?? '');
+    if (address == null) return;
+    try {
+      if (await launchUrl(
+        Uri(scheme: 'https', host: address.address),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } catch (_) {
+      // Browser integration may be unavailable.
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the node address.')),
+      );
+    }
+  }
+
+  // The dialog shares the footer's expiry timers and never polls on its own.
+  ValueNotifier<(int?, int?)>? health;
+  void refreshHealth() {
+    if (health == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      health?.value = mounted ? (cpu, widget.connectedClients) : (null, null);
+    });
+  }
+
+  @override
+  void didUpdateWidget(TrafficChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cpu != cpu ||
+        oldWidget.connectedClients != widget.connectedClients) {
+      refreshHealth();
+    }
+  }
+
+  @override
+  void dispose() {
+    refreshHealth();
+    super.dispose();
+  }
+
+  Future<void> showHealth() async {
+    if (health != null) return;
+    final readings = ValueNotifier((cpu, widget.connectedClients));
+    health = readings;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Node CPU'),
+          scrollable: true,
+          content: ValueListenableBuilder(
+            valueListenable: readings,
+            builder: (_, value, _) {
+              final (load, clients) = value;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    load == null
+                        ? 'No recent CPU reading is available for this gateway.'
+                        : 'The gateway reported $load% CPU usage across all workloads. Readings expire after 30 seconds.',
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Connected clients · ${clients ?? "Unavailable"}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Counts active and standby tunnels on this node, excluding the monitor. Readings expire after 20 seconds.',
+                  ),
+                ],
+              );
+            },
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      health = null;
+      readings.dispose();
+    }
+  }
+
+  Widget header(BuildContext context) {
+    final elapsed = usage?.elapsed;
+    final since = elapsed == null
+        ? history.connectedAt ?? history.firstObserved
+        : DateTime.now().subtract(Duration(seconds: elapsed));
+    final clock = since == null
+        ? '—'
+        : TimeOfDay.fromDateTime(since).format(context);
+    final time = since == null || DateUtils.isSameDay(since, DateTime.now())
+        ? clock
+        : '${MaterialLocalizations.of(context).formatShortDate(since)} · $clock';
+    Widget action(
+      String title,
+      IconData icon,
+      VoidCallback onTap,
+      Widget child,
+    ) => Tooltip(
+      message: title,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: MediaQuery.textScalerOf(context).scale(26),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Expanded(
+                child: FittedBox(
+                  alignment: Alignment.centerRight,
+                  fit: BoxFit.scaleDown,
+                  child: child,
+                ),
+              ),
+              const SizedBox(width: 7),
+              Icon(icon, size: 15, color: Palette.secondary),
+            ],
+          ),
+        ),
       ),
     );
-    return Container(
-      decoration: BoxDecoration(
-        color: Palette.surface,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        children: [
-          Row(
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              metric('↓ Download', formatRate(newest?.down), Palette.accent),
-              metric('↑ Upload', formatRate(newest?.up), _blue),
-              if (showNode)
-                metric(
-                  'Node CPU',
-                  cpu == null ? 'Unavailable' : '$cpu%',
-                  Palette.secondary,
+              Text(
+                location ?? 'VPN node',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: Palette.text,
                 ),
+              ),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      elapsed == null && history.connectedAt == null
+                          ? 'Observed at $time'
+                          : 'Connected at $time',
+                      style: label,
+                    ),
+                    if (elapsed != null) ...[
+                      const Text(' · ', style: label),
+                      Text(
+                        '${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, '0')}',
+                        style: label,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              metric('App CPU', history.appCpu, Palette.secondary),
-              metric('App memory', history.appMemory, Palette.secondary),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Tooltip(
-            message: 'Estimated from incoming VPN gateway heartbeats. Loss covers up to 32 heartbeats. Jitter measures variation in arrival time.',
-            child: Row(
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: SizedBox(
+            height: 2 * MediaQuery.textScalerOf(context).scale(26),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                metric('Packet loss', history.packetLoss, Palette.secondary),
-                metric('Network jitter', history.jitter, Palette.secondary),
+                if (gateway != null)
+                  action(
+                    'Open node IP in browser',
+                    Icons.open_in_new,
+                    () => openGateway(context),
+                    Text('IP · $gateway', style: label),
+                  ),
+                action(
+                  'Percentage of total CPU time spent working across all cores '
+                  'on the VPN server. Idle time and time waiting for disk I/O '
+                  'are excluded from busy time. Click for connected clients.',
+                  Icons.info_outline,
+                  showHealth,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Node CPU', style: label),
+                      const Text(' · ', style: label),
+                      SizedBox(
+                        width: MediaQuery.textScalerOf(context).scale(34),
+                        child: Text(
+                          cpu == null ? '—' : '$cpu%',
+                          style: label,
+                          maxLines: 1,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            height: 56,
-            child: newest == null
-                ? const Center(
-                    child: Text(
-                      'Waiting for traffic samples…',
-                      style: TextStyle(color: Palette.secondary, fontSize: 12),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final latest = history.samples.isEmpty ? null : history._trend.lastOrNull;
+    Widget metric(
+      _Metric key,
+      String value, [
+      Color color = Palette.secondary,
+    ]) {
+      final active = selected == key;
+      return Expanded(
+        child: Tooltip(
+          message:
+              '${key.help}\n${active ? "Select again for download and upload." : "Select to chart this metric."}',
+          child: Semantics(
+            selected: active,
+            button: true,
+            child: InkWell(
+              onTap: () => setState(() => selected = active ? null : key),
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                height: MediaQuery.textScalerOf(context).scale(34),
+                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  color: active ? Palette.selectedNode : null,
+                  border: Border.all(
+                    color: active ? Palette.accent : Colors.transparent,
+                  ),
+                ),
+                alignment: Alignment.topLeft,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topLeft,
+                        child: Text(
+                          key.title,
+                          style: label.copyWith(
+                            color: active ? Palette.accent : color,
+                          ),
+                        ),
+                      ),
                     ),
-                  )
-                : CustomPaint(painter: _Plot(history._plot)),
-          ),
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '60s ago',
-                style: TextStyle(fontSize: 11, color: Palette.secondary),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          style: const TextStyle(
+                            color: Palette.text,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              Text(
-                'Now',
-                style: TextStyle(fontSize: 11, color: Palette.secondary),
-              ),
-            ],
+            ),
           ),
-        ],
+        ),
+      );
+    }
+
+    final grid = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            metric(_Metric.down, formatRate(latest?.rate.down), Palette.accent),
+            metric(_Metric.up, formatRate(latest?.rate.up), _blue),
+            metric(
+              _Metric.downloaded,
+              formatTransfer(usage?.down ?? history.downloaded),
+            ),
+            metric(
+              _Metric.uploaded,
+              formatTransfer(usage?.up ?? history.uploaded),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Row(
+          children: [
+            metric(_Metric.peakDown, formatRate(latest?.peakDown)),
+            metric(_Metric.peakUp, formatRate(latest?.peakUp)),
+            metric(_Metric.loss, history.packetLoss),
+            metric(_Metric.jitter, history.jitter),
+          ],
+        ),
+      ],
+    );
+    final plot = _Trend(history._trend, selected);
+    return Material(
+      color: Palette.sidebar,
+      shape: const Border(top: BorderSide(color: Palette.line)),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              child: header(context),
+            ),
+            const Divider(color: Palette.line, height: 1, thickness: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  if (box.maxWidth >= 700) {
+                    return Row(
+                      children: [
+                        SizedBox(width: 390, child: grid),
+                        const SizedBox(width: 18),
+                        Expanded(child: plot),
+                      ],
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [grid, const SizedBox(height: 5), plot],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -243,47 +615,4 @@ List<TrafficPoint> trafficPoints(List<Rate> data) {
         up: r.up / peak,
       ),
   ];
-}
-
-class _Plot extends CustomPainter {
-  _Plot(this.points);
-  final List<TrafficPoint> points;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final grid = Paint()..color = Palette.line;
-    for (var i = 0; i <= 2; i++) {
-      final y = 2 + (size.height - 4) * i / 2;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-    void draw(Color color, double Function(TrafficPoint) value) {
-      final path = Path();
-      late Offset last;
-      for (final r in points) {
-        last = Offset(
-          (size.width - 6) * r.x + 3,
-          size.height - 2 - (size.height - 4) * value(r),
-        );
-        if (r == points.first) {
-          path.moveTo(last.dx, last.dy);
-        } else {
-          path.lineTo(last.dx, last.dy);
-        }
-      }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..strokeJoin = StrokeJoin.round,
-      );
-      canvas.drawCircle(last, 2.5, Paint()..color = color);
-    }
-
-    draw(Palette.accent, (r) => r.down);
-    draw(_blue, (r) => r.up);
-  }
-
-  @override
-  bool shouldRepaint(_Plot old) => points != old.points;
 }

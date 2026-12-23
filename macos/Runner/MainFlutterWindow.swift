@@ -4,13 +4,14 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   private var menuBar: FortisMenuBar?
 
-  private var expandedWidth: CGFloat = 1000
+  private let compactWidth: CGFloat = 408
+  private var expandedWidth: CGFloat = 906
 
   private func showGlobe(_ visible: Bool) {
     let visibleFrame = screen?.visibleFrame ?? frame
     let current = contentRect(forFrameRect: frame)
-    if !visible && current.width > 408 { expandedWidth = max(850, current.width) }
-    let width = visible ? min(expandedWidth, visibleFrame.width) : 408
+    if !visible && current.width > compactWidth { expandedWidth = max(850, current.width) }
+    let width = visible ? min(expandedWidth, visibleFrame.width) : compactWidth
     contentMinSize = NSSize(width: 390, height: 585)
     guard !styleMask.contains(.fullScreen) else { return }
     var target = frame
@@ -22,7 +23,8 @@ class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentMinSize = NSSize(width: 850, height: 585)
-    let contentSize = NSSize(width: 1120, height: 730)
+    // The first collapse remembers this width for the globe button.
+    let contentSize = NSSize(width: expandedWidth, height: 730)
     self.appearance = NSAppearance(named: .darkAqua)
     self.contentViewController = flutterViewController
     self.setContentSize(contentSize)

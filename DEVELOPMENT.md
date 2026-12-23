@@ -193,7 +193,31 @@ Under **Device enrollment**, leave the invitation blank and tap **Enroll this de
 
 ## Native macOS VPN
 
-The Mac dashboard refreshes the public directory every five minutes while disconnected and idle in the foreground. While connected it schedules a separate exit check every 60 seconds. A lone eligible node is preselected. Opening the app only reads VPN status and directory data. Connect requires a fresh operator-approved `vpnReady` entry. The Mac creates a Secure Enclave key and verifies the enrollment response against the bundled public pin, device key and selected address. The app and extension share the data protection Keychain. An expired test identity may need operator recovery.
+### When the lease succeeds but London rejects admission
+
+Check the extension selected by macOS before resetting a device. The Flutter
+window and the packet tunnel can come from different copies of Fortis VPN.
+
+```sh
+pluginkit -m -v -i io.fortisnet.vpn.PacketTunnel
+pluginkit -m -A -D -v -i io.fortisnet.vpn.PacketTunnel
+```
+
+The first command shows the selected extension. The second lists registered
+copies. Compare their paths and versions with the signed build being tested.
+An older extension can obtain a lease yet omit the admission ticket from
+encrypted control records. Update the installed app and verify the selected
+path again. Hot reload only updates Dart.
+
+For an account-managed profile with no pending certificate change, the Mac
+app requests the lease before starting full-tunnel routing. It passes the
+ticket once in memory through the tunnel start options. The extension checks
+the profile and gateway, discards this ticket on certificate renewal and
+fetches fresh tickets for subsequent sessions. The gateway verifies both
+signatures and the current certificate. Direct product sessions keep their
+own authorization path. Never log start options or save them in VPN preferences.
+
+The Mac dashboard refreshes the public directory every five minutes while disconnected and idle in the foreground. While connected it schedules a separate exit check every 60 seconds. Quick Connect can target a lone eligible node. The list highlights a gateway only after exit verification. Opening the app only reads VPN status and directory data. Connect requires a fresh operator-approved `vpnReady` entry. The Mac creates a Secure Enclave key and verifies the enrollment response against the bundled public pin, device key and selected address. The app and extension share the data protection Keychain. An expired test identity may need operator recovery.
 
 On first Connect, approve the macOS VPN configuration. The embedded packet tunnel uses the shared Apple FortisWire worker, default IPv4 and IPv6 routes and DNS at 1.1.1.1. London provides IPv4 egress and the extension drops IPv6 packets. The dashboard checks the observed IP over a fresh HTTPS connection when the OS reports connected. An unverified exit means the IP was unavailable or different. Disconnect before leaving the test. Closing or quitting the app can leave the system VPN active. Use System Settings → VPN if needed.
 

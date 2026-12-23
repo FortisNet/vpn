@@ -2,8 +2,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/desktop_tray.dart';
 import 'package:fortis_vpn/country_header.dart';
+import 'package:fortis_vpn/city_card.dart';
 import 'package:fortis_vpn/network_globe.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
+import 'package:fortis_vpn/connection_progress.dart';
 
 import 'dart:async';
 import 'dart:io' show SocketException;
@@ -32,6 +34,7 @@ class RecordingTray implements DesktopTray {
 }
 
 class FakeWorker extends MacTunnel {
+  int starts = 0;
   String? peer;
   String reply = "unconfigured";
   String start = "connecting";
@@ -48,6 +51,7 @@ class FakeWorker extends MacTunnel {
       return answer;
     }
     if (method == "connect") {
+      starts++;
       peer = gateway;
       if (start == "connecting") reply = "connecting $gateway";
       return start;
@@ -216,8 +220,42 @@ void main() {
 
   const one = RegisteredNode('one', 'London', '198.51.100.1', 1, true);
   const two = RegisteredNode('two', 'Paris', '198.51.100.2', 3, true);
+  testWidgets('country tap during refresh connects once and highlights only a verified exit', (t) async {
+    final worker = FakeWorker();
+    final refresh = Completer<DirectorySnapshot>();
+    const data = DirectorySnapshot('192.0.2.4', [one, two]);
+    var reads = 0;
+    await t.pumpWidget(MaterialApp(home: DiscoveryDashboard(
+      tunnel: worker, fetch: () async => ++reads == 2 ? await refresh.future :
+          worker.reply.startsWith('connected ') ? DirectorySnapshot(one.ip, [one, two]) : data,
+    )));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Refresh'));
+    await t.pump();
+    await t.tap(find.text('United Kingdom'));
+    await t.pump();
+    expect(worker.starts, 0);
+    refresh.complete(data);
+    await t.pumpAndSettle();
+    expect(worker.starts, 1);
+    expect(worker.peer, one.ip);
+    Color? background(String name) => (t.widget<DecoratedBox>(
+      find.byKey(ValueKey('country-group-$name'))).decoration as BoxDecoration).color;
+    expect(background('United Kingdom'), Colors.transparent);
+    worker.reply = 'connected ${one.ip}';
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    expect(background('United Kingdom'), isNot(Colors.transparent));
+    expect(background(two.country), Colors.transparent);
+    worker.reply = 'disconnected';
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    expect(background('United Kingdom'), Colors.transparent);
+    expect(find.text('Quick Connect'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
-    'compact header keeps IP and selection while toggling the globe',
+    'compact header keeps IP without selecting a browsed globe marker',
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(408, 610);
@@ -240,8 +278,9 @@ void main() {
         lessThan(t.getTopLeft(find.text('Quick Connect')).dy),
       );
       await t.tap(find.byTooltip('Show globe'));
-      t.view.physicalSize = const Size(900, 610);
+      t.view.physicalSize = const Size(906, 610);
       await t.pumpAndSettle();
+      expect(t.getSize(find.byType(NetworkGlobe)).width, lessThanOrEqualTo(498));
       expect(find.textContaining('Connect routes Mac internet'), findsNothing);
       for (final label in [
         'The Globe',
@@ -266,7 +305,8 @@ void main() {
           find.byTooltip(w > 408 ? 'Hide globe' : 'Show globe'),
           findsOneWidget,
         );
-        expect(find.text('Selected · London'), findsOneWidget);
+        expect(find.text('Selected · London'), findsNothing);
+        expect(find.text('Quick Connect'), findsOneWidget);
       }
       await t.tap(find.byTooltip('Show globe'));
       t.view.physicalSize = const Size(900, 610);
@@ -279,7 +319,8 @@ void main() {
       await t.tap(find.byTooltip('Hide globe'));
       await t.pumpAndSettle();
       expect(find.byType(NetworkGlobe), findsNothing);
-      expect(find.text('Selected · London'), findsOneWidget);
+      expect(find.text('Selected · London'), findsNothing);
+      expect(find.text('Quick Connect'), findsOneWidget);
       expect(worker.peer, isNull);
       await t.pumpWidget(const SizedBox.shrink());
     },
@@ -568,7 +609,14 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.text('FortisNet VPN'), findsOneWidget);
+      expect(find.text('FortisNet VPN'), findsNothing);
+      expect(find.text('You are not protected'), findsNothing);
+      expect(t.widget<Text>(find.text('VPN disconnected')).style?.color,
+          const Color(0xffff627c));
+      expect(t.getCenter(find.text('198.51.100.50')).dy,
+          closeTo(t.getCenter(find.byTooltip('Hide globe')).dy, 1));
+      expect(find.text('VPN disconnected'), findsOneWidget);
+      expect(find.byIcon(Icons.gpp_bad_outlined), findsOneWidget);
       expect(find.text(one.ip), findsNothing);
       await t.tap(find.byTooltip('Expand United Kingdom'));
       await t.pumpAndSettle();
@@ -693,6 +741,7 @@ void main() {
         27,
       );
       final tray = RecordingTray();
+      var exit = london.ip;
       final fake = FakeWorker()
         ..reply = 'connected ${london.ip} 0 0 0 0 1048576 0 2097152';
       await t.pumpWidget(
@@ -700,7 +749,7 @@ void main() {
           home: DiscoveryDashboard(
             tunnel: fake,
             tray: tray,
-            fetch: () async => DirectorySnapshot(london.ip, [london, two]),
+            fetch: () async => DirectorySnapshot(exit, [london, two]),
           ),
         ),
       );
@@ -711,14 +760,21 @@ void main() {
         'lon',
       );
       expect(find.text('27%'), findsOneWidget);
+      expect(find.text('IP · ${london.ip}'), findsOneWidget);
+      expect(find.textContaining('London, United Kingdom'), findsOneWidget);
+      expect(find.byType(TrafficChart), findsOneWidget);
+      expect(
+        t.getBottomLeft(find.byType(TrafficChart)).dy,
+        lessThan(t.getTopLeft(find.text('App Memory  3.0 MiB')).dy),
+      );
       fake.reply =
           'connected ${london.ip} 5000000000 5000000 2500000 100000 1048576 200000 2097152 q:31:12';
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
-      expect(find.text('8.00 Mbps'), findsOneWidget);
-      expect(find.text('4.00 Mbps'), findsOneWidget);
-      expect(find.text('6.0%'), findsOneWidget);
-      expect(find.text('3.0 MiB'), findsOneWidget);
+      expect(find.text('8.00 Mbps'), findsNWidgets(2));
+      expect(find.text('4.00 Mbps'), findsNWidgets(2));
+      expect(find.text('App CPU  6.0%'), findsOneWidget);
+      expect(find.text('App Memory  3.0 MiB'), findsOneWidget);
       expect(find.text('3.1%'), findsOneWidget);
       expect(find.text('12 ms'), findsOneWidget);
       expect(tray.snapshot.nodeLocation, london.location);
@@ -735,10 +791,14 @@ void main() {
           [1.0, 1.0, 0.5],
         ],
       });
+      exit = two.ip;
       fake.reply = 'connected ${two.ip} 10000000000 6000000 3500000';
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
       expect(find.text('27%'), findsNothing);
+      expect(find.text('IP · ${london.ip}'), findsNothing);
+      expect(find.text('IP · ${two.ip}'), findsOneWidget);
+      expect(find.textContaining('London, United Kingdom'), findsNothing);
       expect(tray.snapshot.nodeIp, two.ip);
       expect(tray.snapshot.chartPayload?['points'], isEmpty);
       expect(tray.snapshot.chartPayload?['cpu'], '—');
@@ -791,6 +851,13 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(fake.targets, [b.ip]);
+      expect(find.text('Switching gateways'), findsOneWidget);
+      expect(find.text('IP · ${b.ip}'), findsOneWidget);
+      expect(find.text('IP · ${one.ip}'), findsOneWidget);
+      expect(
+        t.getBottomLeft(find.byType(ConnectionProgress)).dy,
+        lessThanOrEqualTo(t.getTopLeft(find.byType(TrafficChart)).dy),
+      );
       expect(fake.stopped, isFalse);
       expect(fake.peer, isNull);
       if (outcome == 'cancel') {
@@ -800,11 +867,14 @@ void main() {
       }
       fake.switched.complete(outcome == 'cancel' ? 'switched' : outcome);
       await t.pumpAndSettle();
+      expect(find.byType(ConnectionProgress), findsNothing);
+      expect(find.text('IP · ${b.ip}'), outcome == 'switched' ? findsOneWidget : findsNothing);
+      expect(find.text('IP · ${one.ip}'), outcome == 'switchFailed' ? findsOneWidget : findsNothing);
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
       if (outcome == 'cancel') {
         expect(
-          find.text('You are not protected', skipOffstage: false),
+          find.text('VPN disconnected', skipOffstage: false),
           findsOneWidget,
         );
       } else {
@@ -888,14 +958,15 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final fake = FakeWorker();
+      final proof = Completer<DirectorySnapshot>();
       await tester.pumpWidget(
         MaterialApp(
           home: DiscoveryDashboard(
             tunnel: fake,
-            fetch: () async => DirectorySnapshot(
-              fake.reply.startsWith('connected ') ? fake.peer! : '198.51.100.9',
-              [one, if (multiple) two],
-            ),
+            fetch: () async {
+              if (fake.reply.startsWith('connected ')) return proof.future;
+              return DirectorySnapshot('198.51.100.9', [one, if (multiple) two]);
+            },
           ),
         ),
       );
@@ -904,7 +975,7 @@ void main() {
       await tester.tap(find.byTooltip('Expand ${node.country}'));
       await tester.pumpAndSettle();
       expect(find.text('Quick Connect'), findsOneWidget);
-      expect(find.text('You are not protected'), findsOneWidget);
+      expect(find.text('VPN disconnected'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text(node.location),
         65,
@@ -916,24 +987,76 @@ void main() {
             .first,
       );
       await tester.pumpAndSettle();
+      bool highlighted() => tester.widget<CityCard>(find.byKey(ValueKey(node.id))).selected;
+      expect(highlighted(), isFalse);
       await tester.tap(find.text(node.location));
       await tester.pumpAndSettle();
       expect(fake.peer, node.ip);
+      expect(highlighted(), isFalse);
+      expect(find.text('FortisWire handshake'), findsOneWidget);
+      expect(find.text('IP · ${node.ip}'), findsOneWidget);
+      expect(find.byType(TrafficChart), findsNothing);
       fake.reply = 'connected ${node.ip}';
       await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(find.text('Checking the exit'), findsOneWidget);
+      expect(find.byType(TrafficChart), findsNothing);
+      expect(highlighted(), isFalse);
+      proof.complete(DirectorySnapshot(node.ip, [one, if (multiple) two]));
       await tester.pumpAndSettle();
       expect(find.text('VPN connected', skipOffstage: false), findsOneWidget);
+      expect(highlighted(), isTrue);
+      expect(find.byType(ConnectionProgress), findsNothing);
+      expect(find.byType(TrafficChart), findsOneWidget);
       expect(find.text('Disconnect'), findsOneWidget);
       await tester.tap(find.text('Disconnect'));
       await tester.pumpAndSettle();
       expect(fake.stopped, isTrue);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text(multiple ? 'Connect' : 'Quick Connect'), findsOneWidget);
+      expect(highlighted(), isFalse);
+      expect(find.text('Quick Connect'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
+  testWidgets(
+    'account bar only shows the VPN shield for a verified exit',
+    (t) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final fake = FakeWorker()..reply = 'connected ${one.ip}';
+      var ip = two.ip;
+      await t.pumpWidget(
+        AccountGate(
+          child: MaterialApp(
+            home: DiscoveryDashboard(
+              tunnel: fake,
+              fetch: () async => DirectorySnapshot(ip, [one]),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('VPN disconnected'), findsNothing);
+      expect(find.byIcon(Icons.gpp_bad_outlined), findsOneWidget);
+      fake.reply = 'recovering ${one.ip}';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      ip = one.ip;
+      fake.reply = 'connected ${one.ip}';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.text('You are protected'), findsOneWidget);
+      expect(find.byIcon(Icons.gpp_bad_outlined), findsNothing);
+      expect(find.image(const AssetImage('assets/fortis_mark.png')), findsOneWidget);
+      fake.reply = 'disconnected';
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.text('VPN disconnected'), findsOneWidget);
+      expect(find.text('You are protected'), findsNothing);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets(
     'restore, mismatch, recovery and verification need no fresh start',
     (t) async {
@@ -949,6 +1072,7 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.text('Exit IP unverified'), findsOneWidget);
+      expect(find.byType(TrafficChart), findsNothing);
       fake.reply = 'recovering ${one.ip}';
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
@@ -978,7 +1102,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('did not allow'), findsOneWidget);
     expect(
-      find.text('You are not protected', skipOffstage: false),
+      find.text('VPN disconnected', skipOffstage: false),
       findsOneWidget,
     );
     await t.pumpWidget(const SizedBox.shrink());

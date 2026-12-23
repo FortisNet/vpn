@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'copyable_value.dart';
 import 'diagnostics.dart';
 import 'palette.dart';
 
@@ -55,7 +56,7 @@ class _LogDrawerState extends State<LogDrawer> {
           child: ListenableBuilder(
             listenable: diagnostics,
             builder: (context, _) {
-              final rows = diagnostics.newest;
+              final rows = diagnostics.events;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -95,30 +96,51 @@ class _LogDrawerState extends State<LogDrawer> {
                             separatorBuilder: (_, _) =>
                                 const Divider(color: Palette.line),
                             itemBuilder: (_, i) {
-                              final row = rows[i].split('  ');
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    row.first.substring(11, 23),
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Palette.secondary,
-                                    ),
+                              final row = rows[i];
+                              return InkWell(
+                                onTap: () => showDialog<void>(
+                                  context: context,
+                                  builder: (_) => _Details(row),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
                                   ),
-                                  Text(
-                                    row.last,
-                                    style: TextStyle(
-                                      color:
-                                          RegExp(
-                                            r'failed|error|timeout|invalid|denied|HTTP [45]',
-                                            caseSensitive: false,
-                                          ).hasMatch(row.last)
-                                          ? Palette.muted
-                                          : Palette.text,
-                                    ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              row.time
+                                                  .toIso8601String()
+                                                  .substring(11, 23),
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color: Palette.secondary,
+                                              ),
+                                            ),
+                                            Text(
+                                              row.summary,
+                                              style: TextStyle(
+                                                color: row.failed
+                                                    ? Palette.muted
+                                                    : Palette.text,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Icons.chevron_right,
+                                        size: 18,
+                                        color: Palette.secondary,
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               );
                             },
                           ),
@@ -152,4 +174,72 @@ class _LogDrawerState extends State<LogDrawer> {
       ),
     );
   }
+}
+
+class _Details extends StatelessWidget {
+  const _Details(this.event);
+  final DiagnosticEvent event;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: diagnostics,
+    builder: (context, _) {
+      final current = diagnostics.latest(event);
+      final fields = current.details.entries;
+      return AlertDialog(
+        backgroundColor: Palette.surface,
+        insetPadding: const EdgeInsets.all(16),
+        title: Text(current.isRequest ? 'Request details' : 'Event details'),
+        content: SizedBox(
+          width: 430,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final field in fields)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          field.key,
+                          style: const TextStyle(
+                            color: Palette.secondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        Text(
+                          field.value,
+                          style: TextStyle(
+                            color: field.key == 'Result' && current.failed
+                                ? Palette.muted
+                                : Palette.text,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const Divider(color: Palette.line),
+                const Text(
+                  'Headers, query values, credentials and body contents are excluded for privacy.',
+                  style: TextStyle(fontSize: 12, color: Palette.secondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          CopyButton(
+            label: 'details',
+            text: fields.map((e) => '${e.key}: ${e.value}').join('\n'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      );
+    },
+  );
 }

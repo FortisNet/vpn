@@ -88,7 +88,7 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         return@setMethodCallHandler
                     }
-                    "productExpiry", "installProduct", "accountProof", "activateAccount", "enroll", "forget", "revocationID" -> {
+                    "renewAccount", "recoverAccount", "productExpiry", "installProduct", "accountProof", "activateAccount", "enroll", "forget", "revocationID" -> {
                         val renewal = call.method == "productExpiry" || (managed.hasProduct() &&
                             call.method in setOf("installProduct", "accountProof"))
                         if ((!renewal && (waiting || FortisService.state !in listOf("down", "denied", "failed"))) ||
@@ -99,6 +99,7 @@ class MainActivity : FlutterFragmentActivity() {
                         kotlin.concurrent.thread {
                             val response = try {
                                 when (call.method) {
+                                    "renewAccount", "recoverAccount" -> managed.renewAccount(call.arguments as String)
                                     "productExpiry" -> managed.productExpiry()
                                     "installProduct" -> { managed.installProduct(call.arguments as String); "ok" }
                                     "accountProof" -> managed.accountProof(call.arguments as String)
@@ -111,7 +112,7 @@ class MainActivity : FlutterFragmentActivity() {
                             runOnUiThread {
                                 updating.set(false)
                                 result.success(response)
-                                if (response == "ok" && call.method in setOf("enroll", "forget", "activateAccount", "installProduct")) {
+                                if (response == "installed" || response == "ok" && call.method in setOf("enroll", "forget", "activateAccount", "installProduct")) {
                                     channel.invokeMethod("profileChanged", null)
                                 }
                             }
@@ -153,6 +154,10 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         return@setMethodCallHandler
                     }
+                    "processMetrics" -> {
+                        result.success(processMetrics())
+                        return@setMethodCallHandler
+                    }
                     "status" -> Unit
                     "connect" -> if (!updating.get() && !waiting && FortisService.state in listOf("down", "denied", "failed")) {
                         if (!FortisService.provisioned(this)) {
@@ -179,17 +184,20 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> { result.notImplemented(); return@setMethodCallHandler }
                 }
                 val snapshot = if (waiting) "permission" else FortisService.snapshot()
-                val metrics = if (snapshot.startsWith("active/")) runCatching {
-                    // The VPN service and UI share a process. Read current RSS
-                    // on the existing status cadence without walking the heap.
-                    val pages = java.io.File("/proc/self/statm").readText().split(' ')[1].toLong()
-                    val rss = pages * android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
-                    val cpu = android.os.Process.getElapsedCpuTime() * 1000L
-                    "/metrics/${android.os.SystemClock.elapsedRealtimeNanos()}/$cpu/$rss"
-                }.getOrDefault("") else ""
+                val metrics = if (snapshot.startsWith("active/")) {
+                    processMetrics()?.joinToString("/", prefix = "/metrics/").orEmpty()
+                } else ""
                 result.success(snapshot + metrics)
             }
     }
+
+    // The Android VPN service and the UI share a process.
+    private fun processMetrics(): List<Long>? = runCatching {
+        val pages = java.io.File("/proc/self/statm").readText().split(' ')[1].toLong()
+        val rss = pages * android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+        val cpu = android.os.Process.getElapsedCpuTime() * 1000L
+        listOf(android.os.SystemClock.elapsedRealtimeNanos(), cpu, rss)
+    }.getOrNull()
 
     private fun launch() {
         FortisService.state = "opening"

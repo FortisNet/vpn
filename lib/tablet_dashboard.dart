@@ -5,6 +5,7 @@ class TabletVpn {
     required this.connect,
     required this.disconnect,
     required this.active,
+    this.verified = false,
     required this.busy,
     this.message,
     this.gateway,
@@ -14,7 +15,13 @@ class TabletVpn {
   });
   final ValueChanged<String> connect;
   final VoidCallback disconnect;
-  final bool active, busy;
+  // Active includes permission, handshake and recovery. Only a verified
+  // association may select a row or a marker.
+  final bool active, busy, verified;
+
+  RegisteredNode? connected(List<RegisteredNode> servers) =>
+      connectedNode(servers, gateway: gateway, verified: active && verified);
+
   final String? message, gateway;
   final ValueChanged<String>? switchTo;
   final bool switching, degraded;
@@ -36,7 +43,7 @@ class _TabletDashboard extends StatefulWidget {
     required this.canCheck,
     required this.checkingSwitch,
     required this.connectNode,
-    required this.chosen,
+    required this.connected,
     required this.device,
     required this.servers,
     required this.points,
@@ -53,7 +60,7 @@ class _TabletDashboard extends StatefulWidget {
   final bool canCheck;
   final String? checkingSwitch;
   final ValueChanged<RegisteredNode> connectNode;
-  final String? chosen;
+  final RegisteredNode? connected;
   final Widget device;
   final List<RegisteredNode> servers;
   final List<VpnNode> points;
@@ -72,22 +79,8 @@ class _TabletDashboardState extends State<_TabletDashboard> {
   final list = ScrollController();
   final _city = CityScroll();
   Set<String> get expanded => widget.expanded;
-  String? selected;
   bool device = false, revealIp = false;
   static const muted = TextStyle(color: Palette.secondary);
-
-  @override
-  void didUpdateWidget(covariant _TabletDashboard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.chosen != widget.chosen) selected = widget.chosen;
-    if (widget.servers.isEmpty) {
-      selected = null;
-      expanded.clear();
-    } else if (oldWidget.servers.isEmpty ||
-        (selected != null && !widget.servers.any((s) => s.id == selected))) {
-      selected = null;
-    }
-  }
 
   @override
   void dispose() {
@@ -104,7 +97,6 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     final server = widget.servers.where((s) => s.id == p.id).firstOrNull;
     setState(() {
       device = false;
-      selected = p.id;
       search.clear();
       if (server != null) expanded.add(country(server));
     });
@@ -112,7 +104,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     _city.reveal(p.id, list);
   }
 
-  Widget group(String name, List<RegisteredNode> servers, String? current) {
+  Widget group(String name, List<RegisteredNode> servers) {
     final key = name;
     final open = expanded.contains(key) || search.text.trim().isNotEmpty;
     return Padding(
@@ -124,6 +116,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
           children: [
             CountryHeader(
               name: name,
+              selected: widget.connected?.country == name,
               nodes: widget.servers.where((s) => s.country == name).toList(),
               expanded: open,
               fresh: widget.fresh,
@@ -140,7 +133,6 @@ class _TabletDashboardState extends State<_TabletDashboard> {
               },
               onConnect:
                   widget.canCheck &&
-                      widget.refresh != null &&
                       servers.any((s) => s.canRecheck) &&
                       !widget.vpn.active &&
                       !widget.vpn.busy
@@ -148,7 +140,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                   : null,
             ),
             if (open) ...[
-              for (final s in servers) serverRow(s, current == s.id),
+              for (final s in servers) serverRow(s, widget.connected?.id == s.id),
             ],
           ],
         ),
@@ -162,10 +154,6 @@ class _TabletDashboardState extends State<_TabletDashboard> {
         s.canRecheck &&
         !widget.vpn.busy &&
         (!widget.vpn.active || widget.vpn.canSwitch(s, widget.servers));
-    void connect() {
-      setState(() => selected = s.id);
-      widget.connectNode(s);
-    }
 
     return Padding(
       key: _city.keyFor(s.id),
@@ -174,7 +162,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
         color: chosen ? Palette.selectedNode : Palette.sidebar,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
-          onTap: canStart ? connect : null,
+          onTap: canStart ? () => widget.connectNode(s) : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             child: Row(
@@ -223,11 +211,11 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     minimumSize: const Size(88, 40),
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                   ),
-                  onPressed: canStart ? connect : null,
+                  onPressed: canStart ? () => widget.connectNode(s) : null,
                   child: Text(
                     widget.vpn.active
                         ? (widget.vpn.gateway == s.ip
-                              ? 'Current'
+                              ? (chosen ? 'Current' : 'Unverified')
                               : widget.checkingSwitch == s.id
                               ? 'Checking…'
                               : 'Switch')
@@ -248,10 +236,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     final period = AccountGate.freePeriod(context);
     final primary = AccountGate.primaryAction(context);
     final pins = widget.points;
-    final node =
-        widget.servers.where((s) => s.id == selected).firstOrNull ??
-        widget.servers.firstOrNull;
-    final current = node?.id;
+    final node = widget.connected;
     final focus = node == null ? null : pin(node);
     final query = search.text.trim().toLowerCase();
     final live = byCountry(
@@ -382,35 +367,36 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                           ),
                         ),
                       for (final e in live.entries)
-                        group(e.key, e.value, current),
+                        group(e.key, e.value),
                       if (live.isEmpty && widget.servers.isNotEmpty)
                         const Text('No matching locations', style: muted),
                     ],
                   ),
                 ),
                 const Divider(),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.shield_outlined,
-                      color: Palette.muted,
-                      size: 19,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          strings.localize(
-                            widget.vpn.message ?? 'VPN status unchecked',
+                if (!AccountGate.present(context) || widget.vpn.message != 'Disconnected')
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.shield_outlined,
+                        color: Palette.muted,
+                        size: 19,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            strings.localize(
+                              widget.vpn.message ?? 'VPN status unchecked',
+                            ),
+                            maxLines: 4,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -457,7 +443,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
               border: Border.all(color: Palette.line),
             ),
             child: StatisticsPanel(
-              gateway: widget.vpn.active ? widget.vpn.gateway : null,
+              gateway: node?.ip,
               globe: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

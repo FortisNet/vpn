@@ -13,6 +13,8 @@ class DirectFixture extends Guest {
   final actions = <String>[];
   bool shared = false;
   bool hosted = false;
+  int reads = 0;
+  int paymentReads = 0;
   String url = 'https://checkout.stripe.com/pay';
   Map<String, dynamic>? order;
   @override
@@ -39,6 +41,11 @@ class DirectFixture extends Guest {
       }
       return {'device': 'b' * 64, 'random': 'd' * 43, 'challenge': 'c' * 43};
     }
+    if (path == 'payments') {
+      paymentReads++;
+      return {'payments': []};
+    }
+    if (path == 'vpn') reads++;
     final plan = await super.request(path, body);
     plan['access']['capabilities'] = [
       'guestCheckout',
@@ -114,6 +121,51 @@ void main() {
     await t.pump(const Duration(milliseconds: 350));
   }
 
+  testWidgets('checkout polls only in the open foreground account drawer', (
+    t,
+  ) async {
+    final api = DirectFixture()..hosted = true;
+    await open(t, api, []);
+    await tap(t, 'Buy 3 months');
+    final before = api.reads;
+    for (var i = 1; i <= 12; i++) {
+      await t.pump(const Duration(seconds: 10));
+      await t.pumpAndSettle();
+      expect(api.reads, before + i);
+    }
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await t.pump(const Duration(seconds: 20));
+    expect(api.reads, before + 12);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(api.reads, before + 13);
+    await t.pump(const Duration(seconds: 10));
+    await t.pumpAndSettle();
+    expect(api.reads, before + 14);
+    await t.tap(find.byTooltip('Close account'));
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 30));
+    expect(api.reads, before + 14);
+    AccountGate.showAccount(t.element(find.text('Globe')));
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 20));
+    expect(api.reads, before + 15);
+  });
+
+  testWidgets('refresh visible receipts once when checkout activates', (
+    t,
+  ) async {
+    final api = DirectFixture()..hosted = true;
+    await open(t, api, []);
+    await tap(t, 'Buy 3 months');
+    await tap(t, 'Payments');
+    expect(api.paymentReads, 1);
+    api.paid = true;
+    await t.pump(const Duration(seconds: 10));
+    await t.pumpAndSettle();
+    expect(api.paymentReads, 2);
+  });
+
   testWidgets(
     'account checkout keeps the device session and waits for verified access',
     (t) async {
@@ -131,11 +183,16 @@ void main() {
         'https://account.fortisnet.io/payment.html#${'x' * 43}',
       );
       expect(find.text('FortisNet VPN · Active'), findsNothing);
+      final before = api.reads;
+      await t.pump(const Duration(seconds: 9));
+      expect(api.reads, before);
       api.paid = true;
-      await t.pump(const Duration(seconds: 3));
+      await t.pump(const Duration(seconds: 1));
       await t.pumpAndSettle();
       expect(find.text('FortisNet VPN · Active'), findsOneWidget);
       expect(api.session, 'guest');
+      await t.pump(const Duration(seconds: 20));
+      expect(api.reads, before + 1);
     },
   );
 

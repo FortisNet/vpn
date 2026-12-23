@@ -19,6 +19,12 @@ func test() throws {
   let legacy = try Identity.leaseTicket(Data("{}".utf8))
   let ticket = try Identity.leaseTicket(Data(#"{"admission":"abc.e_f.g-h"}"#.utf8))
   precondition(legacy.isEmpty && ticket == "abc.e_f.g-h")
+  let options = Identity.startOptions(ticket, "a", "gateway")
+  precondition(Identity.startTicket(options, "a", "gateway") == ticket)
+  precondition(Identity.startTicket(options, "b", "gateway") == nil)
+  precondition(Identity.startTicket(options, "a", "other") == nil)
+  precondition(Identity.startOptions(ticket, "direct-a", "gateway") == nil)
+  precondition(Identity.startTicket(Identity.startOptions("invalid", "a", "gateway"), "a", "gateway") == nil)
   for value in ["", "a.b", "a.b.c.d", "a.b.c\n", String(repeating: "a", count: 768) + ".b.c"] {
     rejected { _ = try Identity.leaseTicket(JSONSerialization.data(withJSONObject: ["admission": value])) }
   }
@@ -87,6 +93,16 @@ func test() throws {
   rejected { _ = try direct.profile(Data(),now:1800000000) }
   rejected { try Identity.forget { _ in errSecInteractionNotAllowed } }
   var current = profile
+  var single = profile
+  single.backups = nil
+  single.location = nil
+  var expanded = single
+  expanded.backups = ["192.0.2.2": standby.server]
+  expanded.location = "London"
+  try DeviceExchange.checkPoolUpdate(single, expanded)
+  rejected { try DeviceExchange.checkPoolUpdate(single, single) }
+  expanded.nextChallenge = Data([0])
+  rejected { try DeviceExchange.checkPoolUpdate(single, expanded) }
   if invite.host != nil {
     let old = try DeviceExchange.validated(Data(contentsOf: URL(fileURLWithPath: "profile.json")), invite, device)
     var bad = invite

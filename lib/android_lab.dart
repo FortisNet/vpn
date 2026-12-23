@@ -1,3 +1,4 @@
+import 'app_stats_footer.dart';
 import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
@@ -39,20 +40,6 @@ class TunnelUsage {
     }
     return TunnelUsage(values[0], values[1], values[2]);
   }
-
-  static String bytes(int value) {
-    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-    var unit = 0;
-    var size = value.toDouble();
-    while (size >= 1024 && unit < units.length - 1) {
-      size /= 1024;
-      unit++;
-    }
-    return '${size.toStringAsFixed(unit == 0 ? 0 : 1)} ${units[unit]}';
-  }
-
-  String get duration =>
-      '${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, '0')}';
 }
 
 class AndroidLab extends StatefulWidget {
@@ -186,6 +173,21 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   bool foreground = true;
   String? queued, queuedIP, gatewayIP, switchMessage;
   bool switching = false;
+  String? targetIP;
+  bool preparing = false;
+
+  ConnectionStep? get progress {
+    if (preparing) return ConnectionStep.preparing;
+    if (!foreground || error != null) return null;
+    if (switching && targetIP != gatewayIP) return ConnectionStep.switching;
+    return switch (state) {
+      RouteState.permission => ConnectionStep.permission,
+      RouteState.opening => ConnectionStep.handshake,
+      RouteState.reconnecting || RouteState.networkRetry => ConnectionStep.recovering,
+      RouteState.active when managed && verified == null && !switching => ConnectionStep.verifying,
+      _ => null,
+    };
+  }
   int switchID = 0;
 
   String? policy;
@@ -232,7 +234,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       generation++;
       verified = null;
       lastSnapshot = null;
-      switchMessage = 'Switching to $target…';
+      targetIP = target;
+      switchMessage = 'Switching gateways…';
     });
     String? result;
     try {
@@ -245,6 +248,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     if (!mounted || switchID != attempt) return;
     setState(() {
       switching = false;
+      targetIP = null;
       switchMessage = result == 'switched'
           ? null
           : 'Switch failed. Check the active gateway.';
@@ -255,7 +259,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   void resetSwitch() {
     switchID++;
-    gatewayIP = switchMessage = null;
+    gatewayIP = switchMessage = targetIP = null;
+    preparing = false;
     switching = false;
   }
 
@@ -350,7 +355,13 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       return;
     }
     if (action == 'disconnect' || action == 'connect') resetSwitch();
-    if (action == 'connect') enrollmentMessage = null;
+    if (action == 'connect') {
+      setState(() {
+        preparing = true;
+        targetIP = gateway;
+        enrollmentMessage = null;
+      });
+    }
     if (pending) {
       if (action != 'status') {
         queued = action;
@@ -456,7 +467,13 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       lastSnapshot = identity;
       final current = ++generation;
       setState(() {
+        final requested = targetIP;
         if (next != RouteState.active) resetSwitch();
+        if (next == RouteState.opening || next == RouteState.permission) {
+          targetIP = requested;
+        }
+        if (!switching && next == RouteState.active) targetIP = null;
+        preparing = false;
         gatewayIP = peer;
         state = next;
         cipher = suite;
@@ -475,6 +492,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         verified = null;
         cipher = null;
         usage.value = null;
+        preparing = false;
+        targetIP = null;
         missingProfile = e is PlatformException && e.code == 'missing_profile';
         error = missingProfile
             ? (managed || unconfigured
@@ -552,6 +571,12 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final exitVerified = managed && state == RouteState.active && verified == true;
+    AccountGate.reportProtection(
+      context,
+      exitVerified,
+      disconnected: state == RouteState.down || state == RouteState.denied || state == RouteState.failed,
+    );
     final running = [
       RouteState.permission,
       RouteState.opening,
@@ -596,6 +621,22 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       RouteState.failed => 'Tunnel unavailable',
     };
     return MobileDashboard(
+      footer: (node, measuredAt, checking) => ValueListenableBuilder<TunnelUsage?>(
+        valueListenable: usage,
+        builder: (context, sample, _) => AppStatsFooter(
+          sample == null ? null : history,
+          step: checking != null ? ConnectionStep.checking : progress,
+          target: checking?.ip ?? targetIP,
+          usage: sample == null
+              ? null
+              : (elapsed: sample.elapsed, down: sample.download, up: sample.upload),
+          gateway: gatewayIP,
+          node: node,
+          readHealth: fetchGatewayHealth,
+          measuredAt: measuredAt,
+          hideIp: AccountGate.hideIp(context),
+        ),
+      ),
       tablet: TabletVpn(
         degraded: history.degraded,
         connect: (ip) => refresh('connect', gateway: ip),
@@ -604,11 +645,12 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         switching: switching,
         disconnect: () => refresh('disconnect'),
         active: running,
+        verified: exitVerified,
         busy: updating,
         message:
             error ??
             (unconfigured && !running && policy != 'interrupted'
-                ? 'You are not protected'
+                ? 'Disconnected'
                 : message),
       ),
       controls: [
@@ -634,45 +676,6 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             Text(cipher!, style: const TextStyle(color: Colors.tealAccent)),
           ],
         ],
-        ValueListenableBuilder<TunnelUsage?>(
-          valueListenable: usage,
-          builder: (context, sample, _) {
-            if (sample == null) return const SizedBox.shrink();
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TrafficChart(history, null, showNode: false),
-                const SizedBox(height: 18),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 20,
-                  runSpacing: 12,
-                  children: [
-                    for (final item in [
-                      ('Session', sample.duration),
-                      ('Uploaded', TunnelUsage.bytes(sample.upload)),
-                      ('Downloaded', TunnelUsage.bytes(sample.download)),
-                    ])
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            item.$1,
-                            style: const TextStyle(color: Colors.white70),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            item.$2,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
         const SizedBox(height: 24),
         if (state == RouteState.denied)
           const Text('Tap Connect again and allow Android to set up the VPN.'),

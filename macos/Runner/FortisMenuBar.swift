@@ -152,10 +152,13 @@ private struct TrayChart: View {
         metric("↓ Download", traffic.download, accent)
         metric("↑ Upload", traffic.upload, blue)
         metric("Node CPU", traffic.cpu, secondary)
+          .help("Percentage of total CPU time spent working across all cores on the VPN server. Idle time and time waiting for disk I/O are excluded from busy time.")
       }
       HStack {
         metric("App CPU", traffic.appCpu, secondary)
+          .help("App and tunnel CPU time divided by elapsed time between readings. 100% means one full core. Using several cores can exceed 100%.")
         metric("App memory", traffic.appMemory, secondary)
+          .help("The app and tunnel memory footprints added together, divided by 1,048,576 bytes per MiB.")
       }
       HStack {
         metric("Packet loss", traffic.packetLoss, secondary)

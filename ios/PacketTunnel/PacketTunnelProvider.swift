@@ -1,5 +1,6 @@
 import Network
 import NetworkExtension
+import OSLog
 
 // One packet socket per association. Closing an old socket discards its queued
 // packets. Swift owns the app ends and the worker owns the opposite ends.
@@ -100,6 +101,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var refresh: Task<Void, Never>?
   private var productTask: Task<Void,Never>?
   private var profileID: String?
+  private var initialTicket: String?
   private var monitor: NWPathMonitor?
   private var pathType: NWInterface.InterfaceType?
   private var pathRevision = 0
@@ -119,6 +121,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var candidate: Session?
   private var handoff: ExitHandoff?
   private var switchReply: ((Data?) -> Void)?
+  private let handoffLog = Logger(subsystem: "io.fortisnet.vpn", category: "handoff")
 
   override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
     queue.async {
@@ -159,7 +162,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         }
         self.switchReply = reply
         self.handoff = ExitHandoff(target: target, slot: profile.slot)
-        try self.launch(profile, key, switching: true)
+        // Reserve both exits until the candidate proves it can carry traffic.
+        try self.launch(profile, key, switching: true, primary: peer)
       } catch {
         if self.switchReply != nil { self.abortSwitch() }
         else { reply(nil) }
@@ -246,11 +250,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   }
 
   private func promote(_ spare: Session) throws {
-    guard (0...1200).contains(spare.health.age), let bytes = try handoff?.promote(),
-          write(spare.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
-    queue.asyncAfter(deadline: .now() + 4) { [weak self, weak spare] in
-      guard let self, let spare, self.candidate === spare,
-            self.handoff?.probe?.packet == bytes else { return }
+    guard (0...1200).contains(spare.health.age), let bytes = try handoff?.promote() else { throw WireError.transport }
+    try sendProof(spare, bytes, phase: .confirming)
+  }
+
+  private func sendProof(_ current: Session, _ bytes: [UInt8], phase: ExitHandoff.Phase) throws {
+    guard candidate === current, handoff?.pending(bytes, phase: phase) == true else { throw WireError.transport }
+    func send(_ fd: Int32) -> Bool {
+      let n = write(fd, bytes, bytes.count)
+      return n == bytes.count || (n < 0 && (errno == EAGAIN || errno == EINTR || errno == ENOBUFS))
+    }
+    guard send(current.packets.fd) else { throw WireError.transport }
+    handoffLog.info("Exit proof started, confirmation: \(phase == .confirming)")
+    for delay in ExitHandoff.retryDelaysMS {
+      queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self, weak current] in
+        guard let self, let current, self.candidate === current,
+              self.handoff?.pending(bytes, phase: phase) == true else { return }
+        if !send(current.packets.fd) { self.abortSwitch() }
+      }
+    }
+    queue.asyncAfter(deadline: .now() + 4) { [weak self, weak current] in
+      guard let self, let current, self.candidate === current,
+            self.handoff?.pending(bytes, phase: phase) == true else { return }
+      self.handoffLog.error("Exit proof timed out, confirmation: \(phase == .confirming)")
       self.abortSwitch()
     }
   }
@@ -275,13 +297,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   }
 
   private func checkCandidate(_ current: Session) throws {
-    queue.asyncAfter(deadline: .now() + 4) { [weak self, weak current] in
-      guard let self, let current, self.candidate === current, self.handoff?.phase != .parked,
-            !(current.reserve && self.handoff?.phase == .confirming) else { return }
-      self.abortSwitch()
-    }
     guard let bytes = try handoff?.admitted() else { throw WireError.transport }
-    guard write(current.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
+    try sendProof(current, bytes, phase: .checking)
   }
 
   private func candidatePackets(_ current: Session, _ profile: Profile) {
@@ -300,7 +317,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                                consume: { packet in
         // Drain only proofs here. The owner keeps both directions of
         // packetFlow until the serial queue commits the verified switch.
-        _ = self.handoff?.accept(packet, park: current.reserve)
+        if self.handoff?.accept(packet, park: current.reserve) == true {
+          self.handoffLog.info("Candidate exit proof verified")
+        }
         return true
       }) { _, _ in false }
       if phase == .checking && handoff?.phase == .parked {
@@ -325,7 +344,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         standbySchedule.promoted()
         scheduleStandby(after: reply == nil ? 0.65 : 0.25)
       } else if phase == .checking, handoff?.phase == .confirming, let bytes = handoff?.probe?.packet {
-        guard write(current.packets.fd, bytes, bytes.count) == bytes.count else { throw WireError.transport }
+        try sendProof(current, bytes, phase: .confirming)
       }
     } catch { abortSwitch() }
   }
@@ -339,6 +358,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return
       }
       self.profileID = id
+      self.initialTicket = Identity.startTicket(options, id, config.serverAddress)
       let connectivity = RenewalConnectivity()
       if id.hasPrefix("direct-") { self.productTask = Task { await Identity.renewProducts(connectivity) } }
       self.uploaded = 0
@@ -420,6 +440,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         openSession()
         return
       }
+      initialTicket = nil
       let epoch = generation
       refresh = Task { [weak self] in
         let updated = try? await DeviceExchange.fetch(invite, key)
@@ -458,11 +479,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       guard id == profileID, let peer, let configured = protocolConfiguration.serverAddress else { throw WireError.profile }
       _ = try signed.forPeer(configured)
       let profile = try signed.forPeer(peer)
-      try launch(profile, key, switching: false)
+      let ticket = initialTicket
+      initialTicket = nil
+      try launch(profile, key, switching: false, startup: ticket)
     } catch { reject(error) }
   }
 
-  private func launch(_ profile: Profile, _ key: SecKey, switching: Bool, primary: String? = nil) throws {
+  private func launch(_ profile: Profile, _ key: SecKey, switching: Bool, primary: String? = nil, startup: String? = nil) throws {
     let direct = profileID?.hasPrefix("direct-") == true
     let dir = try profile.credentials()
     let current: Session
@@ -491,6 +514,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       do {
         try Task.checkCancellation()
         if direct { ticket = try Identity.productTicket(context.key, profile) }
+        else if let startup { ticket = startup }
         else { ticket = try await Identity.lease(context.key, profile.gateway, primary: primary) }
         try Task.checkCancellation()
       }

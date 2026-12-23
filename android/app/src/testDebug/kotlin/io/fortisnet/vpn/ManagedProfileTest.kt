@@ -41,6 +41,14 @@ class ManagedProfileTest {
             assertThrows(Exception::class.java) { initial.checkExpansion(renewed) }
             assertThrows(Exception::class.java) { initial.checkExpansion(initial) }
             initial.checkReplacement(renewed)
+            assertNull(ManagedProfile.replacement(invite, initial.envelope, pair.public, initial.renewAfter - 1) { error("early") })
+            assertSame(renewed, ManagedProfile.replacement(invite, initial.envelope, pair.public, initial.renewAfter) {
+                assertEquals(initial.next, it)
+                renewed
+            })
+            assertThrows(Exception::class.java) {
+                ManagedProfile.replacement(invite, initial.envelope, pair.public, initial.renewAfter) { initial }
+            }
             assertEquals(File(dir, "revocation-id").readText(), renewed.revocationID)
             assertNotEquals(initial.revocationID, renewed.revocationID)
             assertThrows(Exception::class.java) { ManagedProfile(invite, renewed.envelope, pair.public) }

@@ -81,8 +81,8 @@ void main() {
       await t.tap(find.text('Tokyo'));
       await t.pumpAndSettle();
       expect(
-        t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected!.id,
-        'jp',
+        t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected,
+        isNull,
       );
       await t.pump(const Duration(seconds: 4));
       await t.pumpAndSettle();

@@ -288,6 +288,14 @@ struct ExitHandoff {
   let target: String
   let slot: Int
 
+  // A dropped datagram must not consume the entire four-second proof window.
+  // Reuse the challenge within a phase so delayed replies remain usable.
+  static let retryDelaysMS = [300, 720, 1700]
+  func pending(_ packet: [UInt8], phase expected: Phase) -> Bool {
+    (expected == .checking || expected == .confirming) &&
+      phase == expected && probe?.packet == packet
+  }
+
   mutating func admitted() throws -> [UInt8] {
     guard phase == .preparing else { throw WireError.transport }
     phase = .checking

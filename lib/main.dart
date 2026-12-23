@@ -1,5 +1,6 @@
 import 'Service/client_history.dart';
 import 'statistics_panel.dart';
+import 'country_label.dart';
 
 import 'dart:io' show Platform;
 
@@ -111,7 +112,7 @@ class _VpnDashboardState extends State<VpnDashboard> {
   final _expanded = <String>{};
   final _countryKeys = <String, GlobalKey>{};
   List<VpnNode> _nodes = const [];
-  VpnNode? _selected;
+  VpnNode? _browsed;
   VpnNode? _connected;
   bool _loading = true;
   bool _busy = false;
@@ -139,7 +140,6 @@ class _VpnDashboardState extends State<VpnDashboard> {
       if (!mounted) return;
       setState(() {
         _nodes = nodes;
-        _selected = _fastest();
         _loading = false;
       });
     } catch (_) {
@@ -195,13 +195,13 @@ class _VpnDashboardState extends State<VpnDashboard> {
 
   void _select(VpnNode node, {bool fromMap = false}) {
     setState(() {
-      _selected = node;
+      _browsed = node;
       _expanded.add(node.countryCode);
       if (fromMap) _search.clear();
     });
     if (fromMap) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _selected?.id != node.id) return;
+        if (!mounted || _browsed?.id != node.id) return;
         final country = _countryKeys[node.countryCode]?.currentContext;
         if (country != null) {
           Scrollable.ensureVisible(
@@ -215,7 +215,7 @@ class _VpnDashboardState extends State<VpnDashboard> {
   }
 
   Future<void> _toggleConnection() =>
-      _changeConnection(_connected == null ? (_selected ?? _fastest()) : null);
+      _changeConnection(_connected == null ? (_browsed ?? _fastest()) : null);
 
   Future<void> _onTrayConnection(String? countryCode) async {
     if (countryCode == null && _connected != null) {
@@ -250,7 +250,10 @@ class _VpnDashboardState extends State<VpnDashboard> {
       }
     } finally {
       if (mounted) {
-        setState(() => _busy = false);
+        setState(() {
+          _busy = false;
+          _browsed = null;
+        });
         await _updateTray();
       }
     }
@@ -389,7 +392,7 @@ class _VpnDashboardState extends State<VpnDashboard> {
                                                     }
                                                   })
                                                 : null,
-                                            selected: _selected,
+                                            selected: _connected,
                                             connected: _connected,
                                             onSelect: _select,
                                           ),
@@ -461,13 +464,13 @@ class _VpnDashboardState extends State<VpnDashboard> {
                               Expanded(
                                 child: NetworkGlobe(
                                   nodes: _nodes,
-                                  selected: _selected,
+                                  selected: _connected,
                                   onSelect: (node) =>
                                       _select(node, fromMap: true),
                                 ),
                               ),
                               const SizedBox(height: 6),
-                              _NodeDetails(node: _selected),
+                              _NodeDetails(node: _connected ?? _browsed),
                             ],
                           ),
                         ),
@@ -584,7 +587,7 @@ class _CountryGroup extends StatelessWidget {
                       _Flag(node: country),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: Text(
+                        child: CountryLabel(
                           country.country,
                           style: const TextStyle(
                             fontSize: 13,

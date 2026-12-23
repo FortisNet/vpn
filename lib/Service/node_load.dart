@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'vpn_service.dart';
 import 'directory.dart';
+import 'country_region.dart';
 import 'preview_vpn_service.dart';
 
 extension NodeLoad on RegisteredNode {
@@ -10,6 +11,8 @@ extension NodeLoad on RegisteredNode {
   String get country {
     final parts = location.split(',');
     final region = parts.last.trim();
+    final member = CountryRegion.lookup(region);
+    if (member != null) return member.name;
     for (final p in previewLocations) {
       if (p.countryCode.toLowerCase() == region.toLowerCase() ||
           p.country.toLowerCase() == region.toLowerCase() ||
@@ -20,6 +23,8 @@ extension NodeLoad on RegisteredNode {
     }
     return parts.length > 1 ? region : 'Other locations';
   }
+
+  CountryRegion? get region => CountryRegion.lookup(country)?.region;
 
   String get loadLabel => cpuPercent == null || age >= 30
       ? 'CPU unavailable'
@@ -45,6 +50,7 @@ Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
 bool _measured(RegisteredNode n) =>
     n.vpnReady && n.age < 30 && n.cpuPercent != null;
 String countryFlag(String country) {
+  country = CountryRegion.lookup(country)?.code ?? country;
   for (final location in previewLocations) {
     if (location.country == country) return location.flag;
   }
