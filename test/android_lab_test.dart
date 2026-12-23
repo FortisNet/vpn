@@ -32,13 +32,13 @@ void main() {
     status = 'active/1/aes128/1/10/20/metrics/1000000000/100000/10485760';
     await tester.pumpWidget(AndroidLab(probe: () async => true));
     await tester.pumpAndSettle();
-    expect(find.text('10.0 MiB'), findsOneWidget);
+    expect(find.text('App Memory  10.0 MiB'), findsOneWidget);
     status =
         'active/1/aes128/2/40/60/q:31:12/metrics/2000000000/120000/11534336';
     await tester.pump(const Duration(milliseconds: 550));
     await tester.pumpAndSettle();
-    expect(find.text('2.0%'), findsOneWidget);
-    expect(find.text('11.0 MiB'), findsOneWidget);
+    expect(find.text('App CPU  2.0%'), findsOneWidget);
+    expect(find.text('App Memory  11.0 MiB'), findsOneWidget);
     expect(find.text('3.1%'), findsOneWidget);
     expect(find.text('12 ms'), findsOneWidget);
     expect(find.text('HTTPS verified'), findsOneWidget);
@@ -56,7 +56,7 @@ void main() {
     status = 'active/1/aes128/2/30/40/q:0:9/metrics/2000000000/120000/11534336';
     await tester.pump(const Duration(milliseconds: 550));
     await tester.pumpAndSettle();
-    expect(find.text('11.0 MiB'), findsOneWidget);
+    expect(find.text('App Memory  11.0 MiB'), findsOneWidget);
     expect(directory(), same(original));
     status =
         'active/1/aes128/3/60/70/q:80:90/metrics/3000000000/140000/11534336';
@@ -286,10 +286,12 @@ void main() {
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
       expect(find.text('Waiting for Android permission'), findsOneWidget);
+      expect(find.text('Waiting for permission'), findsOneWidget);
       status = 'denied';
       await tester.pump(const Duration(milliseconds: 550));
       await tester.pump();
       expect(find.text('VPN permission denied'), findsOneWidget);
+      expect(find.text('Waiting for permission'), findsNothing);
       expect(probes, 0);
       status = 'active';
       await tester.pump(const Duration(milliseconds: 550));
@@ -512,6 +514,7 @@ void main() {
     await tester.tap(find.text('Connect'));
     await tester.pumpAndSettle();
     expect(find.text('Authenticating gateway…'), findsOneWidget);
+    expect(find.text('FortisWire handshake'), findsOneWidget);
   });
 
   testWidgets('usage updates without repeated probes and resets on renewal', (

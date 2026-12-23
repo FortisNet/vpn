@@ -67,6 +67,7 @@ void main() {
           body: ServerAtlas(
             tablet: TabletVpn(
               active: true,
+              verified: true,
               busy: false,
               gateway: london.ip,
               connect: (_) => fail('started another tunnel'),
@@ -144,7 +145,7 @@ void main() {
       expect(find.text(other.ip), findsNothing);
       await t.tap(find.byKey(const ValueKey('expand-United Kingdom')));
       await t.pumpAndSettle();
-      expect(find.text(london.ip), findsNWidgets(2));
+      expect(find.text(london.ip), findsOneWidget);
       expect(find.text(other.ip), findsOneWidget);
       expect(
         find.byKey(const ValueKey('country-United Kingdom')),
@@ -155,8 +156,8 @@ void main() {
       await t.tap(find.text(other.ip));
       await t.pumpAndSettle();
       expect(
-        t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected!.id,
-        other.id,
+        t.widget<NetworkGlobe>(find.byType(NetworkGlobe)).selected,
+        isNull,
       );
       expect(requests, [other.ip]);
       await t.enterText(find.byType(TextField), 'tokyo');

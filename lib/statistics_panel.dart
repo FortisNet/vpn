@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'Service/network_statistics.dart';
 import 'Service/node_load.dart' show countryFlag;
+import 'Service/country_region.dart';
 import 'Service/preview_vpn_service.dart' show previewLocations;
 import 'Service/client_history.dart';
 import 'palette.dart';
@@ -286,13 +287,16 @@ class _NetworkViewState extends State<_NetworkView> {
   String label(String code) {
     if (code == 'world') return 'All countries';
     if (code == 'ZZ') return 'Other locations';
+    final member = CountryRegion.lookup(code);
     final name =
+        member?.name ??
         previewLocations
             .where((p) => p.countryCode == code)
             .firstOrNull
             ?.country ??
         code;
-    return '${countryFlag(code)}  $name';
+    final suffix = member == null ? '' : '  ${member.region.flag}';
+    return '${countryFlag(code)}  $name$suffix';
   }
 
   @override

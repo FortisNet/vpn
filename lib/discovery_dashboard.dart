@@ -1,3 +1,4 @@
+import 'app_stats_footer.dart';
 import 'statistics_panel.dart';
 import 'diagnostics.dart';
 import 'account.dart';
@@ -16,6 +17,7 @@ import 'traffic_chart.dart';
 import 'network_globe.dart';
 import 'Service/vpn_service.dart';
 import 'Service/directory.dart';
+import 'Service/gateway_selection.dart';
 import 'palette.dart';
 import 'Service/node_load.dart';
 import 'country_header.dart';
@@ -142,11 +144,6 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       _search.clear();
       search = '';
       expanded.add(pin.country);
-      if (!active && !changing) {
-        selected =
-            leastBusy(city) ?? city.where((n) => n.canRecheck).firstOrNull;
-        failure = null;
-      }
       _city.reveal(city.first.id, _list);
     });
     unawaited(load(country: pin.country));
@@ -172,9 +169,13 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   bool _profileBlocked = false;
   String? message;
   bool busy = false;
-  bool _countryLookup = false;
+  String? _loadingCountry;
   DateTime? updated;
-  RegisteredNode? selected;
+  String? startingIp;
+  List<RegisteredNode> get entries => snapshot?.nodes ?? const [];
+  RegisteredNode? get peer =>
+      entries.where((node) => node.ip == gateway).firstOrNull;
+
   Timer? polling;
   String state = 'checking';
   String? gateway;
@@ -204,15 +205,34 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   bool get active => gateway != null;
   String? switching;
+  bool choosing = false, switchingPath = false;
+  ConnectionStep? get progress {
+    if (stopping || (changing && active)) return null;
+    if (switching != null && state == 'connected' && switching != gateway) {
+      return switchingPath ? ConnectionStep.switching : ConnectionStep.checking;
+    }
+    if (state == 'connecting') return ConnectionStep.handshake;
+    if (state == 'recovering') return ConnectionStep.recovering;
+    if (state == 'connected' && busy && !verified) return ConnectionStep.verifying;
+    if (state == 'disconnected') {
+      if (changing) return ConnectionStep.preparing;
+      if (choosing) return ConnectionStep.checking;
+    }
+    return null;
+  }
   bool get stopping => state == 'disconnecting';
   bool get verified =>
       state == 'connected' && active && snapshot?.clientIp == gateway;
-  bool get canConnect =>
-      state == 'disconnected' &&
-      !changing &&
-      !busy &&
-      selected?.canRecheck == true &&
-      snapshot?.nodes.contains(selected) == true;
+  bool get canStart =>
+      state == 'disconnected' && !changing && !choosing && !busy;
+  bool get hasCandidates => entries.any((node) => node.canRecheck);
+
+  Future<void> quickConnect() {
+    if (entries.length == 1 && entries.single.canRecheck) {
+      return connectNode(entries.single);
+    }
+    return connectCountry(null);
+  }
 
   String get label => switch (state) {
     'connected' =>
@@ -250,6 +270,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       }
       if (ip != null) failure = null;
       history.clear();
+      if (next == 'connected' && state == 'connecting') history.established();
       state = next;
       gateway = ip;
       if (refreshIp) {
@@ -326,7 +347,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
           state != 'connected') {
         return;
       }
-      if (selected?.location != node.location ||
+      if (peer?.location != node.location ||
           snapshot?.nodes.any(
                 (n) =>
                     n.id == node.id &&
@@ -339,6 +360,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
         _update(() => failure = 'Server no longer available.');
         return;
       }
+      _update(() => switchingPath = true);
       final result = await widget.tunnel.call('switch', node.ip);
       if (!mounted || generation != before || changing || stopping) return;
       if (result == 'switched') {
@@ -351,43 +373,57 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
         }
       }
     } finally {
-      if (mounted) _update(() => switching = null);
+      if (mounted) {
+        _update(() {
+          switchingPath = false;
+          switching = null;
+        });
+      }
     }
   }
 
-  Widget cityCard(RegisteredNode node) {
+  Widget cityCard(RegisteredNode node, RegisteredNode? connected, String? location) {
     final connect = state == 'disconnected' && node.canRecheck;
     final canSwitch =
         state == 'connected' &&
         node.canRecheck &&
         gateway != node.ip &&
-        selected?.location == node.location;
+        location == node.location;
     return CityCard(
       key: ValueKey(node.id),
       node: node,
-      selected: selected?.id == node.id,
+      selected: connected?.id == node.id,
       action: connect
           ? 'Connect'
           : canSwitch
           ? (switching == node.ip ? 'Switching…' : 'Switch')
           : null,
-      onTap: busy || changing || switching != null
+      onTap: (busy && !connect) || choosing || changing || switching != null
           ? null
           : connect
-          ? () {
-              _update(() {
-                selected = node;
-                failure = null;
-              });
-              unawaited(change(true));
-            }
+          ? () => connectNode(node)
           : canSwitch
           ? () => switchTo(node)
           : null,
     );
   }
 
+  Future<void> checkAvailability(String? country) async {
+    _update(() => choosing = true);
+    try {
+      if (busy) {
+        final needsScope = _loadingCountry != null && _loadingCountry != country;
+        await directoryLoad;
+        if (!mounted || !foreground || active || !needsScope) return;
+      }
+      await load(country: country);
+    } finally {
+      if (mounted) _update(() => choosing = false);
+    }
+  }
+
   Future<void> connectCountry(String? country, {bool resumed = false}) async {
+    if (choosing || changing || state != 'disconnected') return;
     final missing = snapshot?.profileUnavailable == true;
     if (resumed && missing) {
       _update(() => _profileBlocked = true);
@@ -406,10 +442,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     )) {
       return;
     }
-    if (changing || busy || state != 'disconnected') return;
     final before = generation;
-    await load(country: country);
+    await checkAvailability(country);
     if (!mounted ||
+        !foreground ||
         before != generation ||
         active ||
         changing ||
@@ -428,59 +464,61 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       return;
     }
     final best = leastBusy(snapshot!.nodes, country);
-    _update(() {
-      selected = best;
-      failure = best == null
-          ? 'No available gateway. Refresh the server list and retry.'
-          : null;
-    });
-    if (best != null) await change(true);
-  }
-
-  Future<void> change(bool start) async {
-    final wanted = selected;
-    if (start &&
-        !AccountGate.allowConnection(
-          context,
-          preferred: wanted?.ip,
-          resume: () async {
-            await directoryLoad;
-            if (!mounted || !foreground || active || wanted == null) return;
-            await load(country: wanted.country);
-            if (mounted &&
-                foreground &&
-                selected?.id == wanted.id &&
-                selected?.ip == wanted.ip &&
-                canConnect) {
-              await change(true);
-            }
-          },
-        )) {
+    if (best == null) {
+      _update(() => failure = 'No available gateway. Refresh the server list and retry.');
       return;
     }
-    if (changing || (start ? !canConnect : !active || stopping)) return;
-    if (start &&
-        !AccountGate.hasDirectAccess(context) &&
-        (selected!.saved ||
-            updated == null ||
-            DateTime.now().difference(updated!).inSeconds + selected!.age >=
-                selected!.lifetime)) {
-      final node = selected!;
-      final before = generation;
-      await load(country: node.country);
-      if (!mounted ||
-          selected?.vpnReady != true ||
-          before != generation ||
-          !canConnect ||
-          node.id != selected!.id ||
-          node.ip != selected!.ip ||
-          node.location != selected!.location) {
+    await connectNode(best);
+  }
+
+  Future<void> connectNode(RegisteredNode wanted) async {
+    if (choosing || changing || state != 'disconnected') return;
+    final before = generation;
+    if (busy) {
+      await checkAvailability(wanted.country);
+      if (!mounted || !foreground || before != generation || !canStart) return;
+      if (resolveTarget(entries, wanted)?.vpnReady != true) {
+        _update(() => failure = 'Server no longer available. Choose another server.');
         return;
       }
     }
-    final ip = start ? selected!.ip : gateway!;
+    if (!AccountGate.allowConnection(
+      context,
+      preferred: wanted.ip,
+      resume: () async {
+        await directoryLoad;
+        if (!mounted || !foreground || active) return;
+        await load(country: wanted.country);
+        if (mounted && foreground && canStart && resolveTarget(entries, wanted)?.vpnReady == true) {
+          await connectNode(wanted);
+        }
+      },
+    )) {
+      return;
+    }
+    final node = resolveTarget(entries, wanted);
+    if (!canStart || node == null) return;
+    if (!AccountGate.hasDirectAccess(context) &&
+        (node.saved || updated == null ||
+            DateTime.now().difference(updated!).inSeconds + node.age >= node.lifetime)) {
+      await checkAvailability(node.country);
+      if (!mounted || !foreground || before != generation || !canStart ||
+          resolveTarget(entries, node)?.vpnReady != true) {
+        return;
+      }
+    }
+    await _requestTunnel(target: node.ip);
+  }
+
+  Future<void> disconnect() => _requestTunnel(target: null);
+
+  Future<void> _requestTunnel({required String? target}) async {
+    final start = target != null;
+    if (changing || (start ? !canStart : !active || stopping)) return;
+    final ip = target ?? gateway!;
     _update(() {
       changing = true;
+      startingIp = target;
       failure = null;
     });
     final response = await widget.tunnel.call(
@@ -488,7 +526,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       start ? ip : null,
     );
     if (!mounted) return;
-    _update(() => changing = false);
+    _update(() {
+      changing = false;
+      startingIp = null;
+    });
     if (response == 'connecting' || response == 'disconnecting') {
       transition(response, ip);
       return;
@@ -512,7 +553,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     unawaited(setGlobe(false, initial: true));
     WidgetsBinding.instance.addObserver(this);
     if (widget.fetch == fetchDirectory) unawaited(restore());
-    unawaited(widget.tray?.start((_) => change(!active)));
+    unawaited(widget.tray?.start((_) => active ? disconnect() : quickConnect()));
     // Reopening a window on a live tunnel should only fetch its group.
     unawaited(
       poll().then((_) {
@@ -550,7 +591,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     final epoch = generation;
     _update(() {
       busy = true;
-      _countryLookup = country != null;
+      _loadingCountry = country;
     });
     DirectorySnapshot? next;
     String? error;
@@ -616,19 +657,6 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       });
     }
     _update(() {
-      final prior = selected;
-      if (active) {
-        selected = next?.nodes.where((n) => n.ip == gateway).firstOrNull;
-      } else {
-        selected = next?.nodes
-            .where((n) => n.id == prior?.id && n.ip == prior?.ip && n.vpnReady)
-            .firstOrNull;
-        if (prior == null &&
-            next?.nodes.length == 1 &&
-            next!.nodes.single.vpnReady) {
-          selected = next.nodes.single;
-        }
-      }
       expiry?.cancel();
       snapshot =
           next ??
@@ -665,16 +693,13 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
           expireDirectory(data.nodes, next),
           profileUnavailable: data.profileUnavailable,
         );
-        selected = snapshot!.nodes
-            .where((n) => n.ip == selected?.ip)
-            .firstOrNull;
         scheduleExpiry(epoch, next);
       });
     });
   }
 
   int? get cpu {
-    final current = selected;
+    final current = peer;
     return current != null &&
             current.ip == gateway &&
             updated != null &&
@@ -689,23 +714,21 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     setState(changeState);
     final tray = widget.tray;
     if (tray == null) return;
-    final node = active && selected?.ip != gateway ? null : selected;
+    final node = peer;
     unawaited(
       tray.update(
         TraySnapshot(
           nodes: const [],
           connected: null,
           systemVpn: true,
-          busy: changing || stopping || (!active && !canConnect),
+          busy: changing || stopping || (!active && (!canStart || !hasCandidates)),
           linkActive: active,
           exitVerified: verified,
           linkStatus: label,
           error: failure,
           nodeLocation: node?.location,
           nodeIp: gateway ?? node?.ip,
-          traffic: state == 'connected'
-              ? List.unmodifiable(history.samples)
-              : null,
+          traffic: verified ? List.unmodifiable(history.samples) : null,
           cpu: cpu,
           appCpu: history.appCpu,
           appMemory: history.appMemory,
@@ -718,9 +741,12 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   @override
   Widget build(BuildContext context) {
+    AccountGate.reportProtection(context, verified, disconnected: state == 'disconnected');
     final data = snapshot;
     const muted = TextStyle(color: Palette.secondary);
     final nodes = data?.nodes ?? const <RegisteredNode>[];
+    final connected = connectedNode(nodes, gateway: gateway, verified: verified);
+    final current = peer;
     final primary = AccountGate.primaryAction(context);
     final period = AccountGate.freePeriod(context);
     final notice = AccountGate.notice(context);
@@ -740,7 +766,6 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     );
     final width = MediaQuery.sizeOf(context).width;
     final wide = width > compactWidth && hiddenAtWidth != width;
-    final details = wide && width >= 720;
     // Keep the country list steady while the map slides into view.
     final sidebar = wide ? compactWidth - 32 : width - 32;
     final panelWidth = width - compactWidth;
@@ -752,11 +777,20 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
         : const <VpnNode>[];
     final ready =
         state == 'disconnected' &&
-        !busy &&
+        !choosing &&
         (nodes.any((n) => n.canRecheck) || data?.profileUnavailable == true);
-    final quick = selected == null || nodes.length == 1;
     final ip = data?.clientIp;
     return Scaffold(
+      bottomNavigationBar: AppStatsFooter(
+        verified ? history : null,
+        step: progress,
+        target: switching ?? gateway ?? startingIp,
+        gateway: gateway,
+        node: current,
+        readHealth: widget.fetch == fetchDirectory ? fetchGatewayHealth : null,
+        measuredAt: updated,
+        hideIp: AccountGate.hideIp(context),
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
@@ -767,7 +801,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ConnectionHeader(
-                    status: label,
+                    status: state == 'disconnected' && AccountGate.present(context)
+                        ? null
+                        : label,
                     verified: verified,
                     disconnected: state == 'disconnected',
                     publicIp: ip == '' ? null : ip,
@@ -783,30 +819,15 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         : primary ??
                               (period != null
                                   ? 'Try $period free'
-                                  : quick
-                                  ? 'Quick Connect'
-                                  : 'Connect'),
-                    onPressed: changing || stopping
+                                  : 'Quick Connect'),
+                    onPressed: changing || choosing || stopping
                         ? null
                         : active
-                        ? () => change(false)
-                        : canConnect
-                        ? () => change(true)
-                        : (ready && selected == null) || primary != null
-                        ? () => connectCountry(null)
+                        ? disconnect
+                        : ready || primary != null
+                        ? quickConnect
                         : null,
                   ),
-                  if (selected != null && !active && !quick)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        'Selected · ${selected!.city}',
-                        style: const TextStyle(
-                          color: Palette.accent,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
                   if (context.findAncestorWidgetOfExactType<AccountGate>() ==
                       null)
                     Align(
@@ -833,7 +854,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                   SizedBox(
                     height: 10,
                     child: Center(
-                      child: busy && !_countryLookup
+                      child: busy && _loadingCountry == null
                           ? const LinearProgressIndicator(minHeight: 2)
                           : null,
                     ),
@@ -844,11 +865,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                     child: ListView(
                       controller: _list,
                       children: [
-                        if (!details && state == 'connected')
-                          TrafficChart(history, cpu),
                         for (final group in byCountry(filtered).entries) ...[
                           CountryHeader(
                             name: group.key,
+                            selected: connected?.country == group.key,
                             nodes: group.value,
                             expanded: expanded.contains(group.key),
                             onToggle: () {
@@ -863,7 +883,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                             },
                             onConnect:
                                 !changing &&
-                                    !busy &&
+                                    !choosing &&
                                     state == 'disconnected' &&
                                     (data?.profileUnavailable == true ||
                                         group.value.any((s) => s.canRecheck))
@@ -875,7 +895,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                               CountryNodeRow(
                                 key: _city.keyFor(n.id),
                                 last: n == group.value.last,
-                                child: cityCard(n),
+                                child: cityCard(n, connected, current?.location),
                               ),
                         ],
                       ],
@@ -905,26 +925,15 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         borderRadius: BorderRadius.circular(18),
                       ),
                       child: StatisticsPanel(
-                        gateway: active ? gateway : null,
+                        gateway: connected?.ip,
                         showTabs: mapWidth >= minMap,
-                        globe: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: RepaintBoundary(
-                                child: NetworkGlobe(
-                                  showControls: mapWidth >= minMap,
-                                  nodes: pins,
-                                  selected: pins
-                                      .where((p) => p.id == selected?.id)
-                                      .firstOrNull,
-                                  onSelect: (pin) => _focusCity(pin, nodes),
-                                ),
-                              ),
-                            ),
-                            if (details && state == 'connected')
-                              TrafficChart(history, cpu),
-                          ],
+                        globe: RepaintBoundary(
+                          child: NetworkGlobe(
+                            showControls: mapWidth >= minMap,
+                            nodes: pins,
+                            selected: pins.where((p) => p.id == connected?.id).firstOrNull,
+                            onSelect: (pin) => _focusCity(pin, nodes),
+                          ),
                         ),
                       ),
                     ),

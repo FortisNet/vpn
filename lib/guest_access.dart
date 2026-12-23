@@ -208,6 +208,7 @@ extension _GuestAccess on _AccountGateState {
     );
     if (!mounted || plan?.id != data.id) return;
     if (action == 'cancel') {
+      stopWatchingPayment();
       await refresh();
       return;
     }
@@ -226,8 +227,7 @@ extension _GuestAccess on _AccountGateState {
     }
     await external(url);
     if (!mounted) return;
-    checkoutChecks = 10;
-    watchPayment();
+    if (!manage) watchPayment();
     message =
         'Return here after checkout. Access updates once payment is verified.';
   }

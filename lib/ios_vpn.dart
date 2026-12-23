@@ -1,3 +1,4 @@
+import 'app_stats_footer.dart';
 import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
@@ -23,6 +24,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   final input = TextEditingController();
   String? message, proof, revocationID, gatewayIP;
   bool switching = false;
+  ConnectionStep? progress;
+  String? targetIP;
   int proofEpoch = 0;
   String? verifiedPeer, association;
   final proofAge = Stopwatch();
@@ -61,6 +64,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       return;
     }
     setState(() {
+      progress = null;
       verifiedPeer = evidence == ExitEvidence.matched ? peer : null;
       proofAge
         ..reset()
@@ -81,7 +85,9 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     timer?.cancel();
     setState(() {
       switching = true;
-      message = 'Switching to $target…';
+      targetIP = target;
+      progress = ConnectionStep.switching;
+      message = 'Switching gateways…';
     });
     String? result;
     try {
@@ -94,9 +100,14 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     if (!mounted || request != generation) return;
     setState(() {
       switching = false;
-      if (result == 'switched') gatewayIP = target;
+      if (result == 'switched') {
+        history.clear();
+        gatewayIP = target;
+      }
+      targetIP = null;
+      progress = null;
       message = result == 'switched'
-          ? 'Switched to $target'
+          ? 'Gateway switched'
           : 'Switch failed. Checking the current gateway…';
     });
     timer = Timer(const Duration(seconds: 1), () => run('status'));
@@ -149,6 +160,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       generation++;
       setState(() {
         switching = false;
+        progress = null;
+        targetIP = null;
         gatewayIP = null;
         input.clear();
         proof = null;
@@ -213,6 +226,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     if (pending || !foreground || (switching && action != 'disconnect')) return;
     if (action != 'status') invalidateExit();
     if (action == 'disconnect') {
+      progress = null;
+      targetIP = null;
       generation++;
       switching = false;
       gatewayIP = null;
@@ -230,6 +245,10 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         : null;
     setState(() {
       pending = true;
+      if (action == 'connect') {
+        targetIP = gateway;
+        progress = ConnectionStep.preparing;
+      }
       revocationID = null;
       if (enrollment || action == 'forget') proof = null;
       if (action == 'forget' || action == 'enroll') {
@@ -277,7 +296,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         final details = value!.substring(10).split(' ');
         final nextPeer = details.first;
         final nextAssociation = details.length >= 2 ? details[1] : null;
-        if (nextAssociation != association) history.clear();
+        if (nextPeer != gatewayIP || nextAssociation != association) history.clear();
+        if (progress == ConnectionStep.handshake) history.established();
         if (details.length >= 5) history.update(details.sublist(2));
         if (nextPeer != gatewayIP ||
             nextAssociation != association ||
@@ -313,6 +333,15 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           value == 'invalid') {
         active = observed = false;
       }
+      if (action == 'connect' || action == 'status') {
+        progress = switch (value) {
+          'connecting' => ConnectionStep.handshake,
+          'recovering' => ConnectionStep.recovering,
+          'connected' when gatewayIP != null && verifiedPeer == null => ConnectionStep.verifying,
+          _ => null,
+        };
+        if (value != 'connecting') targetIP = null;
+      }
       message = switch (value) {
         'enrollmentFailed' => 'Enrollment could not be confirmed. Check your device status. If no profile is installed, retry the same invitation or contact your operator.',
         'forgotten' => 'Local profile and device key removed. Enroll again with a new invitation.',
@@ -321,7 +350,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         'removalFailed' => 'iOS could not remove the configuration. Device credentials were kept.',
         'unconfigured' =>
           configuredShell
-              ? 'You are not protected'
+              ? 'Disconnected'
               : 'No device profile. Open Device enrollment to get started.',
         'disconnected' => 'Disconnected',
         'recovering' => 'Traffic paused. Retrying up to four times. If this persists, disconnect and reconnect.',
@@ -356,8 +385,30 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     }
   }
 
+  bool get exitVerified =>
+      active && verifiedPeer != null && verifiedPeer == gatewayIP;
+
   @override
-  Widget build(BuildContext context) => MobileDashboard(
+  Widget build(BuildContext context) {
+    AccountGate.reportProtection(
+      context,
+      exitVerified,
+      disconnected: !active,
+    );
+    return dashboard(context);
+  }
+
+  Widget dashboard(BuildContext context) => MobileDashboard(
+    footer: (node, measuredAt, checking) => AppStatsFooter(
+      active && gatewayIP != null ? history : null,
+      step: checking != null ? ConnectionStep.checking : progress,
+      target: checking?.ip ?? targetIP,
+      gateway: gatewayIP,
+      node: node,
+      readHealth: fetchGatewayHealth,
+      measuredAt: measuredAt,
+      hideIp: AccountGate.hideIp(context),
+    ),
     tablet: TabletVpn(
       degraded: history.degraded,
       connect: (ip) => run('connect', gateway: ip),
@@ -367,6 +418,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       disconnect: () => run('disconnect'),
       busy: pending,
       active: active,
+      verified: exitVerified,
       message:
           verifiedPeer != null &&
               verifiedPeer == gatewayIP &&
@@ -375,8 +427,6 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           : message,
     ),
     controls: [
-      if (active && gatewayIP != null)
-        TrafficChart(history, null, showNode: false),
       if (message != null && !configuredShell)
         Text(message!, textAlign: TextAlign.center),
       const SizedBox(height: 12),

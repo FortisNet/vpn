@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'diagnostics.dart';
+
 // The web catalogue can select endpoints, never the trust anchor.
 bool _ipv4(String value) {
   final ip = InternetAddress.tryParse(value);
@@ -51,6 +53,7 @@ Future<Object?> gatewayGroup(String? preferred) async {
   if (preferred != null && !_ipv4(preferred)) {
     throw const FormatException('Invalid gateway');
   }
+  final trace = diagnostics.pins();
   final http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   Future<Object?> fetch() async {
     final uri = Uri.https(
@@ -60,6 +63,7 @@ Future<Object?> gatewayGroup(String? preferred) async {
     final req = await http.getUrl(uri);
     req.followRedirects = false;
     final response = await req.close();
+    trace.status = response.statusCode;
     if (response.statusCode != 200) {
       throw const HttpException('Gateway pins unavailable');
     }
@@ -69,12 +73,18 @@ Future<Object?> gatewayGroup(String? preferred) async {
         throw const FormatException('Oversized group');
       }
       bytes.addAll(chunk);
+      trace.received = bytes.length;
     }
     return jsonDecode(utf8.decode(bytes));
   }
 
   try {
-    return await fetch().timeout(const Duration(seconds: 8));
+    final value = await fetch().timeout(const Duration(seconds: 8));
+    trace.success();
+    return value;
+  } catch (error) {
+    trace.failure(error);
+    rethrow;
   } finally {
     http.close(force: true);
   }

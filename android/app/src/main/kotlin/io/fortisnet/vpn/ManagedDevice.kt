@@ -126,14 +126,29 @@ internal class ManagedDevice(private val context: Context) {
         }
     }
 
-    fun read(): ManagedProfile {
+    private fun savedProfile(): Pair<AppInvite, String> {
         require(file.baseFile.length() in 33L..131072L)
         val bytes = file.readFully()
         val record = bytes.copyOfRange(32, bytes.size)
         check(MessageDigest.isEqual(bytes.copyOf(32), tag(record)))
         val data = JsonParser.parseString(record.decodeToString()).asJsonObject
         val invite = AppInvite(data["issuer"].asString, data["slot"].asInt, data["challenge"].asString)
-        return ManagedProfile(invite, data["envelope"].asString, pair().public)
+        return invite to data["envelope"].asString
+    }
+
+    fun read(): ManagedProfile {
+        val (invite, envelope) = savedProfile()
+        return ManagedProfile(invite, envelope, pair().public)
+    }
+
+    fun renewAccount(pin: String): String = synchronized(lock) {
+        check(!hasProduct() && accountMarker.exists())
+        val (invite, envelope) = savedProfile()
+        check(invite.issuer == pin)
+        val fresh = ManagedProfile.replacement(invite, envelope, pair().public,
+            System.currentTimeMillis() / 1000) { fetch(it, false) } ?: return "current"
+        save(fresh)
+        "installed"
     }
 
     fun authorizedGateways(checkPool: Boolean = false): List<String> {

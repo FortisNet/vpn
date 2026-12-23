@@ -71,6 +71,77 @@ class DeviceApi extends AccountClient {
 }
 
 void main() {
+  testWidgets('cog menu shows support below logs and the build caption last', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 610);
+    addTearDown(tester.view.reset);
+    FlutterSecureStorage.setMockInitialValues({});
+    final opened = <Uri>[];
+    await tester.pumpWidget(
+      AccountGate(
+        client: DeviceApi(),
+        openExternal: (uri) async {
+          opened.add(uri);
+          return opened.length <= 2;
+        },
+        child: const Text('Globe'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.pumpAndSettle();
+      final version = find.textContaining('Version ');
+      expect(version, findsOneWidget);
+      expect(
+        tester
+            .widget<PopupMenuItem>(
+              find.ancestor(
+                of: version,
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is PopupMenuItem,
+                ),
+              ),
+            )
+            .enabled,
+        isFalse,
+      );
+      double y(Finder item) => tester.getCenter(item).dy;
+      expect(y(find.text('Help Desk')), greaterThan(y(find.text('Logs'))));
+      expect(y(version), greaterThan(y(find.text('support@fortisnet.io'))));
+      expect(
+        tester.widget<PopupMenuDivider>(find.byType(PopupMenuDivider)).color,
+        tester.widget<Text>(version).style!.color,
+      );
+      await tester.tap(find.text('Help Desk'));
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(attempt));
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.textContaining('Visit vpn.fortisnet.io'), findsOneWidget);
+      expect(find.text('support@fortisnet.io'), findsOneWidget);
+      final web = attempt == 0;
+      await tester.tap(find.text(web ? 'Visit website' : 'Send email'));
+      await tester.pumpAndSettle();
+      expect(
+        opened.last.toString(),
+        web ? 'https://vpn.fortisnet.io/' : 'mailto:support@fortisnet.io',
+      );
+      expect(
+        find.byType(AlertDialog),
+        attempt < 2 ? findsNothing : findsOneWidget,
+      );
+    }
+    expect(find.textContaining('Could not open an email app'), findsOneWidget);
+    await tester.tap(find.text('Visit website'));
+    await tester.pumpAndSettle();
+    expect(find.text('https://vpn.fortisnet.io/'), findsOneWidget);
+    expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+  });
+
   test('restoring coverage cannot revive a withdrawn device proof', () {
     final now = DateTime.utc(2030);
     AccountPlan plan(int hours, {bool local = true}) => AccountPlan.fromJson({

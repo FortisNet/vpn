@@ -371,11 +371,10 @@ enum Identity {
           challenge.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { throw WireError.key }
     var result = try signed("FortisNet device v1\n" + challenge, key(create: true))
     if let installed: Installed = try? load("current") {
-      #if os(macOS)
-      // An expired certificate cannot authorize a binding. Sign the new
-      // account challenge with the same device key and request a replacement.
-      if try DeviceExchange.expiredClient(installed, now: Date()) { return result }
-      #endif
+      // Never reattach an expired profile. Once renewal is due, prove the
+      // device key alone and retain the old signed successor for rotation.
+      let profile = try installed.signed.authenticatedBody(installed.invitation)
+      if let due = profile.renewAfter, Date().timeIntervalSince1970 >= Double(due) { return result }
       result["installed"] = String(decoding: try JSONEncoder().encode(installed.signed), as: UTF8.self)
     }
     return result
@@ -408,6 +407,20 @@ enum Identity {
     let response = try await DeviceExchange.post(JSONSerialization.data(withJSONObject: body), limit: 1024,
                                        url: URL(string: "https://vpn.fortisnet.io/api/lease")!)
     return try leaseTicket(response)
+  }
+
+  // One-shot Network Extension start options only. The gateway still verifies
+  // both signatures and the certificate. Never persist the ticket in preferences.
+  static func startOptions(_ ticket: String, _ id: String, _ gateway: String) -> [String: NSObject]? {
+    guard !ticket.isEmpty, !id.hasPrefix("direct-") else { return nil }
+    return ["admission": ticket as NSString, "profile": id as NSString, "gateway": gateway as NSString]
+  }
+
+  static func startTicket(_ options: [String: NSObject]?, _ id: String, _ gateway: String?) -> String? {
+    guard !id.hasPrefix("direct-"), let gateway,
+          options?["profile"] as? String == id, options?["gateway"] as? String == gateway,
+          let token = options?["admission"] as? String, token.utf8.count <= 768 else { return nil }
+    return try? leaseTicket(JSONSerialization.data(withJSONObject: ["admission": token]))
   }
 
   static func leaseTicket(_ response: Data) throws -> String {
@@ -451,21 +464,46 @@ enum Identity {
     try save(installed, as: "current")
   }
 
-  #if os(macOS)
-  static func recoverAccount(pin: String) async throws {
+  // Replay the installed invitation with a new proof of possession. The issuer
+  // may add signed backup pins without rotating the certificate or the slot.
+  static func refreshPool(pin: String) async throws -> Bool {
+    guard try product() == nil else { return false }
+    let old: Installed = try load("current")
+    guard old.invitation.issuer == Data(base64Encoded: pin), old.invitation.host != nil else { return false }
+    let signer = try key()
+    guard try hasAccount(signer) else { return false }
+    let device = try point(signer)
+    let before = try old.signed.verified(old.invitation, device: device)
+    guard before.backups == nil, try DeviceExchange.next(old, before, now: Date()) == nil else { return false }
+    let updated = try await DeviceExchange.fetch(old.invitation, signer)
+    let after = try updated.signed.verified(old.invitation, device: device)
+    guard after.backups != nil else { return false }
+    try DeviceExchange.checkPoolUpdate(before, after)
+    let current: Installed = try load("current")
+    guard current.signed.id == old.signed.id, try product() == nil,
+          try point(key()) == device, try hasAccount(signer) else { throw WireError.busy }
+    try save(Installed(invitation: old.invitation, signed: updated.signed,
+                       originalID: old.configurationID), as: "current")
+    return true
+  }
+
+  static func recoverAccount(pin: String) async throws -> Bool {
+    guard try product() == nil else { throw WireError.busy }
     let old: Installed = try load("current")
     let signer = try key()
     let device = try point(signer)
     let registered: Data = try load("account")
     guard registered == device else { throw WireError.key }
+    let before = try old.signed.authenticatedBody(old.invitation)
+    guard let due = before.renewAfter, Date().timeIntervalSince1970 >= Double(due) else { return false }
     let invite = try DeviceExchange.recoveryInvitation(old, pin, device, now: Date())
     let fresh = try await DeviceExchange.fetch(invite, signer)
     let current: Installed = try load("current")
     guard current.signed.id == old.signed.id, try point(key()) == device else { throw WireError.busy }
-    let before = try old.signed.authenticatedBody(old.invitation)
+    guard try product() == nil, try hasAccount(signer) else { throw WireError.busy }
     try save(DeviceExchange.checkedReplacement(old, before, fresh, device), as: "current")
+    return true
   }
-  #endif
 
   static func renewal(_ id: String) throws -> (Installed, Invitation, SecKey)? {
     if id.hasPrefix("direct-") { return nil }
@@ -601,6 +639,14 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     return Installed(invitation: invite, signed: signed)
   }
 
+  static func checkPoolUpdate(_ before: Profile, _ after: Profile) throws {
+    guard before.backups == nil, after.backups?.isEmpty == false,
+          before.challenge == after.challenge, before.nextChallenge == after.nextChallenge,
+          before.renewAfter == after.renewAfter, before.slot == after.slot,
+          before.ca == after.ca, before.client == after.client, before.dual == after.dual,
+          before.server == after.server, before.gateway == after.gateway else { throw WireError.profile }
+  }
+
   static func next(_ stored: Installed, _ profile: Profile, now: Date) throws -> Invitation? {
     guard let due = profile.renewAfter, let challenge = profile.nextChallenge,
           challenge.count == 32, challenge != stored.invitation.challenge else { throw WireError.profile }
@@ -609,20 +655,10 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
                       host: stored.invitation.host, slot: profile.slot)
   }
 
-  #if os(macOS)
-  static func expiredClient(_ old: Installed, now: Date) throws -> Bool {
-    let profile = try old.signed.authenticatedBody(old.invitation)
-    guard let leaf = SecCertificateCreateWithData(nil, profile.client as CFData),
-          let values = SecCertificateCopyValues(leaf, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) as? [CFString: Any],
-          let field = values[kSecOIDX509V1ValidityNotAfter] as? [CFString: Any],
-          let end = field[kSecPropertyKeyValue] as? Double else { throw WireError.profile }
-    return now.timeIntervalSinceReferenceDate >= end
-  }
-
   static func recoveryInvitation(_ old: Installed, _ pin: String, _ device: Data, now: Date) throws -> Invitation {
     let invite = old.invitation
     try check(invite)
-    guard invite.issuer == Data(base64Encoded: pin), try expiredClient(old, now: now) else { throw WireError.profile }
+    guard invite.issuer == Data(base64Encoded: pin) else { throw WireError.profile }
     let profile = try old.signed.authenticatedBody(invite)
     guard profile.challenge == invite.challenge, profile.slot == invite.slot,
           let leaf = SecCertificateCreateWithData(nil, profile.client as CFData),
@@ -631,7 +667,6 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
           let next = try next(old,profile,now:now) else { throw WireError.profile }
     return next
   }
-  #endif
 
   static func rotation(_ old: Installed, _ new: Installed, _ device: Data) throws -> Installed {
     let before = try old.signed.verified(old.invitation, device: device)

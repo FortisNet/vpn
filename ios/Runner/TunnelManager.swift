@@ -23,6 +23,7 @@ final class TunnelManager {
   static let providerID = "io.fortisnet.vpn.PacketTunnel"
   private let work = DispatchQueue(label: "io.fortisnet.vpn.identity")
   private var busy = false
+  private var checkedPool = false
   private var observer: NSObjectProtocol?
   private var exchangeObserver: NSObjectProtocol?
 
@@ -83,6 +84,12 @@ final class TunnelManager {
       return
     }
     #endif
+    if call.method == "processMetrics" {
+      let counters = ProcessReading.fields().split(separator: " ").compactMap { Int64($0) }
+      guard counters.count == 2 else { result(nil); return }
+      result([Int64(DispatchTime.now().uptimeNanoseconds)] + counters)
+      return
+    }
     if call.method == "devicePublicKey" {
       work.async {
         let publicKey = try? Identity.devicePublicKey()
@@ -137,7 +144,7 @@ final class TunnelManager {
       result(UserDefaults.standard.bool(forKey: "reconnectAfterRestart"))
       return
     }
-    guard ["setReconnect", "switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
+    guard ["renewAccount", "setReconnect", "switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -199,12 +206,13 @@ final class TunnelManager {
                 var values = ip.split(separator: " ")
                 let quality = values.last?.hasPrefix("q:") == true ? " " + String(values.removeLast()) : ""
                 let base = values.joined(separator: " ")
+                let since = session.connectedDate.map { " since:\(Int64($0.timeIntervalSince1970))" } ?? ""
                 #if os(macOS)
                 let metrics = (call.arguments as? [String: Any])?["traffic"] as? Bool == true
-                let summary = base + (values.count == 6 ? ProcessReading.fields() : "") + quality
+                let summary = base + (values.count == 6 ? ProcessReading.fields() : "") + since + quality
                 finish("connected " + (metrics ? summary : String(ip.prefix { $0 != " " })))
                 #else
-                finish("connected " + base + (values.count == 7 ? ProcessReading.fields() : "") + quality)
+                finish("connected " + base + (values.count == 7 ? ProcessReading.fields() : "") + since + quality)
                 #endif
               } else { finish("recovering " + address) }
             }
@@ -275,15 +283,28 @@ final class TunnelManager {
         return
       }
       guard status == .invalid || status == .disconnected else { finish("busy"); return }
-      #if os(macOS)
-      if call.method == "recoverAccount" {
+      if call.method == "recoverAccount" || call.method == "renewAccount" {
+        #if os(macOS)
         guard let pin = Self.bundledIssuer else { finish("invalid"); return }
+        #else
+        guard let pin = call.arguments as? String, !pin.isEmpty else { finish("invalid"); return }
+        #endif
         Task {
-          do { try await Identity.recoverAccount(pin: pin); finish("installed") }
+          do {
+            var changed = try await Identity.recoverAccount(pin: pin)
+            #if os(macOS)
+            if !changed && !self.checkedPool && call.method == "renewAccount" {
+              self.checkedPool = true
+              changed = (try? await Identity.refreshPool(pin: pin)) == true
+            }
+            #endif
+            finish(changed ? "installed" : "current")
+          }
           catch { finish("recoveryFailed") }
         }
         return
       }
+      #if os(macOS)
       if call.method == "connect" {
         guard let args = call.arguments as? [String: String],
               let selected = args["gateway"] else { finish("invalid"); return }
@@ -389,10 +410,23 @@ final class TunnelManager {
           finish("connecting")
           return
         }
-        do {
-          try manager.connection.startVPNTunnel()
-          finish("connecting")
-        } catch { finish("failed") }
+        Task { @MainActor in
+          do {
+            var options: [String: NSObject]?
+            #if os(macOS)
+            // Resolve the lease host before includeAllNetworks takes effect.
+            // A pending renewal must obtain its ticket after replacing the pin.
+            if !id.hasPrefix("direct-"), try Identity.renewal(id) == nil {
+              let (current, key, currentID) = try Identity.current()
+              guard currentID == id, current.client == profile.client else { throw WireError.profile }
+              let token = try await Identity.lease(key, profile.gateway)
+              options = Identity.startOptions(token, id, profile.gateway)
+            }
+            #endif
+            try manager.connection.startVPNTunnel(options: options)
+            finish("connecting")
+          } catch { finish("failed") }
+        }
       }
     }
   }

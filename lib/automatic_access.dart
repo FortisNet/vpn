@@ -50,6 +50,7 @@ extension _AutomaticAccess on _AccountGateState {
           !plan!.devices.any((d) => d.local && d.id == local)) {
         throw const AccountFailure(
           'This device no longer has access. Check your registered devices.',
+          'device_retired',
         );
       }
       if (!active) {
@@ -68,10 +69,9 @@ extension _AutomaticAccess on _AccountGateState {
       }
     });
     if (!mounted) return;
-    preparationState(
-      false,
-      recovery: message.isNotEmpty && session == api.session && !stale,
-    );
+    // Only explicit identity failures in run() require account recovery.
+    // A failed certificate renewal can still use the original device key.
+    preparationState(false);
     if (!foreground || session != api.session) return;
     if (message.isNotEmpty || stale) {
       openAccount(reload: false);

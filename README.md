@@ -6,9 +6,9 @@
 
 # FortisNet VPN
 
-[Customer flow diagrams](docs/subscription-journey.md#choose-your-next-step) · [Start a free trial](#from-first-launch-to-a-paid-plan) · [Device and account IDs](#how-a-device-belongs-to-an-account) · [Subscription guide](docs/subscription-journey.md) · [Production acceptance checklist](docs/subscription-journey.md#production-acceptance-checklist)
+[Dashboard guide](#using-the-dashboard) · [Troubleshooting](#troubleshooting) · [Customer flow diagrams](docs/subscription-journey.md#choose-your-next-step) · [Start a free trial](#from-first-launch-to-a-paid-plan) · [Device and account IDs](#how-a-device-belongs-to-an-account) · [Subscription guide](docs/subscription-journey.md) · [Production acceptance checklist](docs/subscription-journey.md#production-acceptance-checklist)
 
-**Try the VPN and subscribe on your phone without creating a personal FortisNet account.** Eligible devices get 72 hours free without a card. When the trial ends, you can pay through Apple or Google and keep using the same phone. Link an account later for recovery and additional devices.
+**Eligible devices can try Fortis VPN for 72 hours without a card or a personal FortisNet account.** Where purchases are enabled, you can subscribe on the device and link an account later for recovery and additional devices.
 
 **A high-performance VPN built for AI agents and humans.**
 
@@ -22,6 +22,77 @@ authenticates both ends and encrypts the traffic between them.
 [![Client](https://img.shields.io/badge/client-Flutter-02569B)](lib/main.dart)
 
 ![FortisNet VPN. A cyan fibre link runs behind a black marble shield and a glowing lock.](assets/social-preview.jpg)
+
+## Using the dashboard
+
+**For a quick start**, open the app, choose **Quick Connect** (or the free trial if offered), approve the system VPN prompt and wait for **You are protected**. Use **Disconnect** to stop routing through the VPN. On macOS, closing the window can leave the tunnel running. Check the tray or System Settings → VPN if you are unsure.
+
+### Choosing a gateway
+
+| Action | What happens |
+| --- | --- |
+| Open the app while disconnected | Countries start collapsed. The directory can show saved locations while it refreshes. No country, server or globe marker is selected, even with a single available gateway. |
+| Choose **Quick Connect** | The app checks which gateways this device may use. It ranks available candidates using recent health and capacity information. One eligible server needs no comparison. |
+| Click a country name | Connect to an eligible gateway in that country. On desktop, hovering reveals **Connect**. The arrow opens or closes the list separately. |
+| Click a city row | Request that exact gateway. Use the IP to distinguish servers in the same city. A stale entry needs a fresh check. |
+| Select a globe marker | Reveal the city in the list. A number on the dot counts gateways in that city. On a phone, the next Connect action can offer that city. Browsing alone never starts a tunnel. |
+| Choose **Switch** | Ask the native client to prepare another compatible gateway in the same location. The incumbent keeps carrying traffic while the candidate is checked. |
+
+Search by country, city or IP. On desktop, widen the window or use the arrow near your public IP to reveal **The Globe**. Drag to rotate, use **+** and **−** to zoom and use the target control to reset the view. The directory can list a city without a globe marker when its coordinates are unknown.
+
+A second flag such as **🇫🇷 France 🇪🇺** marks [European Union membership](https://european-union.europa.eu/principles-countries-history/eu-countries_en). It never expands the connection request to other countries. **Saved** means the app has an address from an earlier listing. That address alone cannot grant access. Refresh manually from the cog menu if necessary.
+
+### Reading the connection status
+
+The progress panel identifies the proposed gateway during availability checks, device authorization, the FortisWire handshake and exit verification. A gateway accepting the device proves that the tunnel authenticated. To show protection, the managed app also checks that the public IP observed over HTTPS matches that gateway and completes any required trial confirmation.
+
+| Status | What to do |
+| --- | --- |
+| **VPN disconnected** | The app has no active VPN connection. The displayed public IP normally belongs to your current network. |
+| **FortisWire handshake** or **Checking the exit** | Wait for the current attempt. Pressing Connect again is unnecessary. |
+| **You are protected** | Check the public IP and the highlighted gateway. The country, node and marker follow the verified connection. Disconnect clears the highlight. |
+| **Exit IP unverified** or an unexpected IP | The app cannot confirm the route. Avoid sensitive traffic, check **Logs** and disconnect if the mismatch persists. |
+| **Reconnecting** | The managed tunnel is trying to recover. A different exit IP can interrupt existing calls or downloads. |
+
+On the first connection, Apple installs the VPN routes after the worker authenticates. Traffic can still use ordinary routes during that first handshake. Android establishes its virtual interface early and holds or drops captured packets until admission. A planned switch can test the candidate through a separate encrypted path while the original exit is working. [First connection and handover](docs/gateway-handoff.md#first-connection-and-verified-exit) explains the difference.
+
+On Android, terminating the VPN service can remove the tunnel. If traffic must stay blocked when the VPN stops, review Android’s **Always-on VPN** and **Block connections without VPN** options. Blocking can leave the device offline until a tunnel is available.
+
+### Understanding the numbers
+
+The live chart retains up to **one hour** in memory for the current gateway. Hover, press or drag to inspect a sample. Select a metric to chart it and select it again to return to download and upload. Changing gateways, disconnecting or resetting counters clears the live trend. The macOS tray shows the most recent minute. A dash means a reading is unavailable. Gaps are left blank.
+
+| Reading | How to interpret it |
+| --- | --- |
+| **App CPU** | Process CPU time divided by elapsed time between samples. One fully used core is 100%. Multiple threads can exceed 100%. Apple readings include the packet tunnel process while connected. |
+| **App Memory** | The memory attributed to the app by the OS, in MiB (1,048,576 bytes). Apple adds the active extension’s footprint. Android reads resident memory. A running dashboard uses resources even while disconnected. |
+| **Node CPU** | Busy CPU time across all cores and workloads on the remote gateway. Idle and I/O wait time are excluded from busy time. A reading expires after 30 seconds. |
+| **Connected clients** | Open the Node CPU information icon. Supporting gateways count live customer tunnel interfaces, including standbys and excluding the monitor. The count expires after 20 seconds. A device can hold a tunnel on two nodes. Free slots measure allocation capacity separately. |
+| **Download / Upload** | Changes in tunnel byte counters per sample interval. Peak rates cover the most recent minute. Downloaded and uploaded totals use the native session counters, which can span a gateway switch. |
+| **Packet loss / Network jitter** | Estimates from gateway heartbeats. Loss measures missing responses. Jitter measures variation in timing. These readings describe the tunnel path and can differ from an individual website’s performance. |
+| **Connected at / Observed at** | Local time of session establishment when provided by the OS, or the first time the app observed an existing session. |
+
+Hover over a reading for its definition. The visible dashboard normally requests only the active gateway’s health about every 15 seconds. The [signed health report](https://github.com/FortisNet/node/tree/main/service-registration) and directory must support client counts. An older gateway can show CPU with an unavailable count.
+
+### Network statistics and local history
+
+- **The network statistics** presents country and worldwide summaries of availability, CPU and slot utilization. Choose one hour, 12 hours, one day, seven days, 30 days, three months, one year or all history. The service samples every 15 minutes. Changing countries uses the downloaded summary. Missing samples cannot establish uptime.
+- **My Client** shows the device ID, public key details when available and local usage. The seven-day history is on by default and uses up to 672 fifteen-minute buckets in the app cache. Turning it off in **Settings** clears the stored summaries. This is separate from the hourly chart. [Client history](lib/Service/client_history.dart) stores aggregate counters without destinations, keys or device IDs.
+
+### Account, logs and help
+
+Open the cog menu and choose **My VPN** for a device profile or **My Account** for a linked account. The drawer refreshes account data when opened. Pull down on a tab to refresh again.
+
+| Tab | Use it to |
+| --- | --- |
+| **Subscriptions** | Check the coverage deadline, retry activation, review offers, redeem a voucher or link an account. |
+| **Payments** | Check receipts and payment outcomes before trying a purchase again. Shared devices have limited access to billing information. |
+| **Devices** | Identify this device, approve another installation or remove an old device. Removing a device can end its access. |
+| **Settings** | Manage IP visibility and local history. Hiding an IP masks it on screen. It does not change routing. |
+
+**Logs** keeps the latest 500 diagnostic events in memory. Select an event to inspect its time, operation, duration, result and available byte counts. Use **Save logs** to export a copy. The log omits raw request bodies, headers, addresses and credentials. Review any export before sharing it.
+
+**Help Desk** opens a choice between [vpn.fortisnet.io](https://vpn.fortisnet.io/) and [support@fortisnet.io](mailto:support@fortisnet.io). The app never attaches logs automatically. Include the version and build number from the bottom of the cog menu, the platform, the time of the issue and the last visible connection step. Never send a private key, recovery code, sign-in link or voucher.
 
 ## From first launch to a paid plan
 
@@ -69,7 +140,7 @@ Press **Quick Connect**. If your credential has expired, the app checks your cov
 
 ### Buying from the app
 
-Go to **My Account → Subscriptions**. The macOS debug app uses web checkout by default. Even before sign-in, **Buy** previews current prices from the public VPN offer. Sign in or register a device to purchase. With a registered device or signed-in account, tap **Buy 1 month**, **Buy 3 months** or **Buy 12 months** directly in Subscriptions or the expiry dialog. Each button shows the current total and any discount. The browser opens account.fortisnet.io with that plan already selected for confirmation. **Voucher** stays in the bottom bar when enabled. A device profile offers **Sign in** to link an account. A linked account offers **Log out** with confirmation. Choosing a web plan does not authorize payment.
+Go to **My Account → Subscriptions**. The macOS debug app uses web checkout by default. Even before sign-in, **Buy** previews current prices from the public VPN offer. Sign in or register a device to purchase. With a registered device or signed-in account, tap **Buy 1 month**, **Buy 3 months** or **Buy 12 months** directly in Subscriptions or the expiry dialog. Each button shows the current total and any discount. The browser opens account.fortisnet.io with that plan already selected for confirmation. **Voucher** stays in the bottom bar when enabled. A device profile offers **Sign in** to link an account. A linked account offers **Log out** with confirmation. Choosing a web plan does not authorize payment. After checkout opens, the foreground app checks for updated coverage every ten seconds while the account drawer stays open. Closing the drawer stops the faster checks. Reopen it to refresh immediately.
 
 After access ends, tap the main subscription button or the expiry message to see your options. The message distinguishes a free trial from a subscription and shows the end date when available. Choose a store offer, open the account portal on supported direct builds, or use **Use voucher** when enabled. Opening the dialog never charges you.
 
@@ -435,6 +506,17 @@ server, Android and Apple packet ownership, and tests for consecutive
 failures. See the [London results](docs/gateway-handoff.md#consecutive-london-failures-17-december-2026)
 for measured recovery times and limits.
 
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| My plan is active but my device certificate expired | Keep the device key. On supported managed profiles, the app can obtain a replacement using the existing key, a live account session and active coverage. It needs account and issuer connectivity. This does not use a second device slot. [Certificate renewal](docs/subscription-journey.md#device-certificate-renewal) |
+| I lost the original device or key | Use the linked account, an approved device or the recovery method you set up. A new purchase cannot recreate the old private key. [Recovery options](docs/subscription-journey.md#recovering-a-paid-guest-subscription) |
+| I paid but the app still shows expired access | Reopen the drawer, check the original profile and inspect the order status. Restore an eligible store purchase with the original store identity. Avoid paying twice. |
+| The directory is empty or shows saved entries | Check connectivity and use the cog menu’s **Refresh**. A cached listing can survive a temporary outage. New connections still require authorization. |
+| macOS starts the tunnel but admission fails | Check which signed extension macOS selected. A second installed copy can supply an older extension even when VS Code runs new Dart code. [Inspect installed extensions](DEVELOPMENT.md#when-the-lease-succeeds-but-london-rejects-admission) |
+| The chart is blank or a count is unavailable | Wait for new samples and check the last health report. A missing measurement does not mean zero load. |
+
 ## What you can try today
 
 **Development release.** Use disposable credentials and an isolated test
@@ -446,8 +528,31 @@ independent security review remain open.
 | [Android](DEVELOPMENT.md#local-android-test-and-renewal) | The debug app routes traffic from a disposable emulator through a Node OS gateway. Tests cover HTTPS, suspension, recovery and session renewal. |
 | [iOS](ios/README.md) | Native packet tunnel extension and operator enrollment. The unsigned build and simulator checks pass. Signed iPhone routing still needs verification. |
 | [Linux](DEVELOPMENT.md#direct-linux-development-client) | The isolated client exercises real routing, DNS and HTTPS through the gateway. |
-| [macOS](DEVELOPMENT.md#native-macos-vpn) | Signed development app with a native packet tunnel, interactive globe and restricted London IPv4 exit. The dashboard and menu bar show 60 seconds of tunnel throughput and the current node CPU when available. Mac routing needs on-device verification. |
+| [macOS](DEVELOPMENT.md#native-macos-vpn) | Signed development app with a native packet tunnel, interactive globe and restricted London IPv4 exit. The dashboard charts up to one hour of traffic. The menu bar shows the latest minute. Verify the signed extension and system routes on the target Mac. |
 | [Desktop preview](DEVELOPMENT.md#offline-preview) | Explore the Flutter interface on macOS, Windows and Linux. The preview uses simulated connections and leaves system routes unchanged. |
+
+### Developer map and local checks
+
+Start with [app navigation](docs/app-navigation.md) for UI behavior, [the connection walkthrough](docs/connection-flow.md) for the native boundary and [the release checklist](RELEASE.md) for distribution. The Flutter app owns the interface. Native workers own the packet stream.
+
+| Responsibility | Where to start |
+| --- | --- |
+| Decide what the user clicked | [macOS dashboard](lib/discovery_dashboard.dart), [phone layout](lib/mobile_dashboard.dart) and [tablet layout](lib/tablet_dashboard.dart) |
+| Keep browsing, requested targets and verified connections separate | [Selection rules](lib/Service/gateway_selection.dart), [gateway ranking](lib/Service/node_load.dart) and [regional metadata](lib/Service/country_region.dart) |
+| Explain a connection or a failed request | [Progress steps](lib/connection_progress.dart), [diagnostic events](lib/diagnostics.dart) and [request details](lib/log_drawer.dart) |
+| Check billing, renewal or recovery | [Account drawer](lib/account_view.dart), [automatic access](lib/automatic_access.dart), [account API](https://github.com/FortisNet/account-page) and [Node OS issuer](https://github.com/FortisNet/node-os/tree/main/tools/fortiswire/service) |
+| Trace a health reading | [Node OS receipt](https://github.com/FortisNet/node-os/tree/main/tools/fortiswire/discovery) → [Node registration](https://github.com/FortisNet/node/tree/main/service-registration) → [directory](https://github.com/FortisNet/vpn-page/tree/main/directory) → [footer](lib/app_stats_footer.dart) |
+| Understand the charts | [Live metrics](lib/traffic_chart.dart), [interactive trend](lib/traffic_trend.dart) and [network and client statistics](lib/statistics_panel.dart) |
+
+From the Flutter project root with dependencies installed, run the following local checks.
+
+```sh
+flutter analyze --no-pub
+flutter test --no-pub
+flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture test/idle_renewal_test.dart
+```
+
+The fixture selects isolated renewal tests. Never ship a build using that value. Widget tests exercise state transitions with controlled replies. They cannot prove routing, DNS behavior, physical-device battery use or a store purchase. Follow the [development guide](DEVELOPMENT.md) for platform prerequisites and isolated tunnel tests. Keep the sibling repositories at compatible revisions when rebuilding native code.
 
 ### VS Code hot reload on macOS
 

@@ -4,6 +4,32 @@ Start with the [connection walkthrough and diagrams](connection-flow.md). The da
 
 **Decision for the first release.** Use one OS tunnel with one active packet owner. Managed Android, iOS and macOS devices with exactly two gateways can keep one verified standby. Other clients open a candidate on demand. Keep the first gateway serving traffic until the second proves it can carry traffic. Restrict this to peers in the same signed location with matching slot, client identity, addresses, MTU, DNS and route policy. Keep automatic recovery for a lost gateway separate from a planned switch.
 
+## First connection and verified exit
+
+There are three distinct events. The peer authenticates, the OS routes
+packets into the tunnel, and the app confirms the public exit address.
+The order of the first two events depends on the platform.
+
+* **macOS and iOS** · In `PacketTunnelProvider.swift`, a first connection
+  waits for the worker's activation signal before applying tunnel settings.
+  Normal routing can continue during that initial handshake. After the OS
+  accepts the settings, the provider starts forwarding packets. An in-place
+  renewal can reuse installed routes.
+* **Android** · `FortisService.kt` establishes the virtual interface early.
+  Traffic captured during setup waits or drops until admission. Keep the
+  interface installed during recovery to avoid a direct fallback.
+* **Planned gateway switch** · The old worker continues to serve while the
+  candidate proves its encrypted path. The provider transfers packet
+  ownership after admission. A failed candidate leaves the old path intact.
+
+The public IP check uses the installed route. A successful handshake alone
+cannot establish the public IP seen by an internet service. On macOS, the
+dashboard clears previous IP evidence when the tunnel changes and waits
+for the selected exit and any required account confirmation before showing
+the protected shield and live node card. If the exit is unverified, keep
+Disconnect available. See `test/mac_session_test.dart` for delayed and
+mismatched replies. These tests simulate the worker and directory.
+
 ## Switching back immediately
 
 Returning to the foreground can start a directory refresh just before the
@@ -196,6 +222,22 @@ or a service guarantee. Both gateways acknowledged revocation, the issuer
 retired the test certificate and both gateways reported 28 free slots.
 
 ## Apple warm standby
+
+If the user selects a second gateway before a spare is ready, the provider
+requests a standby lease for that gateway while retaining the current primary.
+An in-progress verification for the selected gateway can serve the same request.
+The candidate must answer a private exit check before parking and a fresh one
+before promotion. Each phase sends immediately, then retries the same challenge
+at 300, 720 and 1,700 ms if it is still pending. At four seconds the candidate
+is discarded. Timers check the session, phase and challenge so a late callback
+cannot cancel a later switch. No user packets go to the candidate during checks.
+
+For manual qualification, confirm the selected plug-in path with
+`pluginkit -m -v -i io.fortisnet.vpn.PacketTunnel`. Observe macOS VPN state
+and the extension process throughout A → B → A. Verify a fresh external HTTPS
+exit address at each step. The provider's `handoff` log category records proof
+progress without packet contents or account identifiers. A direct connection
+to each node in separate sessions does not qualify handoff.
 
 Both Xcode targets compile [the same provider](../ios/PacketTunnel/PacketTunnelProvider.swift).
 A standby requires an account-bound key, the same signed location, two

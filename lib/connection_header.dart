@@ -18,7 +18,8 @@ class ConnectionHeader extends StatelessWidget {
     required this.onPressed,
   });
 
-  final String status, action;
+  final String? status;
+  final String action;
   final bool verified, disconnected, hideIp, expanded;
   final String? publicIp;
   final VoidCallback onToggle;
@@ -26,6 +27,27 @@ class ConnectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ip = SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          const Text('IP: ', style: TextStyle(fontSize: 15)),
+          if (hideIp)
+            const Text('••••••••')
+          else
+            Flexible(
+              child: CopyableValue(
+                publicIp,
+                label: 'public IP',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
     final color = verified
         ? Palette.accent
         : disconnected
@@ -37,19 +59,19 @@ class ConnectionHeader extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  disconnected
-                      ? JourneyStrings.of(context).unprotected
-                      : JourneyStrings.of(context).localize(status),
-                  style: TextStyle(
-                    color: color,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 20,
-                  ),
-                ),
-              ),
+              child: status == null
+                  ? ip
+                  : Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        JourneyStrings.of(context).localize(status!),
+                        style: TextStyle(
+                          color: color,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 20,
+                        ),
+                      ),
+                    ),
             ),
             IconButton(
               tooltip: JourneyStrings.of(context)
@@ -63,27 +85,7 @@ class ConnectionHeader extends StatelessWidget {
             ),
           ],
         ),
-        SizedBox(
-          height: 40,
-          child: Row(
-            children: [
-              const Text('IP: ', style: TextStyle(fontSize: 15)),
-              if (hideIp)
-                const Text('••••••••')
-              else
-                Flexible(
-                  child: CopyableValue(
-                    publicIp,
-                    label: 'public IP',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        if (status != null) ip,
         const SizedBox(height: 10),
         FilledButton(
           onPressed: onPressed,

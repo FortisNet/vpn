@@ -283,11 +283,27 @@ When **Emulate Payment** is enabled on the account page, all accounts can use it
 The tester build and tester service disable purchases. The review build is for a separate sandbox. Follow [the release guide](../RELEASE.md) to select the appropriate helper. A raw Flutter build is unsuitable for either environment. A direct guest with `guestCheckout` goes to the payment provider with a signed checkout request. The portal route for a linked account requires browser sign-in. Apple and Google checkout also support a registered guest when the service returns `guestStorePurchase`.
 
 - Open **My Account** or tap the countdown. Store builds use the platform purchase sheet and support **Restore purchases**. Check the localized price, billing period and first charge before approval.
-- For legacy web checkout without the hosted checkout capability, **Subscriptions → Buy** opens the plan picker. Eligible direct builds show **Buy 1 month**, **Buy 3 months** and **Buy 12 months** for available card plans. For a linked account, the browser highlights the selected term after ticket verification. The selection is a display hint only. The portal confirms the current offer and the server verifies the price and duration. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. The app refreshes on resume, checks up to ten times at three-second intervals after opening checkout, then resumes two-minute foreground refreshes. Open **My Account** or pull down at the top of any account tab to check immediately.
+- For legacy web checkout without the hosted checkout capability, **Subscriptions → Buy** opens the plan picker. Eligible direct builds show **Buy 1 month**, **Buy 3 months** and **Buy 12 months** for available card plans. For a linked account, the browser highlights the selected term after ticket verification. The selection is a display hint only. The portal confirms the current offer and the server verifies the price and duration. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. After web checkout opens, the app checks access every 10 seconds while **My Account** is open in the foreground. It pauses in the background and checks immediately on return. Closing the drawer or confirming activation or scheduled coverage ends the faster checks. Normal two-minute foreground refreshes continue. When access updates, the app reloads visible payment history or fetches it next time you open Payments. Open **My Account** or pull down at the top of any account tab to check immediately.
 - Closing the drawer during a pending sign-in preserves the selected gateway while approval is pending. Cancel sign-in to stop that request. Closing during checkout or signing out cancels the pending connection. A new connection request is valid for up to ten minutes in memory. After a restart or a longer checkout, press **Connect** again. A purchase made through My Account alone never requests a tunnel.
 - A card subscription can be scheduled to follow a trial or voucher with more than 49 hours left. With less time remaining, checkout can charge immediately. Check the first billing date before paying. Store terms and the checkout confirmation govern when billing starts. Verified prepaid USDC and voucher terms can extend the trial. A voucher does not cancel a recurring plan.
 - Manage or cancel with the original store or use **Manage card subscription** as a direct guest or **Manage FortisNet account** after linking. Check the access end date after cancellation. For failed renewals, update the payment method. The app displays account status while open. There are no new background marketing notifications.
 - If access has ended, a new lease requires renewed coverage. Inspect the tunnel status before browsing. A blocked tunnel can prevent payment pages from loading. Disconnecting can restore ordinary, unprotected routing depending on the OS kill-switch settings. You can also renew on another device.
+
+### Device certificate renewal
+
+Your subscription and device certificate have separate lifetimes. Keep your
+existing device key. Renewing a certificate does not charge you or consume
+another device slot.
+
+For account-managed certificates, the foreground app checks the signed renewal
+time during account updates, at most once every ten minutes per session when the
+server advertises support. The connected tunnel handles its own renewal. An app
+that was closed or offline can still renew on its next connection with active
+access and the same registered key. The account service must be reachable.
+Direct product JWT credentials use their separate renewal path.
+
+If renewal is interrupted, retry activation. A missing or retired device key
+requires recovery. Buying another subscription cannot replace a lost key.
 
 ### Renewal and expiry
 

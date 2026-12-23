@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'Service/directory.dart';
 import 'Service/node_load.dart';
 import 'palette.dart';
+import 'country_label.dart';
+import 'Service/country_region.dart';
 
 class CountryHeader extends StatefulWidget {
   const CountryHeader({
@@ -13,13 +15,14 @@ class CountryHeader extends StatefulWidget {
     required this.nodes,
     required this.onConnect,
     this.onToggle,
+    this.selected = false,
     this.expanded = true,
     this.fresh = true,
   });
   final String name;
   final List<RegisteredNode> nodes;
   final VoidCallback? onToggle, onConnect;
-  final bool expanded, fresh;
+  final bool expanded, fresh, selected;
   @override
   State<CountryHeader> createState() => _CountryHeaderState();
 }
@@ -29,6 +32,7 @@ class _CountryHeaderState extends State<CountryHeader> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onConnect != null;
+    final region = CountryRegion.lookup(widget.name)?.region;
     final highlighted = hover || focus;
     final header = Row(
       children: [
@@ -36,8 +40,12 @@ class _CountryHeaderState extends State<CountryHeader> {
           child: Semantics(
             button: true,
             enabled: enabled,
+            selected: widget.selected,
             label: 'Connect to ${widget.name}',
-            value: widget.fresh ? countryLoad(widget.nodes) : 'CPU unavailable',
+            value: [
+              if (region != null) region.label,
+              widget.fresh ? countryLoad(widget.nodes) : 'CPU unavailable',
+            ].join(', '),
             excludeSemantics: true,
             onTap: widget.onConnect,
             child: MouseRegion(
@@ -74,10 +82,8 @@ class _CountryHeaderState extends State<CountryHeader> {
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              child: Text(
+                              child: CountryLabel(
                                 widget.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w400,
@@ -134,8 +140,12 @@ class _CountryHeaderState extends State<CountryHeader> {
     return DecoratedBox(
       key: ValueKey('country-group-${widget.name}'),
       decoration: BoxDecoration(
-        color: widget.expanded ? Palette.surface : Colors.transparent,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+        color: widget.selected
+            ? Palette.selectedNode
+            : widget.expanded ? Palette.surface : Colors.transparent,
+        borderRadius: widget.expanded
+            ? const BorderRadius.vertical(top: Radius.circular(14))
+            : BorderRadius.circular(14),
       ),
       child: header,
     );

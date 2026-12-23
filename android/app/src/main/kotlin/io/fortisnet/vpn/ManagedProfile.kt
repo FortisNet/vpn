@@ -39,7 +39,22 @@ internal data class AppInvite(val issuer: String, val slot: Int, val challenge: 
 private fun encode(bytes: ByteArray) = Base64.getEncoder().encodeToString(bytes)
 private fun decode(text: String) = Base64.getDecoder().decode(text).also { require(encode(it) == text) }
 
-internal class ManagedProfile(val invite: AppInvite, val envelope: String, device: PublicKey) {
+internal class ManagedProfile private constructor(
+    val invite: AppInvite, val envelope: String, device: PublicKey, renewalOnly: Boolean
+) {
+    constructor(invite: AppInvite, envelope: String, device: PublicKey) :
+        this(invite, envelope, device, false)
+
+    companion object {
+        // Only return a fully validated replacement. Never expose an expired
+        // certificate to the transport, even when the network request fails.
+        fun replacement(invite: AppInvite, envelope: String, device: PublicKey,
+                        now: Long, fetch: (AppInvite) -> ManagedProfile): ManagedProfile? {
+            val current = ManagedProfile(invite, envelope, device, true)
+            if (now < current.renewAfter) return null
+            return fetch(current.next).also { current.checkReplacement(it) }
+        }
+    }
     val location: String?
     val backups: Map<String, X509Certificate>
     val gateway: String
@@ -76,14 +91,16 @@ internal class ManagedProfile(val invite: AppInvite, val envelope: String, devic
         renewAfter = data["renewAfter"].asString.toLong()
         require(next != invite && renewAfter > 0)
         val factory = CertificateFactory.getInstance("X.509")
-        fun parse(text: String): X509Certificate {
+        fun parse(text: String, client: Boolean = false): X509Certificate {
             val der = decode(text)
             val cert = factory.generateCertificate(der.inputStream()) as X509Certificate
             require(der.contentEquals(cert.encoded))
-            cert.checkValidity()
+            if (client && renewalOnly && cert.notAfter.before(java.util.Date())) {
+                cert.checkValidity(cert.notAfter)
+            } else cert.checkValidity()
             return cert
         }
-        certificates = listOf("ca", "server", "client").associateWith { parse(data[it].asString) }
+        certificates = listOf("ca", "server", "client").associateWith { parse(data[it].asString, it == "client") }
         val root = certificates.getValue("ca")
         require(root.basicConstraints >= 0 && root.publicKey.encoded.contentEquals(invite.key.encoded))
         root.verify(root.publicKey)

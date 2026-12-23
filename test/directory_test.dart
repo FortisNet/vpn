@@ -30,6 +30,28 @@ void main() {
         }),
       );
 
+  test('client counts expire, are never cached and differ from free slots', () {
+    final entry = {
+      ...node,
+      'vpnReady': true,
+      'availableSlots': 2,
+      'connectedClients': 0,
+    };
+    final live = read([entry]).nodes.single;
+    expect(live.connectedClients, 0);
+    expect(live.savedCopy.connectedClients, isNull);
+    expect(read([entry], now: 120).nodes.single.connectedClients, isNull);
+    expect(read([node]).nodes.single.connectedClients, isNull);
+    for (final invalid in [-1, 33, '3']) {
+      expect(
+        () => read([
+          {...entry, 'connectedClients': invalid},
+        ]),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('only fresh bounded CPU samples can reach selection', () {
     expect(
       read([

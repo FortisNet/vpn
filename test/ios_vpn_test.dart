@@ -13,23 +13,23 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   testWidgets(
-    'iOS renders combined host and tunnel resources alongside rates',
+    'iOS renders combined host and tunnel resources in the footer',
     (tester) async {
       var status = 'connected 192.0.2.1 session1 0 0 0 100 1048576 200 2097152';
       messenger.setMockMethodCallHandler(channel, (call) async => status);
       await tester.pumpWidget(const IosVpnApp());
       await tester.tap(find.text('Check iOS VPN status'));
       await tester.pumpAndSettle();
-      expect(find.text('3.0 MiB'), findsOneWidget);
+      expect(find.text('App Memory  3.0 MiB'), findsOneWidget);
       status = 'connected 192.0.2.1 session1 1000000000 1000000 500000 10100 1048576 20200 2097152 q:31:12';
       await tester.ensureVisible(find.text('Check iOS VPN status'));
       await tester.tap(find.text('Check iOS VPN status'));
       await tester.pumpAndSettle();
-      expect(find.text('3.0%'), findsOneWidget);
+      expect(find.text('App CPU  3.0%'), findsOneWidget);
       expect(find.text('3.1%'), findsOneWidget);
       expect(find.text('12 ms'), findsOneWidget);
-      expect(find.text('8.00 Mbps'), findsOneWidget);
-      expect(find.text('4.00 Mbps'), findsOneWidget);
+      expect(find.text('8.00 Mbps'), findsNWidgets(2));
+      expect(find.text('4.00 Mbps'), findsNWidgets(2));
     },
   );
 
@@ -129,11 +129,13 @@ void main() {
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Connecting or restoring'), findsOneWidget);
+      expect(find.text('FortisWire handshake'), findsOneWidget);
       await tester.tap(find.text('Disconnect'));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(calls, ['status', 'connect', 'disconnect', 'status']);
+      expect(find.text('FortisWire handshake'), findsNothing);
       expect(find.text('Disconnected'), findsOneWidget);
     },
   );
