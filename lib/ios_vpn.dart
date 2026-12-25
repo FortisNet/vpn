@@ -28,6 +28,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   ConnectionStep? progress;
   String? targetIP;
   int proofEpoch = 0;
+  // The last refused start, until the user acts or a tunnel comes up.
+  IosStartFailure? startFailure;
   String? verifiedPeer, association;
   final proofAge = Stopwatch();
 
@@ -137,6 +139,13 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     channel.setMethodCallHandler((call) async {
       if (call.method == 'startFailure') {
         diagnostics.startFailure(call.arguments);
+        final failure = IosStartFailure.parse(call.arguments);
+        if (failure.terminal && mounted) {
+          startFailure = failure;
+          if (foreground && interacted && !pending && !switching) {
+            await run('status');
+          }
+        }
       }
       if (call.method == 'exchange') {
         diagnostics.exchange(call.arguments);
@@ -225,7 +234,10 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       return;
     }
     if (pending || !foreground || (switching && action != 'disconnect')) return;
-    if (action != 'status') invalidateExit();
+    if (action != 'status') {
+      invalidateExit();
+      startFailure = null;
+    }
     if (action == 'disconnect') {
       progress = null;
       targetIP = null;
@@ -266,6 +278,28 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     } catch (_) {
       value = null;
     }
+    var status = IosStatus.parse(value);
+    if (action == 'status' && mounted && request == generation) {
+      if (status.active) {
+        startFailure = null;
+      } else if (status.observed) {
+        // Why a tunnel is down: Settings may have taken the configuration.
+        IosProtection? protection;
+        try {
+          protection = IosProtection.parse(
+            await channel
+                .invokeMethod<String>('protection')
+                .timeout(const Duration(seconds: 5)),
+          );
+        } catch (_) {
+          // An older native side has no such method.
+        }
+        status = status.explained(
+          protection: protection,
+          failure: startFailure,
+        );
+      }
+    }
     if (!mounted) return;
     if (request != generation) {
       setState(() => pending = false);
@@ -294,7 +328,6 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         return;
       }
       if (value == 'installed') input.clear();
-      final status = IosStatus.parse(value);
       final nextPeer = status.peer;
       if (nextPeer != null) {
         final nextAssociation = status.association;

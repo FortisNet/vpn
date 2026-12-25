@@ -190,5 +190,158 @@ void main() {
       await read('disconnected');
       expect(find.text('Disconnected'), findsOneWidget);
     });
+
+    const revoked = 'Protection turned off in iOS Settings · Reconnect';
+    late String status;
+    late String? protection;
+    late List<String> calls;
+    void serve({bool legacy = false}) {
+      status = 'disconnected';
+      protection = 'idle wanted:0 onDemand:0 reconnect:1';
+      calls = [];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'protection') {
+          if (legacy) throw MissingPluginException();
+          return protection;
+        }
+        if (call.method != 'status') calls.add(call.method);
+        if (call.method == 'connect') status = 'connecting';
+        if (call.method == 'disconnect') status = 'disconnected';
+        return status;
+      });
+    }
+
+    Future<void> open(WidgetTester tester) async {
+      await tester.pumpWidget(const IosVpnApp());
+      await tester.tap(find.text('Check iOS VPN status'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> event(
+      WidgetTester tester,
+      String method, [
+      Object? arguments,
+    ]) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall(method, arguments),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final state in ['removed', 'disabled', 'altered']) {
+      testWidgets('configuration $state in Settings while connected', (
+        tester,
+      ) async {
+        serve();
+        status = 'connected 192.0.2.1 s1';
+        await open(tester);
+        expect(find.text('Disconnect'), findsOneWidget);
+        // iOS drops the tunnel. A removed configuration reads as installed.
+        status = state == 'removed' ? 'installed' : 'disconnected';
+        protection = '$state wanted:1 onDemand:0 reconnect:1';
+        await event(tester, 'statusChanged');
+        expect(find.text(revoked), findsOneWidget);
+        expect(find.textContaining('Protected'), findsNothing);
+        expect(find.text('Disconnect'), findsNothing);
+        // The normal way back: Connect saves the configuration again.
+        await tester.tap(find.text('Connect'));
+        await tester.pumpAndSettle();
+        expect(calls, ['connect']);
+        expect(find.text(revoked), findsNothing);
+        expect(find.textContaining('Connecting or restoring'), findsOneWidget);
+      });
+    }
+
+    testWidgets('an older native side keeps the plain status', (tester) async {
+      serve(legacy: true);
+      await open(tester);
+      expect(find.text('Disconnected'), findsOneWidget);
+      expect(find.text('Connect'), findsOneWidget);
+      serve();
+      protection = 'removed wanted:0 onDemand:0';
+      await event(tester, 'statusChanged');
+      expect(find.text('Disconnected'), findsOneWidget);
+      expect(find.text(revoked), findsNothing);
+    });
+
+    for (final entry in const {
+      5: 'Access denied',
+      6: 'Verification failed',
+    }.entries) {
+      testWidgets('start refused with code ${entry.key}', (tester) async {
+        serve();
+        await open(tester);
+        await tester.tap(find.text('Connect'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Connecting or restoring'), findsOneWidget);
+        // iOS reports the stop first and the reason after it.
+        status = 'disconnected';
+        await event(tester, 'statusChanged');
+        expect(find.text('Disconnected'), findsOneWidget);
+        await event(tester, 'startFailure', entry.key);
+        expect(find.text(entry.value), findsOneWidget);
+        expect(find.textContaining('Protected'), findsNothing);
+        expect(find.textContaining('Traffic blocked'), findsNothing);
+        // The reason stays over later reads until the user acts.
+        await event(tester, 'statusChanged');
+        expect(find.text(entry.value), findsOneWidget);
+        expect(calls, ['connect']);
+        await tester.tap(find.text('Connect'));
+        await tester.pumpAndSettle();
+        expect(find.text(entry.value), findsNothing);
+        expect(calls, ['connect', 'connect']);
+      });
+    }
+
+    testWidgets('a passing or unknown start failure changes nothing', (
+      tester,
+    ) async {
+      serve();
+      await open(tester);
+      for (final code in [null, 0, 1, 2, 3, 4, 7, '5', 6.5]) {
+        await event(tester, 'startFailure', code);
+        await event(tester, 'statusChanged');
+        expect(find.text('Disconnected'), findsOneWidget, reason: '$code');
+      }
+      expect(calls, isEmpty);
+    });
+
+    testWidgets('on demand restarts a killed tunnel without a user action', (
+      tester,
+    ) async {
+      serve();
+      status = 'connected 192.0.2.1 s1';
+      await open(tester);
+      final lines = <String>[];
+      for (final next in [
+        'disconnected',
+        'connecting',
+        'connected 192.0.2.1 s2',
+      ]) {
+        status = next;
+        protection = 'ready wanted:1 onDemand:1 reconnect:1';
+        await event(tester, 'statusChanged');
+        expect(find.textContaining('Protected'), findsNothing);
+        lines.add(
+          find.text('Disconnected').evaluate().isNotEmpty
+              ? 'down'
+              : find.text('Disconnect').evaluate().isNotEmpty
+              ? 'up'
+              : 'other',
+        );
+      }
+      expect(lines, ['down', 'up', 'up']);
+      expect(find.textContaining('Connecting or restoring'), findsNothing);
+      // No Connect or Disconnect was sent. Only status was read.
+      expect(calls, isEmpty);
+      // A terminal failure from before the restart is forgotten.
+      status = 'disconnected';
+      await event(tester, 'statusChanged');
+      expect(find.text('Disconnected'), findsOneWidget);
+    });
   });
 }

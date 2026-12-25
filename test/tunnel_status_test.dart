@@ -573,7 +573,19 @@ void main() {
         'cleanupFailed': IosTunnelState.cleanupFailed,
         'removalFailed': IosTunnelState.removalFailed,
       };
-      expect({...native.values, IosTunnelState.unknown}, IosTunnelState.values.toSet());
+      // The derived states are never read from a status string.
+      const derived = {
+        IosTunnelState.accessRejected,
+        IosTunnelState.invalidCredentials,
+        IosTunnelState.revoked,
+      };
+      expect(
+        {...native.values, ...derived, IosTunnelState.unknown},
+        IosTunnelState.values.toSet(),
+      );
+      for (final state in derived) {
+        expect(IosStatus.parse(state.name).state, IosTunnelState.unknown);
+      }
       native.forEach((name, state) {
         final status = IosStatus.parse(name);
         expect(status.state, state);
@@ -626,6 +638,8 @@ void main() {
         ' connected',
         'protected',
         'revoked',
+        'accessRejected',
+        'invalidCredentials',
         'superseded',
         'active',
         'unknown',
@@ -672,6 +686,158 @@ void main() {
           );
         }
       }
+    });
+
+    test('every start failure code maps to its reason', () {
+      const codes = {
+        1: IosStartFailure.leaseFailed,
+        2: IosStartFailure.handshakeFailed,
+        3: IosStartFailure.setupTimeout,
+        4: IosStartFailure.networkSettingsFailed,
+        5: IosStartFailure.accessRejected,
+        6: IosStartFailure.credentialsInvalid,
+      };
+      expect({...codes.values, IosStartFailure.unknown}, IosStartFailure.values.toSet());
+      codes.forEach((code, reason) {
+        expect(IosStartFailure.parse(code), reason);
+        expect(reason.terminal, code >= 5);
+      });
+      for (final code in [null, 0, -1, 7, 255, 5.0, '5', '6', true, [5], {'code': 6}]) {
+        final reason = IosStartFailure.parse(code);
+        expect(reason, IosStartFailure.unknown, reason: '$code');
+        expect(reason.terminal, isFalse);
+      }
+    });
+
+    test('every protection answer maps to its configuration', () {
+      const wanted = {
+        'absent': false,
+        'idle': false,
+        'ready': true,
+        'disabled': true,
+        'removed': true,
+        'altered': true,
+      };
+      expect(
+        {...wanted.keys, 'unknown'},
+        IosConfiguration.values.map((value) => value.name).toSet(),
+      );
+      for (final entry in wanted.entries) {
+        for (final onDemand in [0, 1]) {
+          for (final reconnect in [0, 1]) {
+            final p = IosProtection.parse(
+              '${entry.key} wanted:${entry.value ? 1 : 0} onDemand:$onDemand reconnect:$reconnect',
+            );
+            expect(p.configuration.name, entry.key);
+            expect(p.wanted, entry.value);
+            expect(p.onDemand, onDemand == 1);
+            expect(p.reconnect, reconnect == 1);
+            expect(
+              p.withdrawn,
+              const {'disabled', 'removed', 'altered'}.contains(entry.key),
+            );
+          }
+        }
+      }
+    });
+
+    test('a malformed protection answer is unknown', () {
+      for (final raw in [
+        null,
+        '',
+        ' ',
+        'ready',
+        'removed',
+        'removed wanted:1',
+        'removed wanted:1 onDemand:0',
+        'removed wanted:1 onDemand:0 reconnect:',
+        'removed wanted:1 onDemand:0 reconnect:1 extra:1',
+        'removed  wanted:1 onDemand:0 reconnect:1',
+        ' removed wanted:1 onDemand:0 reconnect:1',
+        'removed wanted:1 onDemand:0 reconnect:1 ',
+        'Removed wanted:1 onDemand:0 reconnect:1',
+        'unknown wanted:1 onDemand:0 reconnect:1',
+        'revoked wanted:1 onDemand:0 reconnect:1',
+        'removed wanted:2 onDemand:0 reconnect:1',
+        'removed wanted:true onDemand:0 reconnect:1',
+        'removed wanted:1:1 onDemand:0 reconnect:1',
+        'removed wanted onDemand:0 reconnect:1',
+        'removed onDemand:0 wanted:1 reconnect:1',
+        'removed wanted:1 ondemand:0 reconnect:1',
+        'removed wanted:1 wanted:1 wanted:1',
+        // The configuration contradicts wanted.
+        'removed wanted:0 onDemand:0 reconnect:1',
+        'ready wanted:0 onDemand:1 reconnect:1',
+        'idle wanted:1 onDemand:0 reconnect:1',
+        'absent wanted:1 onDemand:0 reconnect:1',
+        'disconnected',
+        'connected 192.0.2.1 s1',
+      ]) {
+        final p = IosProtection.parse(raw);
+        expect(p.configuration, IosConfiguration.unknown, reason: '$raw');
+        expect(p.withdrawn, isFalse);
+        expect((p.wanted, p.onDemand, p.reconnect), (false, false, false));
+      }
+    });
+
+    test('only a tunnel that is down is explained', () {
+      final removed = IosProtection.parse('removed wanted:1 onDemand:0 reconnect:1');
+      final ready = IosProtection.parse('ready wanted:1 onDemand:1 reconnect:1');
+      for (final state in IosTunnelState.values) {
+        final status = IosStatus.parse(
+          state == IosTunnelState.connected ? 'connected $peer s' : state.name,
+        );
+        final down = const {
+          IosTunnelState.disconnected,
+          IosTunnelState.installed,
+        }.contains(status.state);
+        for (final failure in [null, ...IosStartFailure.values]) {
+          for (final protection in [null, IosProtection.unknown, ready, removed]) {
+            final result = status.explained(protection: protection, failure: failure);
+            final expected = !down
+                ? status.state
+                : protection == removed
+                ? IosTunnelState.revoked
+                : failure == IosStartFailure.accessRejected
+                ? IosTunnelState.accessRejected
+                : failure == IosStartFailure.credentialsInvalid
+                ? IosTunnelState.invalidCredentials
+                : status.state;
+            expect(result.state, expected, reason: '${state.name} $failure');
+            expect(result.peer, status.peer);
+            if (result.state != status.state) {
+              expect(result.active, isFalse);
+              expect(result.routed, isFalse);
+              // Connect stays offered.
+              expect(result.observed, isTrue);
+              expect(
+                result.statusLine(gatewayIP: peer, verifiedPeer: peer),
+                isNot(contains('Protected')),
+              );
+            }
+          }
+        }
+      }
+      String line(String protection) => IosStatus.parse('installed')
+          .explained(protection: IosProtection.parse(protection))
+          .statusLine();
+      for (final state in ['removed', 'disabled', 'altered']) {
+        expect(
+          line('$state wanted:1 onDemand:0 reconnect:1'),
+          'Protection turned off in iOS Settings · Reconnect',
+        );
+      }
+      expect(line('ready wanted:1 onDemand:1 reconnect:1'), startsWith('Device profile saved'));
+      expect(line('garbage'), startsWith('Device profile saved'));
+      final refused = IosStatus.parse('disconnected');
+      expect(
+        refused.explained(failure: IosStartFailure.accessRejected).statusLine(),
+        'Access denied',
+      );
+      expect(
+        refused.explained(failure: IosStartFailure.credentialsInvalid).statusLine(),
+        'Verification failed',
+      );
     });
 
     test('Wi-Fi drops and returns', () {

@@ -631,7 +631,7 @@ extension _View on _AccountGateState {
                             'Turn off legacy automatic reconnection',
                           ),
                           subtitle: const Text(
-                            'Tap to retry. If this fails, turn off Connect On Demand in system VPN settings.',
+                            'Tap to retry. Connect On Demand stays on so protection restarts after a reboot.',
                           ),
                           onTap: busy
                               ? null

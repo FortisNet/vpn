@@ -89,7 +89,8 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      expect(calls, ['status', 'status']);
+      // A tunnel that is down is explained by a read-only protection query.
+      expect(calls, ['status', 'status', 'protection']);
       expect(find.textContaining('connected tunnel'), findsNothing);
       expect(find.text('Disconnected'), findsOneWidget);
     },
@@ -134,7 +135,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
-      expect(calls, ['status', 'connect', 'disconnect', 'status']);
+      expect(calls, [
+        'status',
+        'protection',
+        'connect',
+        'disconnect',
+        'status',
+        'protection',
+      ]);
       expect(find.text('FortisWire handshake'), findsNothing);
       expect(find.text('Disconnected'), findsOneWidget);
     },

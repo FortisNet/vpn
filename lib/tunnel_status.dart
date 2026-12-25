@@ -304,7 +304,103 @@ enum IosTunnelState {
   forgotten,
   cleanupFailed,
   removalFailed,
+  // A start refused by the service. Restarting cannot help until the user acts.
+  accessRejected,
+  invalidCredentials,
+  // The VPN configuration was removed, turned off or changed in iOS Settings
+  // while protection was wanted.
+  revoked,
   unknown,
+}
+
+/// The code of an iOS `startFailure` event, `TunnelStartFailure` in Swift.
+enum IosStartFailure {
+  leaseFailed,
+  handshakeFailed,
+  setupTimeout,
+  networkSettingsFailed,
+  accessRejected,
+  credentialsInvalid,
+  unknown;
+
+  static IosStartFailure parse(Object? code) => switch (code is int ? code : 0) {
+    1 => leaseFailed,
+    2 => handshakeFailed,
+    3 => setupTimeout,
+    4 => networkSettingsFailed,
+    5 => accessRejected,
+    6 => credentialsInvalid,
+    _ => unknown,
+  };
+
+  /// iOS stops restarting the tunnel after these.
+  bool get terminal => this == accessRejected || this == credentialsInvalid;
+}
+
+enum IosConfiguration { absent, idle, ready, disabled, removed, altered, unknown }
+
+/// The iOS answer to `protection`,
+/// `<configuration> wanted:N onDemand:N reconnect:N` with N 0 or 1.
+class IosProtection {
+  const IosProtection._(
+    this.configuration, {
+    this.wanted = false,
+    this.onDemand = false,
+    this.reconnect = false,
+  });
+
+  /// Also the result for an older native side without the method.
+  static const unknown = IosProtection._(IosConfiguration.unknown);
+
+  final IosConfiguration configuration;
+
+  /// The user connected and has not disconnected since.
+  final bool wanted;
+
+  /// iOS restarts the tunnel by itself.
+  final bool onDemand;
+
+  /// The automatic restart preference.
+  final bool reconnect;
+
+  /// Protection was wanted and iOS Settings took the configuration away.
+  bool get withdrawn => const {
+    IosConfiguration.removed,
+    IosConfiguration.disabled,
+    IosConfiguration.altered,
+  }.contains(configuration);
+
+  static IosProtection parse(String? value) {
+    final fields = value?.split(' ') ?? const [];
+    if (fields.length != 4) return unknown;
+    final configuration = IosConfiguration.values.asNameMap()[fields[0]];
+    if (configuration == null || configuration == IosConfiguration.unknown) {
+      return unknown;
+    }
+    final flags = <bool>[];
+    for (final (index, name) in const ['wanted', 'onDemand', 'reconnect'].indexed) {
+      final flag = switch (fields[index + 1].split(':')) {
+        [final key, '0'] when key == name => false,
+        [final key, '1'] when key == name => true,
+        _ => null,
+      };
+      if (flag == null) return unknown;
+      flags.add(flag);
+    }
+    // Swift derives the configuration from wanted. A pair that disagrees
+    // was not written by it.
+    final idle = const {
+      IosConfiguration.absent,
+      IosConfiguration.idle,
+    }.contains(configuration);
+    if (idle == flags[0]) return unknown;
+    return IosProtection._(
+      configuration,
+      wanted: flags[0],
+      onDemand: flags[1],
+      reconnect: flags[2],
+    );
+  }
 }
 
 /// One iOS status string, `connected peer association metrics…`,
@@ -332,8 +428,34 @@ class IosStatus {
   /// A profile exists and its state was read.
   bool get observed =>
       active ||
-      state == IosTunnelState.disconnected ||
-      state == IosTunnelState.installed;
+      const {
+        IosTunnelState.disconnected,
+        IosTunnelState.installed,
+        IosTunnelState.accessRejected,
+        IosTunnelState.invalidCredentials,
+        IosTunnelState.revoked,
+      }.contains(state);
+
+  /// Explains a tunnel that is down with what iOS reported besides the
+  /// status. A tunnel in any other state is returned unchanged.
+  IosStatus explained({IosProtection? protection, IosStartFailure? failure}) {
+    if (state != IosTunnelState.disconnected &&
+        state != IosTunnelState.installed) {
+      return this;
+    }
+    if (protection?.withdrawn == true) {
+      return const IosStatus._(IosTunnelState.revoked);
+    }
+    return switch (failure) {
+      IosStartFailure.accessRejected => const IosStatus._(
+        IosTunnelState.accessRejected,
+      ),
+      IosStartFailure.credentialsInvalid => const IosStatus._(
+        IosTunnelState.invalidCredentials,
+      ),
+      _ => this,
+    };
+  }
 
   /// Traffic is forwarded to a named gateway. Still unverified.
   bool get routed => state == IosTunnelState.connected && peer != null;
@@ -356,9 +478,17 @@ class IosStatus {
     if (value.startsWith('recovering ')) {
       return const IosStatus._(IosTunnelState.recovering);
     }
-    return IosStatus._(
-      IosTunnelState.values.asNameMap()[value] ?? IosTunnelState.unknown,
-    );
+    final state = IosTunnelState.values.asNameMap()[value];
+    // These are derived in [explained]. iOS never sends them as a status.
+    if (state == null ||
+        const {
+          IosTunnelState.accessRejected,
+          IosTunnelState.invalidCredentials,
+          IosTunnelState.revoked,
+        }.contains(state)) {
+      return const IosStatus._(IosTunnelState.unknown);
+    }
+    return IosStatus._(state);
   }
 
   /// [gatewayIP] and [verifiedPeer] are the widget's current gateway and the
@@ -401,6 +531,11 @@ class IosStatus {
     IosTunnelState.invalid =>
       'Check the enrollment data, certificate validity and access to the device key.',
     IosTunnelState.busy => 'Wait for the current operation or disconnect first.',
+    // Android adds "Traffic blocked" to these. On iOS the tunnel is down.
+    IosTunnelState.accessRejected => 'Access denied',
+    IosTunnelState.invalidCredentials => 'Verification failed',
+    IosTunnelState.revoked =>
+      'Protection turned off in iOS Settings · Reconnect',
     IosTunnelState.unknown => 'Unable to read the iOS VPN status.',
   };
 }
