@@ -101,8 +101,8 @@ struct TunnelPolicy {
   }
 }
 
-// Defer only an already scheduled retry. Path changes never initiate
-// admission on their own or replenish the authentication budget.
+// Defer only an already scheduled retry. This gate never starts an attempt
+// on its own. A new round after exhaustion comes from RetryBudget.resume.
 struct TransportGate {
   private var observed = false
   private var offline = false
@@ -151,7 +151,19 @@ struct StandbySchedule {
 
 struct RetryBudget {
   private var remaining = 0
-  mutating func authenticated() { remaining = 4 }
+  private var rounds = 0
+  mutating func authenticated() {
+    remaining = 4
+    rounds = 0
+  }
+  // A returned network or a wake earns one more bounded round after an
+  // exhausted one. Each round waits longer before its first attempt, up to
+  // 30 seconds, then retries after 2, 4 and 8 seconds.
+  mutating func resume() -> Double {
+    rounds += 1
+    remaining = 3
+    return Double(min(30, 1 << min(rounds, 5)))
+  }
   mutating func next(renewing: Bool) -> Double? {
     guard remaining > 0 else { return nil }
     remaining -= 1
@@ -461,10 +473,12 @@ struct ManagerIntent: Equatable {
   // Not needed while includeAllNetworks is set. Recorded so that turning it
   // on is a deliberate, device-tested change.
   var enforceRoutes = false
-  // System defaults since iOS 16.4 and macOS 13.3. These exceptions leave
-  // the tunnel and are an open owner decision. Recorded to detect drift.
+  // Deliberately left outside the tunnel, as the system does by default.
+  // Forcing Apple push, calls and carrier messaging through the tunnel
+  // breaks their delivery, and the last one keeps Xcode device links working.
   var excludeCellularServices = true
   var excludeAPNs = true
+  var excludeDeviceCommunication = true
   var onDemand: Bool
   var rules: [Rule]
 
@@ -560,6 +574,12 @@ struct DropOutcome: Equatable {
   let routes: Routes
   let disableOnDemand: Bool
 
+  // A network failure waits for the network. A refusal waits for the user.
+  var blockage: Blockage {
+    guard routes == .blocked else { return .none }
+    return disableOnDemand ? .terminal : .waiting
+  }
+
   static func decide(routesInstalled: Bool, cause: DropCause) -> DropOutcome {
     switch cause {
     case .stop(let reason):
@@ -572,6 +592,15 @@ struct DropOutcome: Equatable {
       return DropOutcome(routes: routesInstalled ? .blocked : .terminate, disableOnDemand: true)
     }
   }
+}
+
+// Why forwarding is paused with routes kept. Only a pause caused by the
+// network ends by itself, when a usable path arrives or the device wakes
+// on one. Rejected access and invalid credentials never retry alone.
+enum Blockage: Equatable {
+  case none, waiting, terminal
+
+  func resumes(pathUsable: Bool) -> Bool { self == .waiting && pathUsable }
 }
 
 // The state reported to the app. Protection is only claimed while routes
@@ -648,6 +677,9 @@ struct PathReducer {
   private(set) var revision = 0
   private(set) var usable: String?
   private(set) var offline = false
+  // The last observation brought a usable path that was not there before.
+  private(set) var arrived = false
+  var online: Bool { !offline && usable != nil }
   private var established: String?
   private var serial: UInt64 = 0
   private var pending: UInt64?
@@ -663,6 +695,7 @@ struct PathReducer {
   }
 
   mutating func observe(_ path: PathSnapshot) -> Check? {
+    arrived = false
     if path.status == .unsatisfied {
       guard !offline else { return nil }
       offline = true
@@ -675,6 +708,7 @@ struct PathReducer {
     offline = false
     usable = key
     revision += 1
+    arrived = true
     guard let established else { return nil }
     let moved = key != established
     return schedule(moved ? Self.debounce : Self.settle, abandonStandby: moved)

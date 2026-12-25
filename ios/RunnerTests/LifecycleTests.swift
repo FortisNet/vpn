@@ -31,6 +31,61 @@ struct LifecycleTests {
                                reconnect: true, state: .valid) == nil)
   }
 
+  // Apple push, carrier services and device links stay outside on purpose.
+  @Test func systemExceptionsAreSetDeliberately() {
+    let intent = Self.intent
+    #expect(intent.excludeAPNs && intent.excludeCellularServices && intent.excludeDeviceCommunication)
+    let manager = NETunnelProviderManager()
+    TunnelManager.apply(intent, to: manager)
+    let saved = manager.protocolConfiguration as? NETunnelProviderProtocol
+    #expect(saved?.excludeAPNs == true && saved?.excludeCellularServices == true)
+    #expect(saved?.excludeLocalNetworks == false && saved?.enforceRoutes == false)
+    if #available(iOS 17.4, macOS 14.4, *) {
+      let device = saved?.excludeDeviceCommunication
+      #expect(device == true)
+      saved?.excludeDeviceCommunication = false
+      #expect(!intent.matches(TunnelManager.snapshot(manager)))
+      saved?.excludeDeviceCommunication = true
+    }
+    saved?.excludeAPNs = false
+    #expect(!intent.matches(TunnelManager.snapshot(manager)))
+  }
+
+  @Test func onlyANetworkFailureResumesByItself() {
+    func blockage(_ cause: DropCause, routes: Bool = true) -> Blockage {
+      DropOutcome.decide(routesInstalled: routes, cause: cause).blockage
+    }
+    #expect(blockage(.retriesExhausted) == .waiting)
+    #expect(blockage(.rejected) == .terminal && blockage(.credentialsInvalid) == .terminal)
+    #expect(blockage(.transportLost) == .none && blockage(.stop(.userInitiated)) == .none)
+    #expect(blockage(.retriesExhausted, routes: false) == .none)
+    #expect(Blockage.waiting.resumes(pathUsable: true) && !Blockage.waiting.resumes(pathUsable: false))
+    #expect(!Blockage.terminal.resumes(pathUsable: true) && !Blockage.none.resumes(pathUsable: true))
+
+    var budget = RetryBudget()
+    budget.authenticated()
+    for _ in 0..<5 { _ = budget.next(renewing: false) }
+    let waits = (0..<7).map { _ in budget.resume() }
+    #expect(waits == [2, 4, 8, 16, 30, 30, 30])
+    let round = (0..<4).map { _ in budget.next(renewing: false) }
+    #expect(round == [2, 4, 8, nil])
+    budget.authenticated()
+    let fresh = budget.resume()
+    #expect(fresh == 2)
+
+    var paths = PathReducer()
+    _ = paths.observe(Net.offline)
+    #expect(!paths.arrived && !paths.online)
+    _ = paths.observe(Net.home)
+    #expect(paths.arrived && paths.online)
+    _ = paths.observe(Net.home)
+    #expect(!paths.arrived && paths.online)
+    _ = paths.observe(Net.cafe)
+    #expect(paths.arrived)
+    _ = paths.observe(Net.offline)
+    #expect(!paths.arrived && !paths.online)
+  }
+
   @Test func savedConfigurationMustMatchEveryField() {
     let intent = Self.intent
     #expect(intent.matches(intent))
@@ -39,6 +94,7 @@ struct LifecycleTests {
       { $0.provider = "other" }, { $0.gateway = "192.0.2.8" }, { $0.profile = "profile-2" },
       { $0.enabled = false }, { $0.includeAllNetworks = false }, { $0.excludeLocalNetworks = true },
       { $0.enforceRoutes = true }, { $0.excludeCellularServices = false }, { $0.excludeAPNs = false },
+      { $0.excludeDeviceCommunication = false },
       { $0.onDemand = false }, { $0.rules = [] }, { $0.rules = [.other] },
       { $0.rules = [.connectAny, .connectAny] }
     ]
@@ -367,6 +423,7 @@ final class LifecycleModel {
   private var paths = PathReducer()
   private var generation = 0
   private var holdToken = 0
+  private var resumeToken = 0
   // Survive the provider process.
   private var failures = 0
   private var failureAt: Int64 = 0
@@ -522,6 +579,7 @@ final class LifecycleModel {
       candidate?.expired = true
     }
     if running, let check = paths.wake() { schedule(check) }
+    if running { resume() }
     if let next { path = next; observe() }
     watch()
     audit()
@@ -578,7 +636,26 @@ final class LifecycleModel {
   private func observe() {
     guard running else { return }
     if let check = paths.observe(path) { schedule(check) }
+    if paths.arrived { resume() }
     if gate.update(available: path.status != .unsatisfied) { connect() }
+  }
+
+  private var blockage: Blockage { blocked ? (terminal == nil ? .waiting : .terminal) : .none }
+
+  private func resume() {
+    guard blockage.resumes(pathUsable: paths.online) else { return }
+    blocked = false
+    reasserting = phase.reasserting
+    resumeToken += 1
+    let token = resumeToken
+    later(retry.resume()) {
+      guard self.resumeToken == token, self.session == nil, self.routes, !self.blocked else { return }
+      guard self.paths.online else {
+        self.blocked = true
+        return
+      }
+      self.connect()
+    }
   }
 
   private func dead(_ link: Link) -> Bool { link.expired || link.key == nil || link.key != path.key }
@@ -870,27 +947,130 @@ extension LifecycleTests {
     Self.expectSafe(twice)
   }
 
-  @Test func exhaustedRetriesStayBlockedUntilTheUserReconnects() {
+  // The path looks usable but nothing answers, for example a captive network.
+  static func exhausted() -> LifecycleModel {
     let model = Self.protected()
-    // The path looks usable but nothing answers, for example a captive network.
     model.dial = .fail
     model.move(to: Net.cafe)
     model.advance(60)
     #expect(model.phase == .blocked && model.status == "reasserting" && model.routes)
-    #expect(model.dials == 6)
+    #expect(model.dials == 6 && model.terminal == nil)
+    return model
+  }
+
+  @Test func exhaustedRetriesResumeWhenTheNetworkReturns() {
+    let model = Self.exhausted()
+    model.advance(300)
+    // Nothing changes without a new path, so nothing is spent.
+    #expect(model.phase == .blocked && model.dials == 6)
     model.dial = .ok
     model.move(to: Net.home)
-    model.advance(300)
-    // A returning network does not replenish the authentication budget.
-    #expect(model.phase == .blocked && model.routes && model.dials == 6)
+    #expect(model.phase == .recovering && model.routes)
+    model.advance(1.9)
+    #expect(model.dials == 6)
+    model.advance(1)
+    #expect(model.phase == .protected && model.status == "connected" && model.dials == 7)
+    #expect(model.starts == 1)
     Self.expectSafe(model)
+  }
+
+  @Test func tenMinuteOutageThenWifiReturnsWithoutUserAction() {
+    let model = Self.exhausted()
+    model.advance(600)
+    model.move(to: Net.offline)
+    model.advance(600)
+    #expect(model.phase == .blocked && model.routes && model.dials == 6)
+    model.dial = .ok
+    model.move(to: Net.home)
+    model.advance(5)
+    #expect(model.phase == .protected && model.dials == 7 && model.starts == 1)
+    Self.expectSafe(model)
+
+    // A wake on a usable network resumes too.
+    let asleep = Self.exhausted()
+    asleep.dial = .ok
+    asleep.sleep(3600, forgotten: true)
+    asleep.advance(5)
+    #expect(asleep.phase == .protected && asleep.dials == 7)
+    Self.expectSafe(asleep)
+  }
+
+  @Test func silentGatewayGetsBoundedRoundsPerNetworkChange() {
+    let model = Self.exhausted()
+    model.move(to: Net.home)
+    model.advance(300)
+    // One round: the resumed attempt and three retries, then blocked again.
+    #expect(model.phase == .blocked && model.routes && model.dials == 10)
+    model.advance(3600)
+    #expect(model.dials == 10)
+    model.move(to: Net.cellular)
+    model.advance(3.9)
+    // The second round waits four seconds first.
+    #expect(model.dials == 10 && model.phase == .recovering)
+    model.advance(300)
+    #expect(model.phase == .blocked && model.dials == 14)
+    // Flapping during the wait cannot start a second round or shorten the wait.
+    model.move(to: Net.home)
+    for next in [Net.offline, Net.cafe, Net.offline, Net.home] {
+      model.advance(1)
+      model.move(to: next)
+    }
+    model.advance(3.9)
+    #expect(model.dials == 14)
+    model.dial = .ok
+    model.advance(10)
+    #expect(model.phase == .protected && model.dials == 15 && model.starts == 1)
+    Self.expectSafe(model)
+  }
+
+  @Test func accessRejectedOnTheResumedAttemptIsTerminal() {
+    let model = Self.exhausted()
+    model.dial = .rejected
+    model.move(to: Net.home)
+    model.advance(30)
+    #expect(model.phase == .blocked && model.terminal == .accessRejected && model.routes && model.dials == 7)
+    model.appPoll()
+    #expect(model.saved?.onDemand == false)
+    model.dial = .ok
+    model.move(to: Net.cellular)
+    model.sleep(600, forgotten: false, wakeOn: Net.home)
+    model.advance(600)
+    #expect(model.phase == .blocked && model.dials == 7 && model.routes)
+    Self.expectSafe(model)
+
+    // Credentials that became invalid during the outage end the same way.
+    let expired = Self.exhausted()
+    expired.credentialsValid = false
+    expired.move(to: Net.home)
+    expired.advance(30)
+    #expect(expired.phase == .blocked && expired.terminal == .credentialsInvalid && expired.dials == 6)
+    expired.move(to: Net.cellular)
+    expired.advance(600)
+    #expect(expired.phase == .blocked && expired.dials == 6)
+    Self.expectSafe(expired)
+  }
+
+  @Test func userDisconnectDuringTheResumeWait() {
+    let model = Self.exhausted()
+    model.dial = .ok
+    model.move(to: Net.home)
+    model.advance(1)
+    #expect(model.phase == .recovering)
     model.disconnectTapped()
-    model.advance(5)
-    #expect(model.status == "disconnected" && model.starts == 1)
-    model.connectTapped()
-    model.advance(5)
-    #expect(model.phase == .protected)
+    model.advance(600)
+    #expect(model.status == "disconnected" && model.dials == 6 && model.starts == 1 && !model.routes)
     Self.expectSafe(model, removals: [.stop(.userInitiated)])
+
+    let blocked = Self.exhausted()
+    blocked.disconnectTapped()
+    blocked.move(to: Net.home)
+    blocked.advance(600)
+    #expect(blocked.status == "disconnected" && blocked.dials == 6)
+    blocked.dial = .ok
+    blocked.connectTapped()
+    blocked.advance(5)
+    #expect(blocked.phase == .protected && blocked.starts == 2)
+    Self.expectSafe(blocked, removals: [.stop(.userInitiated)])
   }
 
   @Test func outageWithoutAPathWaitsWithoutSpendingRetries() {
@@ -1066,7 +1246,7 @@ extension LifecycleTests {
   }
 
   // Random event sequences with fixed seeds. The same invariants must hold
-  // after every step, and a healthy network must end protected or blocked.
+  // after every step, and a healthy network must end protected unless refused.
   @Test func randomSequencesKeepRoutesAndNeverOverclaim() {
     struct Random {
       var state: UInt64
@@ -1110,10 +1290,14 @@ extension LifecycleTests {
       model.credentialsValid = true
       model.locked = false
       model.appRunning = true
+      let refused = model.terminal != nil
+      model.move(to: Net.offline)
       model.move(to: Net.home)
       model.advance(200)
       let expectRunning = model.wanted && model.saved?.enabled == true && model.saved?.onDemand == true
-      if expectRunning && model.phase != .protected && model.phase != .blocked { failed += 1 }
+      // A healthy network always brings protection back, except after a refusal.
+      if expectRunning && model.phase != .protected && !(model.phase == .blocked && refused) { failed += 1 }
+      if model.phase == .blocked && model.terminal == nil { failed += 1 }
       if model.phase == .protected && !(model.routes && model.status == "connected") { failed += 1 }
       if !model.violations.isEmpty || model.removals.contains(.failure) { failed += 1 }
       if failed > 0 {

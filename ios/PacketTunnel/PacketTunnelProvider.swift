@@ -110,6 +110,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   // No retry is pending. Routes stay installed and forwarding stays paused.
   private var blocked = false
   private var terminal: TunnelStartFailure?
+  private var blockage: Blockage { blocked ? (terminal == nil ? .waiting : .terminal) : .none }
+  private var resumeRevision = 0
   private var manual = false
   private var held: ((Error?) -> Void)?
   private var holdRevision = 0
@@ -402,6 +404,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         let (snapshot, kind) = Self.snapshot(path)
         if snapshot.key != nil { provider.pathType = kind }
         if let check = provider.paths.observe(snapshot) { provider.schedule(check) }
+        if provider.paths.arrived { provider.resume() }
         // A path requiring a connection can become usable by dialing.
         connectivity.update(online: path.status != .unsatisfied)
         if provider.transport.update(available: path.status != .unsatisfied) {
@@ -447,6 +450,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         self.lifecycleLog.info("Renewing after network change, stale: \(stale)")
         self.renewSession()
       }
+    }
+  }
+
+  // After the retries ran out on a network failure. A usable path or a wake
+  // earns one more bounded round. A refusal stays blocked.
+  private func resume() {
+    guard blockage.resumes(pathUsable: paths.online) else { return }
+    blocked = false
+    reasserting = phase.reasserting
+    let delay = retry.resume()
+    lifecycleLog.info("Network returned, retrying in \(delay) s")
+    let epoch = generation
+    resumeRevision += 1
+    let revision = resumeRevision
+    queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self, self.generation == epoch, self.resumeRevision == revision,
+            self.session == nil, self.refresh == nil, self.routesInstalled, !self.blocked else { return }
+      // The path left again during the wait. The next arrival starts over.
+      guard self.paths.online else {
+        self.blocked = true
+        return
+      }
+      self.connect()
     }
   }
 
@@ -829,6 +855,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   override func wake() {
     queue.async {
       if let check = self.paths.wake() { self.schedule(check) }
+      self.resume()
     }
   }
 

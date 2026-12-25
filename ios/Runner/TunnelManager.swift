@@ -116,6 +116,9 @@ final class TunnelManager {
       intent.excludeCellularServices = saved.excludeCellularServices
       intent.excludeAPNs = saved.excludeAPNs
     }
+    if #available(iOS 17.4, macOS 14.4, *) {
+      intent.excludeDeviceCommunication = saved.excludeDeviceCommunication
+    }
     return intent
   }
 
@@ -129,6 +132,9 @@ final class TunnelManager {
     if #available(iOS 16.4, macOS 13.3, *) {
       config.excludeCellularServices = intent.excludeCellularServices
       config.excludeAPNs = intent.excludeAPNs
+    }
+    if #available(iOS 17.4, macOS 14.4, *) {
+      config.excludeDeviceCommunication = intent.excludeDeviceCommunication
     }
     config.providerConfiguration = ["profile": intent.profile]
     manager.protocolConfiguration = config
