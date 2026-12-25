@@ -31,11 +31,21 @@ class FortisService : VpnService() {
                 .getBoolean("started", false)) "interrupted" else "unknown"
         var changed: (() -> Unit)? = null
         @Volatile var state = "down"
-            set(value) {
+            private set(value) {
                 field = value
                 statusNotice?.invoke(value)
                 changed?.invoke()
             }
+        // Main thread only. Every reported state passes through the machine.
+        private var connection = Connection()
+        val idle get() = connection.state.idle
+        internal fun advance(event: ConnectionEvent): Boolean {
+            val step = ConnectionMachine.step(connection, event)
+            if (!step.accepted) return false
+            connection = step.next
+            if (step.report) state = step.next.state.wire
+            return true
+        }
         @Volatile internal var preferredNetwork: Network? = null
             private set
         private var association = 0L
@@ -82,44 +92,39 @@ class FortisService : VpnService() {
 
     private fun watchTransport() {
         val manager = getSystemService(ConnectivityManager::class.java)
-        val gate = TransportGate<Network>()
+        val watch = NetworkWatch<Network>(NetworkWatch.bestMatching(Build.VERSION.SDK_INT))
+        val gate = watch.gate
         transport = gate
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
-        // Only a best-matching callback identifies the selected underlay.
-        // On older devices retain the validated-network retry gate.
-        var prior: Network? = null
-        var revision = 0L
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 if (transport !== gate) return
-                val usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
-                if (Build.VERSION.SDK_INT >= 31) preferredNetwork = network.takeIf { usable }
-                val restored = gate.offline && usable
-                gate.update(network, usable)
-                if (restored) productRetry?.run()
-                if (Build.VERSION.SDK_INT < 31 || !usable || network == prior) return
-                val changed = prior != null
-                prior?.let { gate.update(it, false) }
-                prior = network
-                val change = ++revision
+                val usable = NetworkWatch.usable(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
+                val step = watch.capabilities(network, usable, state == "active")
+                preferredNetwork = watch.preferred
+                if (step.restored) {
+                    advance(ConnectionEvent.NETWORK_RETURNED)
+                    productRetry?.run()
+                }
+                val change = step.debounce ?: return
                 val owner = association
-                if (changed && state == "active") handler.postDelayed({
-                    if (transport === gate && change == revision && state == "active" &&
-                        association == owner && pending == null) {
+                handler.postDelayed({
+                    if (transport === gate && watch.settled(change, state == "active" && association == owner,
+                            pending != null)) {
                         wake?.let { runCatching { Os.write(it.fileDescriptor, byteArrayOf(2), 0, 1) } }
                     }
-                }, 350)
+                }, NetworkWatch.DEBOUNCE_MS)
             }
 
             override fun onLost(network: Network) {
                 if (transport !== gate) return
-                if (network == preferredNetwork) preferredNetwork = null
-                if (prior == network) revision++
-                gate.update(network, false)
+                watch.lost(network)
+                preferredNetwork = watch.preferred
+                if (watch.offline) advance(ConnectionEvent.NETWORK_LOST)
             }
         }
         if (Build.VERSION.SDK_INT >= 31) manager.registerBestMatchingNetworkCallback(request, callback, handler)
@@ -129,20 +134,27 @@ class FortisService : VpnService() {
 
     private var restartMode = START_NOT_STICKY
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "disconnect") {
-            // Android may keep a VpnService bound until the TUN closes.
-            getSharedPreferences("protection", MODE_PRIVATE).edit().remove("started").apply()
-            releaseTunnel()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (tun != null) return restartMode
-        // A sticky restart has no Intent. Never revive an explicitly stopped profile.
-        if (intent == null && !getSharedPreferences("protection", MODE_PRIVATE).getBoolean("started", false)) {
-            stopSelf()
-            return START_NOT_STICKY
+        val settings = getSharedPreferences("protection", MODE_PRIVATE)
+        when (StartPolicy.gate(intent?.action == "disconnect", intent != null, tun != null,
+            settings.getBoolean("started", false))) {
+            StartAction.DISCONNECT -> {
+                // Android may keep a VpnService bound until the TUN closes.
+                settings.edit().remove("started").apply()
+                finish(ConnectionEvent.DISCONNECT_REQUESTED)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            StartAction.KEEP -> return restartMode
+            null -> Unit
+            // A sticky restart has no Intent. Never revive an explicitly stopped profile.
+            else -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         val managed = ManagedDevice(this)
+        // A system start reports opening too, so the client can still disconnect.
+        advance(if (intent == null) ConnectionEvent.PROCESS_RESTARTED else ConnectionEvent.START_REQUESTED)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -162,9 +174,10 @@ class FortisService : VpnService() {
             runCatching { manager.notify(42, notice(text)) }
         }
         try {
-            check(provisioned(this) && prepare(this) == null)
+            val action = StartPolicy.admit(intent != null, provisioned(this), prepare(this) == null,
+                managed.hasProduct())
+            check(action != StartAction.FAIL)
             System.loadLibrary("fortis_client")
-            if (intent == null) check(managed.hasProduct())
             val target = if (managed.hasProduct()) {
                 managed.productSession(intent?.getStringExtra("gateway"))
             } else if (managed.present()) {
@@ -203,29 +216,23 @@ class FortisService : VpnService() {
             val link = networks.activeNetwork?.takeIf {
                 networks.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
             }?.let { networks.getLinkProperties(it) }
-            val mtu = if (Build.VERSION.SDK_INT >= 29 && managed.present()) tunnelMtu(link?.mtu) else 1420
-            val builder = Builder().setSession("FortisNet VPN").setMtu(mtu)
-                .addAddress(target.address, 32).addRoute("0.0.0.0", 0)
-                .addDnsServer("1.1.1.1").setBlocking(false)
             // Freeze the requested profile across reconnects on this TUN.
-            val dual = target.dual
-            if (dual) {
-                check(full)
-                builder.addAddress("fd46:5700:1::1", 128).addRoute("::", 0)
-            }
-            if (!full) builder.addAllowedApplication(packageName)
-            if (full && Build.VERSION.SDK_INT >= 29) builder.setMetered(true)
+            // The worker drops IPv6 read from the TUN unless the session is dual.
+            val plan = TunnelPlan.of(target.address, full, target.dual, managed.present(),
+                Build.VERSION.SDK_INT, link?.mtu, packageName)
+            val builder = Builder().setSession("FortisNet VPN").setMtu(plan.mtu).setBlocking(false)
+            plan.addresses.forEach { builder.addAddress(it.address, it.length) }
+            plan.routes.forEach { builder.addRoute(it.address, it.length) }
+            plan.dns.forEach { builder.addDnsServer(it) }
+            plan.allowedApps.forEach { builder.addAllowedApplication(it) }
+            if (plan.metered && Build.VERSION.SDK_INT >= 29) builder.setMetered(true)
             watchTransport()
             val device = checkNotNull(builder.establish())
             tun = device
+            check(advance(ConnectionEvent.TUN_ESTABLISHED))
             protection = {
-                when {
-                    Build.VERSION.SDK_INT < 29 -> "unknown"
-                    isLockdownEnabled && isAlwaysOn -> "continuous"
-                    isLockdownEnabled -> "blockedOutside"
-                    isAlwaysOn -> "alwaysOn"
-                    else -> "optional"
-                }
+                if (Build.VERSION.SDK_INT >= 29) Protection.of(Build.VERSION.SDK_INT, isAlwaysOn, isLockdownEnabled).wire
+                else Protection.UNKNOWN.wire
             }
             if (target.overlap && target.temporary) {
                 val (reader, writer) = ParcelFileDescriptor.createSocketPair()
@@ -243,18 +250,14 @@ class FortisService : VpnService() {
                 }
             }
             startWorker(device, target, RetryPolicy())
-            if (managed.hasProduct()) {
-                scheduleProduct(managed, device, 1)
-                if (full) restartMode = START_STICKY
-            }
+            if (managed.hasProduct()) scheduleProduct(managed, device, 1)
+            if (StartPolicy.sticky(action, managed.hasProduct(), full)) restartMode = START_STICKY
             return restartMode
         } catch (_: Exception) {
-            releaseTunnel()
-            state = "failed"
+            finish(ConnectionEvent.STARTUP_FAILED)
             stopSelf()
         } catch (_: UnsatisfiedLinkError) {
-            releaseTunnel()
-            state = "failed"
+            finish(ConnectionEvent.STARTUP_FAILED)
             stopSelf()
         }
         return START_NOT_STICKY
@@ -381,7 +384,7 @@ class FortisService : VpnService() {
                                     .putLong("lastAdmission", System.currentTimeMillis()).apply()
                             }
                             association = id
-                            state = "active"
+                            advance(ConnectionEvent.AUTHENTICATED)
                         }
                     }
                 }
@@ -691,12 +694,7 @@ class FortisService : VpnService() {
                         pending?.let { finishSwitch(it, false) }
                         val failure = reason.get()
                         val delay = policy.nextDelay(renewal, failure, writeFailed)
-                        state = when (failure) {
-                            Failure.ACCESS -> "accessRejected"
-                            Failure.CREDENTIAL -> "invalidCredentials"
-                            Failure.TRANSPORT -> "networkRetry"
-                            Failure.GATEWAY -> if (delay == null) "blocked" else "reconnecting"
-                        }
+                        advance(ConnectionMachine.afterWorker(failure, delay != null))
                         if (delay != null) {
                             transport.schedule({ run -> handler.postDelayed({ run() }, delay) }) {
                                 if (session == generation) startWorker(device, target, policy, if (renewal) emptySet() else tried + target.gateway)
@@ -770,16 +768,23 @@ class FortisService : VpnService() {
         restartMode = START_NOT_STICKY
         protection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
-        state = "down"
+    }
+
+    // The machine names every event allowed to close the TUN. The final
+    // state is reported after the descriptors close.
+    private fun finish(event: ConnectionEvent) {
+        check(event.releases)
+        releaseTunnel()
+        advance(event)
     }
 
     override fun onRevoke() {
         getSharedPreferences("protection", MODE_PRIVATE).edit().remove("started").apply()
-        mainExecutor.execute { releaseTunnel(); stopSelf() }
+        mainExecutor.execute { finish(ConnectionEvent.REVOKED); stopSelf() }
     }
 
     override fun onDestroy() {
-        if (tun != null) releaseTunnel()
+        if (tun != null) finish(ConnectionEvent.DESTROYED)
         super.onDestroy()
     }
 }
