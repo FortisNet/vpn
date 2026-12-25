@@ -12,35 +12,9 @@ import 'package:flutter/services.dart';
 import 'enrollment.dart';
 import 'Service/directory.dart';
 import 'mobile_dashboard.dart';
+import 'tunnel_status.dart';
 
-enum RouteState {
-  down,
-  permission,
-  denied,
-  opening,
-  active,
-  reconnecting,
-  blocked,
-  accessRejected,
-  invalidCredentials,
-  networkRetry,
-  failed,
-}
-
-class TunnelUsage {
-  const TunnelUsage(this.elapsed, this.upload, this.download);
-  final int elapsed;
-  final int upload;
-  final int download;
-
-  static TunnelUsage parse(List<String> fields) {
-    final values = fields.map(int.parse).toList();
-    if (values.length != 3 || values.any((value) => value < 0)) {
-      throw const FormatException();
-    }
-    return TunnelUsage(values[0], values[1], values[2]);
-  }
-}
+export 'tunnel_status.dart' show RouteState, TunnelUsage;
 
 class AndroidLab extends StatefulWidget {
   const AndroidLab({super.key, this.probe = verifyWeb});
@@ -190,15 +164,17 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
   int switchID = 0;
 
-  String? policy;
+  ProtectionLevel? policy;
   DateTime? lastAdmission;
   Future<void> readProtection() async {
     if (!AccountGate.present(context)) return;
     final revision = lifecycle;
-    String? value;
+    ProtectionLevel? value;
     try {
-      value = await channel.invokeMethod<String>('protectionPolicy');
-      if (value == 'interrupted') {
+      value = ProtectionLevel.parse(
+        await channel.invokeMethod<String>('protectionPolicy'),
+      );
+      if (value == ProtectionLevel.interrupted) {
         final t = await channel.invokeMethod<int>('lastAdmission');
         if (t != null && t > 0 && mounted && revision == lifecycle) {
           lastAdmission = DateTime.fromMillisecondsSinceEpoch(t);
@@ -308,7 +284,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         ? const Duration(seconds: 2)
         : switch (state) {
             RouteState.active => Duration(seconds: quietTraffic ? 10 : 2),
-            RouteState.down || RouteState.denied => const Duration(minutes: 1),
+            RouteState.down ||
+            RouteState.denied ||
+            RouteState.revoked => const Duration(minutes: 1),
             _ => const Duration(seconds: 5),
           };
     if (managed &&
@@ -347,7 +325,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         !AccountGate.allowConnection(
           context,
           resume: () {
-            if (mounted && foreground && state == RouteState.down) {
+            if (mounted &&
+                foreground &&
+                (state == RouteState.down || state == RouteState.revoked)) {
               refresh('connect', gateway: gateway);
             }
           },
@@ -395,44 +375,19 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       if (!mounted || epoch != lifecycle || queued != null) return;
       if (missingProfile && action == 'status' && name == 'down') return;
       missingProfile = false;
-      final parts = name?.split('/') ?? [];
-      if (parts.isEmpty) throw const FormatException();
-      if (parts.last.startsWith('q:')) parts.removeLast();
-      final qualityIndex = parts.length - 5;
-      final quality = qualityIndex >= 6 && parts[qualityIndex].startsWith('q:')
-          ? parts.removeAt(qualityIndex)
-          : null;
+      final snapshot = AndroidSnapshot.parse(name, managed: managed);
       final wasDegraded = history.degraded;
-      if (parts.first == 'active' &&
-          parts.length >= 10 &&
-          parts[parts.length - 4] == 'metrics') {
-        history.update([
-          parts[parts.length - 3],
-          parts[5],
-          parts[4],
-          parts[parts.length - 2],
-          parts.last,
-          ?quality,
-        ], singleProcess: true);
-        parts.removeRange(parts.length - 4, parts.length);
+      final metrics = snapshot.metrics;
+      if (metrics != null) {
+        history.update(metrics, singleProcess: true);
       } else {
         history.clear();
       }
-      String? peer;
-      if (managed && parts.length == 7 && parts.first == 'active') {
-        peer = parts.removeLast();
-        if (InternetAddress.tryParse(peer)?.type != InternetAddressType.IPv4) {
-          throw const FormatException();
-        }
-      }
-      final metered = parts.length == 6 && parts.first == 'active';
-      final sample = metered ? TunnelUsage.parse(parts.sublist(3)) : null;
-      final fields = metered ? parts.sublist(0, 3) : parts;
-      if (fields.length > 1 && (int.tryParse(fields[1]) ?? 0) <= 0) {
-        throw const FormatException();
-      }
+      if (!snapshot.valid) throw const FormatException();
+      final peer = snapshot.peer;
+      final sample = snapshot.usage;
       // New counters are not a new session. Never repeat HTTPS per poll.
-      final identity = fields.join('/');
+      final identity = snapshot.identity;
       quietTraffic =
           sample != null &&
           lastSnapshot == identity &&
@@ -455,15 +410,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         if (wasDegraded != history.degraded) setState(() {});
         return;
       }
-      final next = RouteState.values.byName(fields.first);
-      final suite = switch (fields) {
-        ['active', _, 'aes128'] => 'AES-128-GCM',
-        ['active', _, 'gatewayAegis128l'] => 'AEGIS-128L',
-        ['active', _, 'aegis128l'] when !managed => 'AEGIS-128L · Lab',
-        ['active', _, 'chacha'] => 'ChaCha20-Poly1305',
-        ['active', _] || [_] => null,
-        _ => throw const FormatException(),
-      };
+      final next = snapshot.state;
+      final suite = snapshot.cipher;
       lastSnapshot = identity;
       final current = ++generation;
       setState(() {
@@ -571,55 +519,27 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final exitVerified = managed && state == RouteState.active && verified == true;
+    final protection = policy ?? ProtectionLevel.unknown;
+    final interrupted = protection == ProtectionLevel.interrupted;
+    final view = AndroidTunnelView(
+      state: state,
+      protection: protection,
+      managed: managed,
+      verified: verified,
+      wrongExit: wrongExit,
+      gatewayIP: gatewayIP,
+    );
+    final exitVerified = view.exitVerified;
     AccountGate.reportProtection(
       context,
       exitVerified,
-      disconnected: state == RouteState.down || state == RouteState.denied || state == RouteState.failed,
+      disconnected: view.disconnected,
     );
-    final running = [
-      RouteState.permission,
-      RouteState.opening,
-      RouteState.active,
-      RouteState.reconnecting,
-      RouteState.blocked,
-      RouteState.accessRejected,
-      RouteState.invalidCredentials,
-      RouteState.networkRetry,
-    ].contains(state);
-    final message = switch (state) {
-      RouteState.down =>
-        policy == 'interrupted'
-            ? 'Protection interrupted · Reconnect'
-            : 'Disconnected',
-      RouteState.permission => 'Waiting for Android permission',
-      RouteState.denied => 'VPN permission denied',
-      RouteState.opening => 'Authenticating gateway…',
-      RouteState.active =>
-        switchMessage ??
-            switch (verified) {
-              true =>
-                managed
-                    ? (AccountGate.hideIp(context)
-                          ? 'Protected'
-                          : 'Protected · Verified exit · $gatewayIP')
-                    : 'HTTPS verified',
-              false =>
-                managed
-                    ? (wrongExit
-                          ? 'Unexpected exit IP · Check connection'
-                          : 'Exit IP unverified')
-                    : 'Tunnel open · HTTPS failed',
-              null => managed ? 'Checking exit IP…' : 'Checking example.com…',
-            },
-      RouteState.reconnecting => 'Reconnecting · Traffic blocked',
-      RouteState.accessRejected => 'Access denied · Traffic blocked',
-      RouteState.invalidCredentials => 'Verification failed · Traffic blocked',
-      RouteState.networkRetry =>
-        'Service unreachable · Retrying · Traffic blocked',
-      RouteState.blocked => 'Gateway lost · Traffic blocked',
-      RouteState.failed => 'Tunnel unavailable',
-    };
+    final running = view.running;
+    final message = view.statusLine(
+      hideIp: AccountGate.hideIp(context),
+      switchMessage: switchMessage,
+    );
     return MobileDashboard(
       footer: (node, measuredAt, checking) => ValueListenableBuilder<TunnelUsage?>(
         valueListenable: usage,
@@ -649,7 +569,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         busy: updating,
         message:
             error ??
-            (unconfigured && !running && policy != 'interrupted'
+            (unconfigured &&
+                    !running &&
+                    !interrupted &&
+                    state != RouteState.revoked
                 ? 'Disconnected'
                 : message),
       ),
@@ -698,20 +621,13 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             },
             child: Text(managed ? 'Verify exit again' : 'Retry HTTPS check'),
           ),
-        if (policy == 'interrupted' && !running && lastAdmission != null)
+        if (interrupted && !running && lastAdmission != null)
           Text(
             'Last tunnel started ${lastAdmission.toString().split(".").first}. Traffic may have left the VPN since then.',
           ),
-        if ((managed || policy == 'interrupted') &&
+        if ((managed || interrupted) &&
             AccountGate.present(context)) ...[
-          Text(switch (policy) {
-            'continuous' => 'Android Always-on VPN and blocking are enabled.',
-            'blockedOutside' => 'Android blocks connections outside the VPN.',
-            'alwaysOn' =>
-              'Always-on is enabled. Traffic outside the VPN is allowed.',
-            'optional' => 'If Android stops the VPN, traffic can leave the tunnel before it restarts.',
-            _ => 'Check Android settings for always-on and blocking status.',
-          }),
+          Text(view.protectionLine),
           TextButton(
             onPressed: openVpnSettings,
             child: const Text('Android VPN settings'),

@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'enrollment.dart';
 import 'Service/directory.dart';
 import 'mobile_dashboard.dart';
+import 'tunnel_status.dart';
 
 class IosVpnApp extends StatefulWidget {
   const IosVpnApp({super.key});
@@ -257,6 +258,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       }
     });
     String? value;
+    var connected = false, busy = false;
     try {
       value = await channel
           .invokeMethod<String>(action, payload)
@@ -292,13 +294,14 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         return;
       }
       if (value == 'installed') input.clear();
-      if (value?.startsWith('connected ') == true) {
-        final details = value!.substring(10).split(' ');
-        final nextPeer = details.first;
-        final nextAssociation = details.length >= 2 ? details[1] : null;
+      final status = IosStatus.parse(value);
+      final nextPeer = status.peer;
+      if (nextPeer != null) {
+        final nextAssociation = status.association;
         if (nextPeer != gatewayIP || nextAssociation != association) history.clear();
         if (progress == ConnectionStep.handshake) history.established();
-        if (details.length >= 5) history.update(details.sublist(2));
+        final metrics = status.metrics;
+        if (metrics != null) history.update(metrics);
         if (nextPeer != gatewayIP ||
             nextAssociation != association ||
             proofAge.elapsed.inSeconds >= 60) {
@@ -306,79 +309,47 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         }
         association = nextAssociation;
         gatewayIP = nextPeer;
-        value = 'connected';
-      } else if (action == 'status') {
+      } else if (action == 'status' ||
+          status.state == IosTunnelState.connected) {
+        // A tunnel that names no readable gateway keeps no earlier proof.
         history.clear();
         invalidateExit();
         gatewayIP = null;
-        if (value?.startsWith('recovering ') == true) value = 'recovering';
       }
-      if ([
-        'recovering',
-        'connecting',
-        'disconnecting',
-        'connected',
-        'disconnected',
-        'installed',
-      ].contains(value)) {
+      connected = status.state == IosTunnelState.connected;
+      busy = status.state == IosTunnelState.busy;
+      if (status.observed) {
         observed = true;
-        active = [
-          'recovering',
-          'connecting',
-          'disconnecting',
-          'connected',
-        ].contains(value);
+        active = status.active;
       } else if (action == 'status' ||
-          value == 'unconfigured' ||
-          value == 'invalid') {
+          status.state == IosTunnelState.unconfigured ||
+          status.state == IosTunnelState.invalid) {
         active = observed = false;
       }
       if (action == 'connect' || action == 'status') {
-        progress = switch (value) {
-          'connecting' => ConnectionStep.handshake,
-          'recovering' => ConnectionStep.recovering,
-          'connected' when gatewayIP != null && verifiedPeer == null => ConnectionStep.verifying,
+        progress = switch (status.state) {
+          IosTunnelState.connecting => ConnectionStep.handshake,
+          IosTunnelState.recovering => ConnectionStep.recovering,
+          IosTunnelState.connected
+              when gatewayIP != null && verifiedPeer == null =>
+            ConnectionStep.verifying,
           _ => null,
         };
-        if (value != 'connecting') targetIP = null;
+        if (status.state != IosTunnelState.connecting) targetIP = null;
       }
-      message = switch (value) {
-        'enrollmentFailed' => 'Enrollment could not be confirmed. Check your device status. If no profile is installed, retry the same invitation or contact your operator.',
-        'forgotten' => 'Local profile and device key removed. Enroll again with a new invitation.',
-        'cleanupFailed' =>
-          'Device cleanup incomplete. Unlock the device and retry removal.',
-        'removalFailed' => 'iOS could not remove the configuration. Device credentials were kept.',
-        'unconfigured' =>
-          configuredShell
-              ? 'Disconnected'
-              : 'No device profile. Open Device enrollment to get started.',
-        'disconnected' => 'Disconnected',
-        'recovering' => 'Traffic paused. Retrying up to four times. If this persists, disconnect and reconnect.',
-        'connecting' => 'Connecting or restoring the tunnel…',
-        'disconnecting' => 'Disconnecting…',
-        'connected' =>
-          gatewayIP == null
-              ? 'iOS reported a connected tunnel. Traffic has not been verified.'
-              : verifiedPeer == gatewayIP
-              ? 'Protected · Verified exit · $gatewayIP'
-              : 'Checking exit IP…',
-        'installed' =>
-          'Device profile saved. Connect to authorize the VPN in iOS.',
-        'denied' => 'iOS did not save the VPN configuration. Tap Connect again and allow VPN setup.',
-        'wrongGateway' => 'This device profile belongs to another server. Check Device enrollment.',
-        'failed' => 'iOS could not start the tunnel.',
-        'invalid' => 'Check the enrollment data, certificate validity and access to the device key.',
-        'busy' => 'Wait for the current operation or disconnect first.',
-        _ => 'Unable to read the iOS VPN status.',
-      };
+      message = status.statusLine(
+        configuredShell: configuredShell,
+        gatewayIP: gatewayIP,
+        verifiedPeer: verifiedPeer,
+      );
     });
-    if (value == 'connected' && gatewayIP != null && verifiedPeer == null) {
+    if (connected && gatewayIP != null && verifiedPeer == null) {
       unawaited(checkExit(gatewayIP!));
     }
-    if (active || value == 'busy') {
+    if (active || busy) {
       timer = Timer(
         Duration(
-          seconds: value == 'connected' ? (verifiedPeer == null ? 10 : 5) : 1,
+          seconds: connected ? (verifiedPeer == null ? 10 : 5) : 1,
         ),
         () => run('status'),
       );
