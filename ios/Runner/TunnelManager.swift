@@ -21,11 +21,19 @@ final class TunnelManager {
   #endif
 
   static let providerID = "io.fortisnet.vpn.PacketTunnel"
+  // Set by Connect and cleared by Disconnect. On demand follows it.
+  private static let wantedKey = "protectionWanted"
+  private static let reconnectKey = "automaticReconnect"
+  private static let legacyKey = "reconnectAfterRestart"
+  private static var wanted: Bool { UserDefaults.standard.bool(forKey: wantedKey) }
+  private static var reconnect: Bool { UserDefaults.standard.object(forKey: reconnectKey) as? Bool ?? true }
   private let work = DispatchQueue(label: "io.fortisnet.vpn.identity")
   private var busy = false
   private var checkedPool = false
   private var observer: NSObjectProtocol?
   private var exchangeObserver: NSObjectProtocol?
+  // Failed starts seen in a row while this app was running.
+  private var startFailures = 0
 
   deinit {
     if let exchangeObserver { NotificationCenter.default.removeObserver(exchangeObserver) }
@@ -53,7 +61,12 @@ final class TunnelManager {
       forName: .NEVPNStatusDidChange, object: nil, queue: .main
     ) { notification in
       channel.invokeMethod("statusChanged", arguments: nil)
+      if let session = notification.object as? NETunnelProviderSession, session.status == .reasserting,
+         let owner = session.manager as? NETunnelProviderManager {
+        manager.reconcile(owner)
+      }
       if let session = notification.object as? NETunnelProviderSession, session.status == .connected {
+        manager.startFailures = 0
         try? session.sendProviderMessage(Data([3])) { data in
           guard let data, data.count <= 4096,
                 let events = try? JSONDecoder().decode([[Int]].self, from: data) else { return }
@@ -70,11 +83,104 @@ final class TunnelManager {
                 let reason = TunnelStartFailure(rawValue: error.code) else { return }
           DispatchQueue.main.async {
             channel.invokeMethod("startFailure", arguments: reason.rawValue)
+            manager.startFailures += 1
+            if let owner = connection.manager as? NETunnelProviderManager {
+              manager.retire(owner, reason, stopped: true, repeats: manager.startFailures)
+            }
           }
         }
       }
     }
     channel.setMethodCallHandler { call, result in manager.handle(call, result) }
+  }
+
+  static func rule(_ rule: NEOnDemandRule) -> ManagerIntent.Rule {
+    guard rule.action == .connect, rule.interfaceTypeMatch == .any,
+          (rule.ssidMatch ?? []).isEmpty, (rule.dnsSearchDomainMatch ?? []).isEmpty,
+          (rule.dnsServerAddressMatch ?? []).isEmpty, rule.probeURL == nil else { return .other }
+    return .connectAny
+  }
+
+  static func snapshot(_ manager: NETunnelProviderManager) -> ManagerIntent? {
+    guard let saved = manager.protocolConfiguration as? NETunnelProviderProtocol,
+          let provider = saved.providerBundleIdentifier, let gateway = saved.serverAddress,
+          let profile = saved.providerConfiguration?["profile"] as? String else { return nil }
+    var intent = ManagerIntent(provider: provider, gateway: gateway, profile: profile,
+                               onDemand: manager.isOnDemandEnabled,
+                               rules: (manager.onDemandRules ?? []).map(rule))
+    intent.enabled = manager.isEnabled
+    intent.includeAllNetworks = saved.includeAllNetworks
+    intent.excludeLocalNetworks = saved.excludeLocalNetworks
+    intent.enforceRoutes = saved.enforceRoutes
+    if #available(iOS 16.4, macOS 13.3, *) {
+      intent.excludeCellularServices = saved.excludeCellularServices
+      intent.excludeAPNs = saved.excludeAPNs
+    }
+    return intent
+  }
+
+  static func apply(_ intent: ManagerIntent, to manager: NETunnelProviderManager) {
+    let config = NETunnelProviderProtocol()
+    config.providerBundleIdentifier = intent.provider
+    config.serverAddress = intent.gateway
+    config.includeAllNetworks = intent.includeAllNetworks
+    config.excludeLocalNetworks = intent.excludeLocalNetworks
+    config.enforceRoutes = intent.enforceRoutes
+    if #available(iOS 16.4, macOS 13.3, *) {
+      config.excludeCellularServices = intent.excludeCellularServices
+      config.excludeAPNs = intent.excludeAPNs
+    }
+    config.providerConfiguration = ["profile": intent.profile]
+    manager.protocolConfiguration = config
+    manager.localizedDescription = "FortisNet VPN"
+    manager.isEnabled = intent.enabled
+    setOnDemand(intent.onDemand, manager)
+  }
+
+  private static func setOnDemand(_ enabled: Bool, _ manager: NETunnelProviderManager) {
+    let rule = NEOnDemandRuleConnect()
+    rule.interfaceTypeMatch = .any
+    manager.onDemandRules = enabled ? [rule] : nil
+    manager.isOnDemandEnabled = enabled
+  }
+
+  // The provider cannot edit its own configuration. After a terminal failure
+  // the system would restart it for as long as on demand stays enabled.
+  private func retire(_ manager: NETunnelProviderManager, _ failure: TunnelStartFailure, stopped: Bool,
+                      repeats: Int = 1) {
+    guard manager.isOnDemandEnabled else { return }
+    work.async {
+      let valid = (try? Identity.hasCurrent()) == true
+      guard StartThrottle.retire(failure, profileValid: valid, repeats: repeats) else { return }
+      DispatchQueue.main.async {
+        guard manager.isOnDemandEnabled else { return }
+        Self.setOnDemand(false, manager)
+        manager.saveToPreferences { error in
+          if error == nil && stopped { UserDefaults.standard.set(false, forKey: Self.wantedKey) }
+        }
+      }
+    }
+  }
+
+  // Ask a paused provider, or the last failed start, whether retrying can help.
+  private func reconcile(_ manager: NETunnelProviderManager) {
+    guard manager.isOnDemandEnabled else { return }
+    let status = manager.connection.status
+    if status == .reasserting, let session = manager.connection as? NETunnelProviderSession {
+      try? session.sendProviderMessage(Data([4])) { data in
+        guard let data, data.count <= 64, let text = String(data: data, encoding: .utf8) else { return }
+        let fields = text.split(separator: " ")
+        guard fields.count == 3, fields[0] == LinkPhase.blocked.rawValue, let code = Int(fields[1]),
+              let failure = TunnelStartFailure(rawValue: code) else { return }
+        DispatchQueue.main.async { self.retire(manager, failure, stopped: false) }
+      }
+    } else if status == .disconnected, #available(macOS 13, iOS 16, *) {
+      manager.connection.fetchLastDisconnectError { error in
+        guard let error = error as NSError?, error.domain == TunnelStartFailure.errorDomain,
+              let failure = TunnelStartFailure(rawValue: error.code) else { return }
+        DispatchQueue.main.async { self.retire(manager, failure, stopped: true) }
+      }
+    }
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -144,7 +250,7 @@ final class TunnelManager {
       result(UserDefaults.standard.bool(forKey: "reconnectAfterRestart"))
       return
     }
-    guard ["renewAccount", "setReconnect", "switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
+    guard ["protection", "renewAccount", "setReconnect", "switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -187,6 +293,21 @@ final class TunnelManager {
       guard error == nil, own.count <= 1 else { finish("unknown"); return }
       let existing = own.first
       let status = existing?.connection.status ?? .invalid
+      if call.method == "status", let existing { self.reconcile(existing) }
+      if call.method == "protection" {
+        // Configuration state first: removed, disabled and altered differ here.
+        let saved = existing.flatMap(Self.snapshot)
+        let intent = saved.flatMap {
+          ManagerIntent.make(provider: Self.providerID, gateway: $0.gateway, profile: $0.profile,
+                             wanted: true, reconnect: Self.reconnect, state: .valid)
+        }
+        let state = ConfigurationState.of(wanted: Self.wanted, exists: existing != nil,
+                                          enabled: existing?.isEnabled == true,
+                                          matches: intent?.matches(saved) == true)
+        finish("\(state.rawValue) wanted:\(Self.wanted ? 1 : 0) onDemand:\(existing?.isOnDemandEnabled == true ? 1 : 0)"
+          + " reconnect:\(Self.reconnect ? 1 : 0)")
+        return
+      }
       if call.method == "status", let address = existing?.protocolConfiguration?.serverAddress,
          status != .invalid && status != .disconnected {
         let state: String
@@ -252,26 +373,27 @@ final class TunnelManager {
       }
       if call.method == "setReconnect" {
         guard let enabled = call.arguments as? Bool else { finish("invalid"); return }
-        // Retire legacy rules until expired-access recovery passes device tests.
-        guard !enabled else { finish("denied"); return }
-        if !enabled, let manager = existing, manager.isOnDemandEnabled {
-          manager.isOnDemandEnabled = false
-          manager.onDemandRules = nil
-          manager.saveToPreferences { error in
-            guard error == nil else { finish("denied"); return }
-            UserDefaults.standard.set(false, forKey: "reconnectAfterRestart")
-            finish("ok")
-          }
-        } else {
-          UserDefaults.standard.set(enabled, forKey: "reconnectAfterRestart")
+        let defaults = UserDefaults.standard
+        let change = ReconnectChange.of(requested: enabled, legacy: defaults.bool(forKey: Self.legacyKey),
+                                        preference: Self.reconnect, wanted: Self.wanted)
+        let record = {
+          if let preference = change.preference { defaults.set(preference, forKey: Self.reconnectKey) }
+          if change.clearLegacy { defaults.set(false, forKey: Self.legacyKey) }
           finish("ok")
+        }
+        guard let manager = existing, manager.isOnDemandEnabled != change.onDemand else { record(); return }
+        Self.setOnDemand(change.onDemand, manager)
+        manager.saveToPreferences { error in
+          guard error == nil else { finish("denied"); return }
+          record()
         }
         return
       }
       if call.method == "disconnect" {
+        UserDefaults.standard.set(false, forKey: Self.wantedKey)
+        // On demand goes first. Otherwise the system restarts the tunnel at once.
         if let manager = existing, manager.isOnDemandEnabled {
-          manager.isOnDemandEnabled = false
-          manager.onDemandRules = nil
+          Self.setOnDemand(false, manager)
           manager.saveToPreferences { error in
             manager.connection.stopVPNTunnel()
             finish(error == nil ? "disconnecting" : "denied")
@@ -348,6 +470,7 @@ final class TunnelManager {
             catch { finish("cleanupFailed") }
           }
         }
+        UserDefaults.standard.set(false, forKey: Self.wantedKey)
         guard let existing else { clearIdentity(); return }
         existing.removeFromPreferences { error in
           guard error == nil else { finish("removalFailed"); return }
@@ -386,33 +509,25 @@ final class TunnelManager {
 
   private func connect(_ manager: NETunnelProviderManager, _ profile: Profile, _ id: String,
                        _ finish: @escaping (String) -> Void) {
-    let config = NETunnelProviderProtocol()
-    config.providerBundleIdentifier = Self.providerID
-    config.serverAddress = profile.gateway
-    config.includeAllNetworks = true
-    config.excludeLocalNetworks = false
-    config.providerConfiguration = ["profile": id]
-    manager.protocolConfiguration = config
-    manager.localizedDescription = "FortisNet VPN"
-    manager.isEnabled = true
-    manager.onDemandRules = nil
-    manager.isOnDemandEnabled = false
+    guard let intent = ManagerIntent.make(provider: Self.providerID, gateway: profile.gateway, profile: id,
+                                          wanted: true, reconnect: Self.reconnect, state: .valid) else {
+      finish("invalid"); return
+    }
+    Self.apply(intent, to: manager)
     manager.saveToPreferences { error in
       guard error == nil else { finish("denied"); return }
       manager.loadFromPreferences { error in
-        guard error == nil, manager.isEnabled,
-              let saved = manager.protocolConfiguration as? NETunnelProviderProtocol,
-              saved.providerBundleIdentifier == Self.providerID,
-              saved.serverAddress == profile.gateway,
-              saved.providerConfiguration?["profile"] as? String == id,
-              saved.includeAllNetworks, !saved.excludeLocalNetworks else { finish("unknown"); return }
+        guard error == nil, intent.matches(Self.snapshot(manager)) else { finish("unknown"); return }
+        UserDefaults.standard.set(true, forKey: Self.wantedKey)
+        // With on demand saved the system may already have started the tunnel.
         if [.connecting, .connected, .reasserting].contains(manager.connection.status) {
           finish("connecting")
           return
         }
         Task { @MainActor in
           do {
-            var options: [String: NSObject]?
+            // Marks a start the user asked for. The provider answers its failure at once.
+            var options: [String: NSObject] = ["origin": "app" as NSString]
             #if os(macOS)
             // Resolve the lease host before includeAllNetworks takes effect.
             // A pending renewal must obtain its ticket after replacing the pin.
@@ -420,12 +535,21 @@ final class TunnelManager {
               let (current, key, currentID) = try Identity.current()
               guard currentID == id, current.client == profile.client else { throw WireError.profile }
               let token = try await Identity.lease(key, profile.gateway)
-              options = Identity.startOptions(token, id, profile.gateway)
+              options.merge(Identity.startOptions(token, id, profile.gateway) ?? [:]) { $1 }
             }
             #endif
             try manager.connection.startVPNTunnel(options: options)
             finish("connecting")
-          } catch { finish("failed") }
+          } catch {
+            if [.connecting, .connected, .reasserting].contains(manager.connection.status) {
+              finish("connecting")
+              return
+            }
+            // Nothing started. Do not leave the system retrying a start the user saw fail.
+            UserDefaults.standard.set(false, forKey: Self.wantedKey)
+            Self.setOnDemand(false, manager)
+            manager.saveToPreferences { _ in finish("failed") }
+          }
         }
       }
     }

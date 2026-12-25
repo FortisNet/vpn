@@ -54,6 +54,35 @@ struct TunnelPolicy {
     return nil
   }
 
+  // Addresses tell two networks of one interface type apart without location
+  // access. Self-assigned IPv4 is skipped. IPv6 counts only without IPv4.
+  static func identity(name: String, v4: [String], v6: [String]) -> String {
+    let routed = v4.filter { !$0.hasPrefix("169.254.") }.sorted()
+    let global = v6.filter { !$0.lowercased().hasPrefix("fe80") }.sorted()
+    return ([name] + (routed.isEmpty ? global : routed)).joined(separator: ",")
+  }
+
+  static func interfaceIdentity(_ name: String?) -> String {
+    var head: UnsafeMutablePointer<ifaddrs>?
+    guard let name, getifaddrs(&head) == 0 else { return name ?? "" }
+    defer { freeifaddrs(head) }
+    var v4 = [String](), v6 = [String]()
+    var item = head
+    while let entry = item?.pointee {
+      item = entry.ifa_next
+      guard String(cString: entry.ifa_name) == name, let address = entry.ifa_addr else { continue }
+      let family = Int32(address.pointee.sa_family)
+      guard family == AF_INET || family == AF_INET6 else { continue }
+      var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+      guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
+                        nil, 0, NI_NUMERICHOST) == 0 else { continue }
+      // Drop the scope suffix of link-local IPv6.
+      let text = String(String(cString: host).prefix { $0 != "%" })
+      if family == AF_INET { v4.append(text) } else { v6.append(text) }
+    }
+    return identity(name: name, v4: v4, v6: v6)
+  }
+
   static func settings(_ profile: Profile, linkMTU: Int? = nil) -> NEPacketTunnelNetworkSettings {
     let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: profile.gateway)
     settings.mtu = NSNumber(value: tunnelMTU(linkMTU))
@@ -411,5 +440,273 @@ struct StandbyPolicy {
     challenged = nil
     proofProgress = progress
     return .promote
+  }
+}
+
+// Lifecycle decisions below are plain values. The manager and the provider
+// apply them, and tests replay them against scripted network events.
+
+// The system configuration this app intends to save. A saved configuration
+// that differs in any field is refused before the tunnel starts.
+struct ManagerIntent: Equatable {
+  enum Rule: Equatable { case connectAny, other }
+  enum ProfileState { case valid, missing, invalid }
+
+  var provider: String
+  var gateway: String
+  var profile: String
+  var enabled = true
+  var includeAllNetworks = true
+  var excludeLocalNetworks = false
+  // Not needed while includeAllNetworks is set. Recorded so that turning it
+  // on is a deliberate, device-tested change.
+  var enforceRoutes = false
+  // System defaults since iOS 16.4 and macOS 13.3. These exceptions leave
+  // the tunnel and are an open owner decision. Recorded to detect drift.
+  var excludeCellularServices = true
+  var excludeAPNs = true
+  var onDemand: Bool
+  var rules: [Rule]
+
+  // On demand restarts the tunnel after a reboot or a killed provider. It is
+  // only requested while the user wants protection and has a usable profile.
+  static func make(provider: String, gateway: String, profile: String, wanted: Bool,
+                   reconnect: Bool, state: ProfileState) -> ManagerIntent? {
+    guard wanted, state == .valid, !gateway.isEmpty, !profile.isEmpty else { return nil }
+    return ManagerIntent(provider: provider, gateway: gateway, profile: profile,
+                         onDemand: reconnect, rules: reconnect ? [.connectAny] : [])
+  }
+
+  func matches(_ saved: ManagerIntent?) -> Bool { saved == self }
+}
+
+// What the app can tell from the saved configuration alone, without a
+// running provider. Permission withdrawal and removal read differently.
+enum ConfigurationState: String {
+  case absent, idle, ready, disabled, removed, altered
+
+  static func of(wanted: Bool, exists: Bool, enabled: Bool, matches: Bool) -> ConfigurationState {
+    guard wanted else { return exists ? .idle : .absent }
+    guard exists else { return .removed }
+    guard enabled else { return .disabled }
+    return matches ? .ready : .altered
+  }
+}
+
+// Automatic restart is on unless the user turns it off. A build before this
+// preference left a flag that the app retires once without changing it.
+struct ReconnectChange: Equatable {
+  let preference: Bool?
+  let clearLegacy: Bool
+  let onDemand: Bool
+
+  static func of(requested: Bool, legacy: Bool, preference: Bool, wanted: Bool) -> ReconnectChange {
+    if !requested && legacy {
+      return ReconnectChange(preference: nil, clearLegacy: true, onDemand: wanted && preference)
+    }
+    return ReconnectChange(preference: requested, clearLegacy: legacy, onDemand: wanted && requested)
+  }
+}
+
+// Raw values follow NEProviderStopReason, so no availability check is needed.
+enum StopCause: Int, CaseIterable {
+  case unknown = -1
+  case none = 0, userInitiated, providerFailed, noNetwork, networkChanged, providerDisabled,
+       authenticationCanceled, configurationFailed, idleTimeout, configurationDisabled,
+       configurationRemoved, superceded, userLogout, userSwitch, connectionFailed, sleep,
+       appUpdate, internalError
+
+  init(system raw: Int) { self = StopCause(rawValue: raw) ?? .unknown }
+
+  // The user or the system withdrew this tunnel. An automatic restart would
+  // work against that choice. Every other stop should be restarted.
+  var withdrawn: Bool {
+    switch self {
+    case .userInitiated, .providerDisabled, .authenticationCanceled, .configurationDisabled,
+         .configurationRemoved, .superceded, .userLogout: return true
+    default: return false
+    }
+  }
+}
+
+enum DropCause: Equatable {
+  case transportLost, retriesExhausted, rejected, credentialsInvalid
+  case stop(StopCause)
+
+  // For local failures. A gateway that breaks the signed order is rejected
+  // by the caller. A failed keychain read cannot be told apart from a missing
+  // profile here, so the app confirms with its own read before it retires
+  // automatic restart.
+  static func of(_ error: Error) -> DropCause {
+    switch error {
+    case WireError.transport, WireError.busy, WireError.stopped: return .transportLost
+    default: return .credentialsInvalid
+    }
+  }
+
+  func failure(_ fallback: TunnelStartFailure) -> TunnelStartFailure {
+    switch self {
+    case .rejected: return .accessRejected
+    case .credentialsInvalid: return .credentialsInvalid
+    default: return fallback
+    }
+  }
+}
+
+// Installed routes survive every failure. Only a stop request or a failure
+// before the first authenticated session removes them.
+struct DropOutcome: Equatable {
+  enum Routes: Equatable { case reassert, blocked, terminate }
+  let routes: Routes
+  let disableOnDemand: Bool
+
+  static func decide(routesInstalled: Bool, cause: DropCause) -> DropOutcome {
+    switch cause {
+    case .stop(let reason):
+      return DropOutcome(routes: .terminate, disableOnDemand: reason.withdrawn)
+    case .transportLost:
+      return DropOutcome(routes: routesInstalled ? .reassert : .terminate, disableOnDemand: false)
+    case .retriesExhausted:
+      return DropOutcome(routes: routesInstalled ? .blocked : .terminate, disableOnDemand: false)
+    case .rejected, .credentialsInvalid:
+      return DropOutcome(routes: routesInstalled ? .blocked : .terminate, disableOnDemand: true)
+    }
+  }
+}
+
+// The state reported to the app. Protection is only claimed while routes
+// are installed and an authenticated session is forwarding.
+enum LinkPhase: String {
+  case stopped, starting, protected, recovering, blocked
+
+  static func of(starting: Bool, routes: Bool, forwarding: Bool, retrying: Bool) -> LinkPhase {
+    if routes { return forwarding ? .protected : (retrying ? .recovering : .blocked) }
+    return starting ? .starting : .stopped
+  }
+
+  var reasserting: Bool { self == .recovering || self == .blocked }
+}
+
+// A start requested by the system repeats for as long as on demand stays
+// enabled. Hold each repeated failure so that the loop cannot spin.
+enum StartThrottle {
+  static let quiet: Int64 = 600
+  static let holds: [Double] = [0, 1, 2, 5, 10, 30]
+
+  static func failures(_ count: Int, last: Int64, now: Int64) -> Int {
+    now >= last && now - last < quiet ? max(0, count) : 0
+  }
+
+  static func hold(failures: Int, manual: Bool) -> Double {
+    manual ? 0 : holds[min(max(0, failures), holds.count - 1)]
+  }
+
+  static let patience = 3
+
+  // The provider cannot change its own configuration. The app retires on
+  // demand after a terminal failure, once its own profile read agrees, or
+  // after it has watched several starts in a row fail for any reason.
+  static func retire(_ failure: TunnelStartFailure, profileValid: Bool, repeats: Int = 1) -> Bool {
+    if repeats >= patience { return true }
+    switch failure {
+    case .accessRejected: return true
+    case .credentialsInvalid: return !profileValid
+    default: return false
+    }
+  }
+}
+
+struct PathSnapshot: Equatable {
+  enum Status { case satisfied, unsatisfied, requiresConnection }
+  enum Link: String { case wifi, cellular, wired }
+  var status: Status
+  // Nil when no physical interface is in use, for example only the tunnel.
+  var link: Link?
+  // Interface name and its addresses. Two networks of the same type differ here.
+  var identity = ""
+
+  var key: String? {
+    guard status == .satisfied, let link else { return nil }
+    return link.rawValue + "|" + identity
+  }
+}
+
+// Decides when the session must move to a new underlying network. A session
+// remembers the network it was opened on. Each change, restored path or wake
+// schedules one check, and a newer event replaces an older check.
+struct PathReducer {
+  static let debounce = 0.35
+  // Long enough for a live session to acknowledge once in either cadence.
+  static let settle = 3.0
+
+  struct Check: Equatable {
+    let ticket: UInt64
+    let delay: Double
+    let abandonStandby: Bool
+  }
+
+  private(set) var revision = 0
+  private(set) var usable: String?
+  private(set) var offline = false
+  private var established: String?
+  private var serial: UInt64 = 0
+  private var pending: UInt64?
+
+  static func stale(age: Int64, fast: Bool) -> Bool {
+    age >= (fast ? StandbyPolicy.threshold : 2 * StandbyPolicy.threshold)
+  }
+
+  private mutating func schedule(_ delay: Double, abandonStandby: Bool) -> Check {
+    serial &+= 1
+    pending = serial
+    return Check(ticket: serial, delay: delay, abandonStandby: abandonStandby)
+  }
+
+  mutating func observe(_ path: PathSnapshot) -> Check? {
+    if path.status == .unsatisfied {
+      guard !offline else { return nil }
+      offline = true
+      revision += 1
+      pending = nil
+      return nil
+    }
+    // Ignore duplicate notifications, including those caused by tunnel settings.
+    guard let key = path.key, offline || key != usable else { return nil }
+    offline = false
+    usable = key
+    revision += 1
+    guard let established else { return nil }
+    let moved = key != established
+    return schedule(moved ? Self.debounce : Self.settle, abandonStandby: moved)
+  }
+
+  // Call with the network the new owner was opened on.
+  mutating func establish(_ key: String?) -> Check? {
+    established = key ?? usable
+    pending = nil
+    guard !offline, let usable, usable != established else { return nil }
+    return schedule(Self.debounce, abandonStandby: false)
+  }
+
+  // No owner remains. Recovery is driven by the retry schedule instead.
+  mutating func drop() {
+    established = nil
+    pending = nil
+  }
+
+  // Sleep never changes routes or the session. A wake only schedules a check.
+  mutating func wake() -> Check? {
+    guard established != nil, !offline else { return nil }
+    return schedule(Self.settle, abandonStandby: false)
+  }
+
+  func current(_ ticket: UInt64) -> Bool { pending == ticket }
+
+  // True when the session must be renewed on the current network.
+  mutating func confirm(_ ticket: UInt64, stale: Bool) -> Bool {
+    guard pending == ticket else { return false }
+    pending = nil
+    guard !offline, let usable, let established else { return false }
+    return usable != established || stale
   }
 }

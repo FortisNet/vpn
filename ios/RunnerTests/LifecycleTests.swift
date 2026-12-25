@@ -1,0 +1,1127 @@
+import Foundation
+import NetworkExtension
+import Testing
+@testable import Runner
+
+// Leak and lifecycle decisions. The first half checks each pure decision.
+// The second half replays scripted network events against a model of the
+// provider that wires the same decisions together on a virtual clock.
+// No routes, sockets, credentials or system configuration are touched.
+
+struct LifecycleTests {
+  static let intent = ManagerIntent.make(provider: TunnelManager.providerID, gateway: "192.0.2.7",
+                                         profile: "profile-1", wanted: true, reconnect: true, state: .valid)!
+
+  @Test func intentCapturesEverythingAndRestartsOnDemand() {
+    let intent = Self.intent
+    #expect(intent.enabled && intent.includeAllNetworks && !intent.excludeLocalNetworks)
+    #expect(!intent.enforceRoutes)
+    #expect(intent.onDemand && intent.rules == [.connectAny])
+    let quiet = ManagerIntent.make(provider: "p", gateway: "192.0.2.7", profile: "id", wanted: true,
+                                   reconnect: false, state: .valid)
+    #expect(quiet?.onDemand == false && quiet?.rules == [])
+    #expect(quiet?.includeAllNetworks == true)
+    for state in [ManagerIntent.ProfileState.missing, .invalid] {
+      #expect(ManagerIntent.make(provider: "p", gateway: "192.0.2.7", profile: "id", wanted: true,
+                                 reconnect: true, state: state) == nil)
+    }
+    #expect(ManagerIntent.make(provider: "p", gateway: "192.0.2.7", profile: "id", wanted: false,
+                               reconnect: true, state: .valid) == nil)
+    #expect(ManagerIntent.make(provider: "p", gateway: "", profile: "id", wanted: true,
+                               reconnect: true, state: .valid) == nil)
+  }
+
+  @Test func savedConfigurationMustMatchEveryField() {
+    let intent = Self.intent
+    #expect(intent.matches(intent))
+    #expect(!intent.matches(nil))
+    let changes: [(inout ManagerIntent) -> Void] = [
+      { $0.provider = "other" }, { $0.gateway = "192.0.2.8" }, { $0.profile = "profile-2" },
+      { $0.enabled = false }, { $0.includeAllNetworks = false }, { $0.excludeLocalNetworks = true },
+      { $0.enforceRoutes = true }, { $0.excludeCellularServices = false }, { $0.excludeAPNs = false },
+      { $0.onDemand = false }, { $0.rules = [] }, { $0.rules = [.other] },
+      { $0.rules = [.connectAny, .connectAny] }
+    ]
+    for change in changes {
+      var saved = intent
+      change(&saved)
+      #expect(!intent.matches(saved))
+    }
+  }
+
+  @Test func managerRoundTripAndForeignRules() {
+    let manager = NETunnelProviderManager()
+    #expect(TunnelManager.snapshot(manager) == nil)
+    TunnelManager.apply(Self.intent, to: manager)
+    #expect(Self.intent.matches(TunnelManager.snapshot(manager)))
+    #expect(manager.isOnDemandEnabled && manager.onDemandRules?.count == 1)
+    let saved = manager.protocolConfiguration as? NETunnelProviderProtocol
+    #expect(saved?.includeAllNetworks == true && saved?.excludeLocalNetworks == false)
+
+    saved?.includeAllNetworks = false
+    #expect(!Self.intent.matches(TunnelManager.snapshot(manager)))
+    saved?.includeAllNetworks = true
+    manager.isOnDemandEnabled = false
+    #expect(!Self.intent.matches(TunnelManager.snapshot(manager)))
+
+    let home = NEOnDemandRuleConnect()
+    home.ssidMatch = ["home"]
+    let wifi = NEOnDemandRuleConnect()
+    wifi.interfaceTypeMatch = .wiFi
+    let probe = NEOnDemandRuleConnect()
+    probe.probeURL = URL(string: "https://example.invalid/")
+    #expect(TunnelManager.rule(NEOnDemandRuleConnect()) == .connectAny)
+    for rule in [home, wifi, probe, NEOnDemandRuleDisconnect(), NEOnDemandRuleIgnore()] as [NEOnDemandRule] {
+      #expect(TunnelManager.rule(rule) == .other)
+    }
+
+    var quiet = Self.intent
+    quiet.onDemand = false
+    quiet.rules = []
+    TunnelManager.apply(quiet, to: manager)
+    #expect(!manager.isOnDemandEnabled && manager.onDemandRules == nil)
+    #expect(quiet.matches(TunnelManager.snapshot(manager)))
+  }
+
+  @Test func withdrawalAndRemovalReadDifferently() {
+    #expect(ConfigurationState.of(wanted: false, exists: false, enabled: false, matches: false) == .absent)
+    #expect(ConfigurationState.of(wanted: false, exists: true, enabled: false, matches: false) == .idle)
+    #expect(ConfigurationState.of(wanted: true, exists: true, enabled: true, matches: true) == .ready)
+    #expect(ConfigurationState.of(wanted: true, exists: false, enabled: false, matches: false) == .removed)
+    #expect(ConfigurationState.of(wanted: true, exists: true, enabled: false, matches: true) == .disabled)
+    #expect(ConfigurationState.of(wanted: true, exists: true, enabled: true, matches: false) == .altered)
+  }
+
+  @Test func stopReasonsFollowTheSystemValues() {
+    let system: [(NEProviderStopReason, StopCause)] = [
+      (.none, .none), (.userInitiated, .userInitiated), (.providerFailed, .providerFailed),
+      (.noNetworkAvailable, .noNetwork), (.unrecoverableNetworkChange, .networkChanged),
+      (.providerDisabled, .providerDisabled), (.authenticationCanceled, .authenticationCanceled),
+      (.configurationFailed, .configurationFailed), (.idleTimeout, .idleTimeout),
+      (.configurationDisabled, .configurationDisabled), (.configurationRemoved, .configurationRemoved),
+      (.superceded, .superceded), (.userLogout, .userLogout), (.userSwitch, .userSwitch),
+      (.connectionFailed, .connectionFailed), (.sleep, .sleep), (.appUpdate, .appUpdate)
+    ]
+    for (reason, cause) in system { #expect(StopCause(system: reason.rawValue) == cause) }
+    #expect(StopCause(system: 17) == .internalError)
+    #expect(StopCause(system: 99) == .unknown)
+    let withdrawn = Set(StopCause.allCases.filter(\.withdrawn))
+    #expect(withdrawn == [.userInitiated, .providerDisabled, .authenticationCanceled,
+                          .configurationDisabled, .configurationRemoved, .superceded, .userLogout])
+  }
+
+  @Test func installedRoutesSurviveEveryFailure() {
+    func decide(_ routes: Bool, _ cause: DropCause) -> DropOutcome {
+      DropOutcome.decide(routesInstalled: routes, cause: cause)
+    }
+    #expect(decide(true, .transportLost) == DropOutcome(routes: .reassert, disableOnDemand: false))
+    #expect(decide(true, .retriesExhausted) == DropOutcome(routes: .blocked, disableOnDemand: false))
+    #expect(decide(true, .rejected) == DropOutcome(routes: .blocked, disableOnDemand: true))
+    #expect(decide(true, .credentialsInvalid) == DropOutcome(routes: .blocked, disableOnDemand: true))
+    #expect(decide(false, .transportLost) == DropOutcome(routes: .terminate, disableOnDemand: false))
+    #expect(decide(false, .retriesExhausted) == DropOutcome(routes: .terminate, disableOnDemand: false))
+    #expect(decide(false, .rejected) == DropOutcome(routes: .terminate, disableOnDemand: true))
+    #expect(decide(false, .credentialsInvalid) == DropOutcome(routes: .terminate, disableOnDemand: true))
+    for cause in StopCause.allCases {
+      for routes in [true, false] {
+        #expect(decide(routes, .stop(cause)) == DropOutcome(routes: .terminate, disableOnDemand: cause.withdrawn))
+      }
+    }
+  }
+
+  @Test func localFailuresAreClassified() {
+    #expect(DropCause.of(WireError.profile) == .credentialsInvalid)
+    #expect(DropCause.of(WireError.key) == .credentialsInvalid)
+    #expect(DropCause.of(WireError.transport) == .transportLost)
+    #expect(DropCause.of(WireError.busy) == .transportLost)
+    #expect(DropCause.of(CocoaError(.coderInvalidValue)) == .credentialsInvalid)
+    #expect(DropCause.rejected.failure(.handshakeFailed) == .accessRejected)
+    #expect(DropCause.credentialsInvalid.failure(.handshakeFailed) == .credentialsInvalid)
+    #expect(DropCause.transportLost.failure(.leaseFailed) == .leaseFailed)
+    #expect(TunnelStartFailure.accessRejected.rawValue == 5 && TunnelStartFailure.credentialsInvalid.rawValue == 6)
+  }
+
+  @Test func protectionIsOnlyClaimedWithRoutesAndForwarding() {
+    for starting in [true, false] {
+      for routes in [true, false] {
+        for forwarding in [true, false] {
+          for retrying in [true, false] {
+            let phase = LinkPhase.of(starting: starting, routes: routes, forwarding: forwarding, retrying: retrying)
+            #expect((phase == .protected) == (routes && forwarding))
+            #expect(phase.reasserting == (routes && !forwarding))
+          }
+        }
+      }
+    }
+    #expect(LinkPhase.of(starting: true, routes: true, forwarding: false, retrying: true) == .recovering)
+    #expect(LinkPhase.of(starting: true, routes: true, forwarding: false, retrying: false) == .blocked)
+    #expect(LinkPhase.of(starting: true, routes: false, forwarding: false, retrying: true) == .starting)
+    #expect(LinkPhase.of(starting: false, routes: false, forwarding: false, retrying: true) == .stopped)
+  }
+
+  @Test func repeatedSystemStartsAreHeld() {
+    #expect((0...7).map { StartThrottle.hold(failures: $0, manual: false) } == [0, 1, 2, 5, 10, 30, 30, 30])
+    #expect((0...7).allSatisfy { StartThrottle.hold(failures: $0, manual: true) == 0 })
+    #expect(StartThrottle.hold(failures: -3, manual: false) == 0)
+    #expect(StartThrottle.failures(4, last: 1000, now: 1599) == 4)
+    #expect(StartThrottle.failures(4, last: 1000, now: 1600) == 0)
+    #expect(StartThrottle.failures(4, last: 1000, now: 900) == 0)
+    #expect(StartThrottle.retire(.accessRejected, profileValid: true))
+    #expect(StartThrottle.retire(.credentialsInvalid, profileValid: false))
+    // A locked keychain before first unlock reads as invalid inside the provider.
+    #expect(!StartThrottle.retire(.credentialsInvalid, profileValid: true))
+    for passing in [TunnelStartFailure.leaseFailed, .handshakeFailed, .setupTimeout, .networkSettingsFailed] {
+      #expect(!StartThrottle.retire(passing, profileValid: false))
+      #expect(!StartThrottle.retire(passing, profileValid: true, repeats: 2))
+      // The app stops a loop it has watched fail three times.
+      #expect(StartThrottle.retire(passing, profileValid: true, repeats: 3))
+    }
+  }
+
+  @Test func reconnectPreferenceAndLegacyFlag() {
+    func change(_ requested: Bool, legacy: Bool = false, preference: Bool = true, wanted: Bool = true) -> ReconnectChange {
+      ReconnectChange.of(requested: requested, legacy: legacy, preference: preference, wanted: wanted)
+    }
+    #expect(change(true) == ReconnectChange(preference: true, clearLegacy: false, onDemand: true))
+    #expect(change(true, wanted: false) == ReconnectChange(preference: true, clearLegacy: false, onDemand: false))
+    #expect(change(false) == ReconnectChange(preference: false, clearLegacy: false, onDemand: false))
+    // Retiring the old flag keeps the new default.
+    #expect(change(false, legacy: true) == ReconnectChange(preference: nil, clearLegacy: true, onDemand: true))
+    #expect(change(false, legacy: true, wanted: false) == ReconnectChange(preference: nil, clearLegacy: true, onDemand: false))
+    #expect(change(false, legacy: true, preference: false) == ReconnectChange(preference: nil, clearLegacy: true, onDemand: false))
+    #expect(change(true, legacy: true) == ReconnectChange(preference: true, clearLegacy: true, onDemand: true))
+  }
+
+  @Test func ipv6IsAlwaysCapturedAndDroppedWithoutDualExit() {
+    for dual in [false, true] {
+      let profile = Profile(challenge: Data(), gateway: "10.0.0.1", slot: 3, dual: dual,
+                            ca: Data(), client: Data(), server: Data())
+      let settings = TunnelPolicy.settings(profile)
+      #expect(settings.ipv4Settings?.includedRoutes?.count == 1)
+      #expect(settings.ipv4Settings?.includedRoutes?.first?.destinationAddress == "0.0.0.0")
+      #expect(settings.ipv4Settings?.includedRoutes?.first?.destinationSubnetMask == "0.0.0.0")
+      #expect((settings.ipv4Settings?.excludedRoutes ?? []).isEmpty)
+      #expect(settings.ipv6Settings?.includedRoutes?.count == 1)
+      #expect(settings.ipv6Settings?.includedRoutes?.first?.destinationAddress == "::")
+      #expect(settings.ipv6Settings?.includedRoutes?.first?.destinationNetworkPrefixLength == 0)
+      #expect((settings.ipv6Settings?.excludedRoutes ?? []).isEmpty)
+      #expect(settings.dnsSettings?.servers == ["1.1.1.1"])
+      #expect(settings.dnsSettings?.matchDomains == [""])
+      let v6 = Data(repeating: 0x60, count: 40)
+      #expect((TunnelPolicy.family(v6, dual: dual) == AF_INET6) == dual)
+      #expect(TunnelPolicy.family(Data(repeating: 0x45, count: 20), dual: dual) == AF_INET)
+    }
+  }
+
+  @Test func networkIdentitySeparatesTwoNetworksOfOneType() {
+    let home = TunnelPolicy.identity(name: "en0", v4: ["192.168.1.20"], v6: ["fe80::1", "2001:db8::5"])
+    #expect(home == "en0,192.168.1.20")
+    #expect(TunnelPolicy.identity(name: "en0", v4: ["10.0.0.9"], v6: []) != home)
+    #expect(TunnelPolicy.identity(name: "en0", v4: ["169.254.3.4"], v6: ["FE80::1"]) == "en0")
+    #expect(TunnelPolicy.identity(name: "pdp_ip0", v4: [], v6: ["2001:db8::9", "2001:db8::1", "fe80::2"])
+            == "pdp_ip0,2001:db8::1,2001:db8::9")
+    #expect(TunnelPolicy.interfaceIdentity(nil) == "")
+    #expect(TunnelPolicy.interfaceIdentity("lo0").hasPrefix("lo0,127.0.0.1"))
+    #expect(PathSnapshot(status: .unsatisfied, link: .wifi, identity: home).key == nil)
+    #expect(PathSnapshot(status: .satisfied, link: nil).key == nil)
+    #expect(PathSnapshot(status: .satisfied, link: .wifi, identity: home).key == "wifi|" + home)
+  }
+
+  @Test func sameTypeNetworkChangeRenewsOnce() {
+    var paths = PathReducer()
+    let first = paths.observe(Net.home)
+    #expect(first == nil)
+    let opened = paths.establish(paths.usable)
+    #expect(opened == nil)
+    let duplicate = paths.observe(Net.home)
+    #expect(duplicate == nil)
+    let moved = paths.observe(Net.cafe)
+    #expect(moved?.delay == PathReducer.debounce && moved?.abandonStandby == true)
+    let again = paths.observe(Net.cafe)
+    #expect(again == nil)
+    let ticket = moved?.ticket ?? 0
+    #expect(paths.current(ticket))
+    let renew = paths.confirm(ticket, stale: false)
+    let repeated = paths.confirm(ticket, stale: true)
+    #expect(renew && !repeated)
+  }
+
+  @Test func newerEventReplacesAnOlderCheck() {
+    var paths = PathReducer()
+    _ = paths.observe(Net.home)
+    _ = paths.establish(nil)
+    let away = paths.observe(Net.cellular)
+    let back = paths.observe(Net.home)
+    #expect(back?.delay == PathReducer.settle && back?.abandonStandby == false)
+    let old = paths.confirm(away?.ticket ?? 0, stale: true)
+    let healthy = paths.confirm(back?.ticket ?? 0, stale: false)
+    #expect(!old && !healthy)
+
+    let offline = paths.observe(Net.offline)
+    let revision = paths.revision
+    let stillOffline = paths.observe(Net.offline)
+    #expect(offline == nil && stillOffline == nil && paths.revision == revision && paths.offline)
+    let restored = paths.observe(Net.home)
+    #expect(restored?.delay == PathReducer.settle)
+    let stale = paths.confirm(restored?.ticket ?? 0, stale: true)
+    #expect(stale)
+
+    let pending = paths.observe(Net.cafe)
+    _ = paths.observe(Net.offline)
+    let cancelled = paths.confirm(pending?.ticket ?? 0, stale: true)
+    #expect(!cancelled)
+  }
+
+  @Test func wakeChecksOnlyAnOpenSession() {
+    var paths = PathReducer()
+    let early = paths.wake()
+    #expect(early == nil)
+    _ = paths.observe(Net.home)
+    let idle = paths.wake()
+    #expect(idle == nil)
+    _ = paths.establish(nil)
+    let check = paths.wake()
+    #expect(check?.delay == PathReducer.settle && check?.abandonStandby == false)
+    let live = paths.confirm(check?.ticket ?? 0, stale: false)
+    #expect(!live)
+    _ = paths.observe(Net.offline)
+    let dark = paths.wake()
+    #expect(dark == nil)
+    paths.drop()
+    _ = paths.observe(Net.home)
+    let dropped = paths.wake()
+    #expect(dropped == nil)
+
+    // A session opened on a network that has already been replaced moves at once.
+    var late = PathReducer()
+    _ = late.observe(Net.home)
+    let key = late.usable
+    _ = late.observe(Net.cafe)
+    let behind = late.establish(key)
+    #expect(behind?.delay == PathReducer.debounce)
+    let renew = late.confirm(behind?.ticket ?? 0, stale: false)
+    #expect(renew)
+
+    #expect(!PathReducer.stale(age: -1, fast: true) && !PathReducer.stale(age: 1399, fast: true))
+    #expect(PathReducer.stale(age: 1400, fast: true) && !PathReducer.stale(age: 2799, fast: false))
+    #expect(PathReducer.stale(age: 2800, fast: false))
+  }
+}
+
+enum Net {
+  static let offline = PathSnapshot(status: .unsatisfied, link: nil)
+  static let home = wifi("192.168.1.20")
+  static let cafe = wifi("10.44.0.31")
+  static let cellular = PathSnapshot(status: .satisfied, link: .cellular,
+                                     identity: TunnelPolicy.identity(name: "pdp_ip0", v4: ["10.20.0.2"], v6: []))
+  static func wifi(_ address: String) -> PathSnapshot {
+    PathSnapshot(status: .satisfied, link: .wifi, identity: TunnelPolicy.identity(name: "en0", v4: [address], v6: []))
+  }
+}
+
+// A model of the system, the app and the provider on one virtual clock.
+// The provider half follows PacketTunnelProvider step for step and calls the
+// shared decisions. Sockets, the gateway and the system are scripted.
+final class LifecycleModel {
+  enum Dial { case ok, fail, leaseFail, rejected }
+  enum Removal: Equatable { case stop(StopCause), killed, failure }
+  final class Link {
+    let key: String?
+    var ready = false
+    var expired = false
+    init(key: String?) { self.key = key }
+  }
+
+  static let handshake = 0.2
+  // The worker notices a dead association later than the wake check.
+  static let detect = 5.0
+  static let restart = 1.0
+
+  // World
+  private(set) var now = 0.0
+  private var timers = [(at: Double, order: Int, run: () -> Void)]()
+  private var order = 0
+  private(set) var path = Net.home
+  var dial = Dial.ok
+  var credentialsValid = true
+  var locked = false
+  var appRunning = true
+  var reconnect = true
+
+  // Saved system configuration and the app's own record
+  private(set) var saved: ManagerIntent?
+  private(set) var wanted = false
+
+  // Provider
+  private(set) var running = false
+  private(set) var started = false
+  private(set) var reasserting = false
+  private(set) var routes = false
+  private(set) var session: Link?
+  private(set) var candidate: Link?
+  private(set) var blocked = false
+  private(set) var terminal: TunnelStartFailure?
+  private var manual = false
+  private var retry = RetryBudget()
+  private var gate = TransportGate()
+  private var paths = PathReducer()
+  private var generation = 0
+  private var holdToken = 0
+  // Survive the provider process.
+  private var failures = 0
+  private var failureAt: Int64 = 0
+  private(set) var lastStop = StopCause.none
+  // Failed starts the running app has seen in a row.
+  private var watched = 0
+
+  // Record
+  private(set) var removals = [Removal]()
+  private(set) var starts = 0
+  private(set) var renewals = 0
+  private(set) var dials = 0
+  private(set) var reassertions = 0
+  private(set) var violations = [String]()
+
+  var phase: LinkPhase {
+    LinkPhase.of(starting: running, routes: routes, forwarding: session?.ready == true, retrying: !blocked)
+  }
+  // What NEVPNStatus shows the app.
+  var status: String {
+    guard running else { return "disconnected" }
+    guard started else { return "connecting" }
+    return reasserting ? "reasserting" : "connected"
+  }
+  var configuration: ConfigurationState {
+    let intent = saved.flatMap {
+      ManagerIntent.make(provider: $0.provider, gateway: $0.gateway, profile: $0.profile, wanted: true,
+                         reconnect: reconnect, state: .valid)
+    }
+    return ConfigurationState.of(wanted: wanted, exists: saved != nil, enabled: saved?.enabled == true,
+                                 matches: intent?.matches(saved) == true)
+  }
+
+  // MARK: clock
+
+  private func after(_ delay: Double, _ run: @escaping () -> Void) {
+    order += 1
+    timers.append((now + delay, order, run))
+  }
+
+  // Provider timers die with the process.
+  private func later(_ delay: Double, _ run: @escaping () -> Void) {
+    let epoch = generation
+    after(delay) { if self.generation == epoch { run() } }
+  }
+
+  func advance(_ seconds: Double) {
+    let end = now + seconds
+    while let index = timers.indices.filter({ timers[$0].at <= end })
+      .min(by: { (timers[$0].at, timers[$0].order) < (timers[$1].at, timers[$1].order) }) {
+      let timer = timers.remove(at: index)
+      now = max(now, timer.at)
+      timer.run()
+      audit()
+    }
+    now = end
+  }
+
+  private func audit() {
+    if status == "connected" && !(routes && session?.ready == true) {
+      violations.append("protection claimed without routes at \(now)")
+    }
+    if phase == .protected && !routes { violations.append("protected phase without routes at \(now)") }
+    if reasserting && !routes { violations.append("recovering without routes at \(now)") }
+    if blocked && !routes { violations.append("blocked without routes at \(now)") }
+    if !running && (routes || session != nil) { violations.append("state left after exit at \(now)") }
+  }
+
+  // MARK: user and system
+
+  func connectTapped() {
+    guard !running, let intent = ManagerIntent.make(
+      provider: TunnelManager.providerID, gateway: "192.0.2.7", profile: "profile-1", wanted: true,
+      reconnect: reconnect, state: credentialsValid && !locked ? .valid : .invalid) else { return }
+    saved = intent
+    wanted = true
+    start(manual: true)
+    audit()
+  }
+
+  func disconnectTapped() {
+    wanted = false
+    // On demand goes first, as in TunnelManager.
+    saved?.onDemand = false
+    saved?.rules = []
+    stop(.userInitiated)
+  }
+
+  func setReconnect(_ enabled: Bool) {
+    let change = ReconnectChange.of(requested: enabled, legacy: false, preference: reconnect, wanted: wanted)
+    if let preference = change.preference { reconnect = preference }
+    saved?.onDemand = change.onDemand
+    saved?.rules = change.onDemand ? [.connectAny] : []
+    restartOnDemand()
+  }
+
+  func stop(_ reason: StopCause) {
+    guard running else { return }
+    lastStop = reason
+    let outcome = DropOutcome.decide(routesInstalled: routes, cause: .stop(reason))
+    if outcome.routes != .terminate { violations.append("stop kept routes") }
+    terminate(nil, .stop(reason), stopping: true)
+    switch reason {
+    case .configurationRemoved: saved = nil
+    case .configurationDisabled, .providerDisabled, .superceded: saved?.enabled = false
+    default: break
+    }
+    restartOnDemand()
+    audit()
+  }
+
+  // The provider process dies. The system removes its routes.
+  func kill() {
+    guard running else { return }
+    generation += 1
+    holdToken += 1
+    session = nil
+    candidate = nil
+    blocked = false
+    terminal = nil
+    reasserting = false
+    if routes {
+      routes = false
+      removals.append(.killed)
+    }
+    running = false
+    restartOnDemand()
+    audit()
+  }
+
+  func move(to next: PathSnapshot) {
+    path = next
+    observe()
+    watch()
+    audit()
+  }
+
+  // The gateway or a middlebox forgets the association.
+  func expire() {
+    session?.expired = true
+    watch()
+  }
+
+  func sleep(_ seconds: Double, forgotten: Bool, wakeOn next: PathSnapshot? = nil) {
+    // PacketTunnelProvider.sleep only answers the system. Nothing changes
+    // until the wake, and the wake itself never removes routes.
+    let before = routes
+    defer { if before && !routes { violations.append("sleep or wake removed routes at \(now)") } }
+    timers = timers.map { ($0.at + seconds, $0.order, $0.run) }
+    now += seconds
+    if forgotten {
+      session?.expired = true
+      candidate?.expired = true
+    }
+    if running, let check = paths.wake() { schedule(check) }
+    if let next { path = next; observe() }
+    watch()
+    audit()
+  }
+
+  // The app asks a paused provider why, as TunnelManager.reconcile does.
+  func appPoll() {
+    guard appRunning, running, phase == .blocked, let terminal, saved?.onDemand == true,
+          StartThrottle.retire(terminal, profileValid: credentialsValid) else { return }
+    saved?.onDemand = false
+    saved?.rules = []
+  }
+
+  private func restartOnDemand() {
+    after(Self.restart) {
+      guard !self.running, let saved = self.saved, saved.enabled, saved.onDemand else { return }
+      self.start(manual: false)
+    }
+  }
+
+  private func ended(_ failure: TunnelStartFailure?) {
+    if let failure, appRunning {
+      watched += 1
+      if saved?.onDemand == true,
+         StartThrottle.retire(failure, profileValid: credentialsValid, repeats: watched) {
+        saved?.onDemand = false
+        saved?.rules = []
+        wanted = false
+      }
+    }
+    restartOnDemand()
+  }
+
+  // MARK: provider
+
+  private func start(manual: Bool) {
+    guard !running, saved?.enabled == true else { return }
+    starts += 1
+    running = true
+    started = false
+    reasserting = false
+    self.manual = manual
+    retry = RetryBudget()
+    gate = TransportGate()
+    paths = PathReducer()
+    blocked = false
+    terminal = nil
+    // The model reads the world directly. The provider learns the first
+    // path just after it dials and records it when the session opens.
+    observe()
+    connect()
+  }
+
+  private func observe() {
+    guard running else { return }
+    if let check = paths.observe(path) { schedule(check) }
+    if gate.update(available: path.status != .unsatisfied) { connect() }
+  }
+
+  private func dead(_ link: Link) -> Bool { link.expired || link.key == nil || link.key != path.key }
+
+  private func watch() {
+    guard let link = session, link.ready else { return }
+    later(Self.detect) { if self.session === link, self.dead(link) { self.lost() } }
+  }
+
+  private func schedule(_ check: PathReducer.Check) {
+    guard let active = session, active.ready else { return }
+    later(check.delay) {
+      guard self.session === active, self.paths.current(check.ticket) else { return }
+      guard self.candidate == nil else {
+        self.schedule(PathReducer.Check(ticket: check.ticket, delay: 1, abandonStandby: false))
+        return
+      }
+      if self.paths.confirm(check.ticket, stale: self.dead(active)) { self.renewSession() }
+    }
+  }
+
+  private func connect() {
+    guard credentialsValid, !locked else { reject(.credentialsInvalid); return }
+    launch(switching: false)
+  }
+
+  private func renewSession() {
+    candidate = nil
+    guard credentialsValid, !locked else { lost(renewing: true); return }
+    launch(switching: true)
+  }
+
+  private func launch(switching: Bool) {
+    let link = Link(key: paths.usable)
+    if switching { candidate = link } else { session = link }
+    dials += 1
+    later(dial == .ok && !dead(link) ? Self.handshake : 1) {
+      guard self.session === link || self.candidate === link else { return }
+      switch self.dial == .ok && self.dead(link) ? .fail : self.dial {
+      case .ok:
+        if switching {
+          link.ready = true
+          self.session = link
+          self.candidate = nil
+          self.retry.authenticated()
+          self.renewals += 1
+          self.adopt(link)
+        } else {
+          self.routes = true
+          self.activate(link)
+        }
+      case .fail: if switching { self.candidate = nil } else { self.lost() }
+      case .leaseFail: if switching { self.candidate = nil } else { self.lost(reason: .leaseFailed) }
+      case .rejected: if switching { self.candidate = nil } else { self.reject(.rejected) }
+      }
+    }
+  }
+
+  private func activate(_ link: Link) {
+    link.ready = true
+    retry.authenticated()
+    failures = 0
+    watched = 0
+    adopt(link)
+    started = true
+  }
+
+  private func adopt(_ link: Link) {
+    blocked = false
+    terminal = nil
+    reasserting = phase.reasserting
+    if let check = paths.establish(link.key) { schedule(check) }
+  }
+
+  private func suspend() {
+    candidate = nil
+    session = nil
+    paths.drop()
+  }
+
+  private func apply(_ outcome: DropOutcome, _ failure: TunnelStartFailure) -> Bool {
+    switch outcome.routes {
+    case .terminate:
+      terminate(failure, .failure, stopping: false)
+      return false
+    case .blocked:
+      blocked = true
+      if outcome.disableOnDemand { terminal = failure }
+    case .reassert:
+      blocked = false
+    }
+    if !reasserting && phase.reasserting { reassertions += 1 }
+    reasserting = phase.reasserting
+    return true
+  }
+
+  private func lost(renewing: Bool = false, reason: TunnelStartFailure = .handshakeFailed) {
+    gate.cancel()
+    suspend()
+    let delay = retry.next(renewing: renewing)
+    let outcome = DropOutcome.decide(routesInstalled: routes, cause: delay == nil ? .retriesExhausted : .transportLost)
+    guard apply(outcome, reason), outcome.routes == .reassert, let delay else { return }
+    let ticket = gate.schedule()
+    later(delay) { if self.gate.due(ticket) { self.connect() } }
+  }
+
+  private func reject(_ cause: DropCause) {
+    if cause == .transportLost { lost(renewing: true); return }
+    gate.cancel()
+    let outcome = DropOutcome.decide(routesInstalled: routes, cause: cause)
+    if outcome.routes != .terminate { suspend() }
+    _ = apply(outcome, cause.failure(.handshakeFailed))
+  }
+
+  private func terminate(_ failure: TunnelStartFailure?, _ removal: Removal, stopping: Bool) {
+    generation += 1
+    holdToken += 1
+    candidate = nil
+    session = nil
+    paths = PathReducer()
+    if routes {
+      routes = false
+      removals.append(removal)
+      if removal == .failure { violations.append("a failure removed installed routes at \(now)") }
+    }
+    blocked = false
+    reasserting = false
+    if stopping {
+      running = false
+      return
+    }
+    guard !started else {
+      running = false
+      ended(failure)
+      return
+    }
+    let count = StartThrottle.failures(failures, last: failureAt, now: Int64(now))
+    failures = count + 1
+    failureAt = Int64(now)
+    let token = holdToken
+    // The start stays pending, so the system shows connecting during the hold.
+    after(StartThrottle.hold(failures: count, manual: manual)) {
+      guard self.holdToken == token, self.running else { return }
+      self.running = false
+      self.ended(failure)
+    }
+  }
+}
+
+extension LifecycleTests {
+  static func protected(_ configure: (LifecycleModel) -> Void = { _ in }) -> LifecycleModel {
+    let model = LifecycleModel()
+    configure(model)
+    model.connectTapped()
+    model.advance(10)
+    #expect(model.phase == .protected && model.status == "connected" && model.routes)
+    return model
+  }
+
+  // Routes, once installed, leave only through a stop or a killed process.
+  static func expectSafe(_ model: LifecycleModel, removals: [LifecycleModel.Removal] = []) {
+    #expect(model.violations == [])
+    #expect(model.removals == removals)
+  }
+
+  @Test func wifiDropsAndReturnsOnTheSameNetwork() {
+    let model = Self.protected()
+    model.move(to: Net.offline)
+    model.advance(6)
+    #expect(model.phase == .recovering && model.status == "reasserting" && model.routes)
+    model.advance(2)
+    model.move(to: Net.home)
+    model.advance(1)
+    #expect(model.phase == .protected && model.dials == 2 && model.renewals == 0)
+    Self.expectSafe(model)
+
+    // A blip shorter than the worker's detection keeps the session.
+    let brief = Self.protected()
+    brief.move(to: Net.offline)
+    brief.advance(1)
+    brief.move(to: Net.home)
+    brief.advance(30)
+    #expect(brief.phase == .protected && brief.dials == 1 && brief.reassertions == 0)
+    Self.expectSafe(brief)
+  }
+
+  @Test func wifiToCellularAndBackRenewsWithoutPausing() {
+    let model = Self.protected()
+    model.move(to: Net.cellular)
+    model.advance(0.3)
+    #expect(model.renewals == 0)
+    model.advance(10)
+    #expect(model.phase == .protected && model.renewals == 1 && model.reassertions == 0)
+    model.move(to: Net.home)
+    model.advance(10)
+    #expect(model.phase == .protected && model.renewals == 2 && model.reassertions == 0 && model.dials == 3)
+    Self.expectSafe(model)
+  }
+
+  @Test func wifiToADifferentWifiRenews() {
+    // Straight from one network to the other.
+    let direct = Self.protected()
+    direct.move(to: Net.cafe)
+    direct.advance(10)
+    #expect(direct.phase == .protected && direct.renewals == 1 && direct.reassertions == 0)
+    Self.expectSafe(direct)
+
+    // With the usual short gap. The interface type never changes.
+    let gap = Self.protected()
+    gap.move(to: Net.offline)
+    gap.advance(0.5)
+    gap.move(to: Net.cafe)
+    gap.advance(10)
+    #expect(gap.phase == .protected && gap.renewals == 1 && gap.reassertions == 0)
+    Self.expectSafe(gap)
+  }
+
+  @Test func flappingInsideTheDebounceWindow() {
+    let back = Self.protected()
+    for next in [Net.cellular, Net.home, Net.cellular, Net.home] {
+      back.move(to: next)
+      back.advance(0.1)
+    }
+    back.advance(30)
+    #expect(back.phase == .protected && back.renewals == 0 && back.dials == 1)
+    Self.expectSafe(back)
+
+    let away = Self.protected()
+    for next in [Net.cellular, Net.home, Net.cafe, Net.cellular] {
+      away.move(to: next)
+      away.advance(0.1)
+    }
+    away.advance(30)
+    #expect(away.phase == .protected && away.renewals == 1 && away.reassertions == 0)
+    Self.expectSafe(away)
+  }
+
+  @Test func lossDuringTheFirstHandshakeInstallsNothing() {
+    let model = LifecycleModel()
+    model.connectTapped()
+    model.advance(0.1)
+    model.move(to: Net.offline)
+    model.advance(20)
+    #expect(!model.routes && model.status == "disconnected" && model.removals == [])
+    // The open app watched three failed starts and stopped the loop.
+    #expect(model.saved?.onDemand == false && model.starts == 3)
+    model.move(to: Net.home)
+    model.advance(40)
+    #expect(model.status == "disconnected" && model.starts == 3)
+    model.connectTapped()
+    model.advance(5)
+    #expect(model.phase == .protected && model.saved?.onDemand == true)
+    Self.expectSafe(model)
+
+    // With the app closed the system keeps trying and the tunnel comes up.
+    let closed = LifecycleModel()
+    closed.connectTapped()
+    closed.appRunning = false
+    closed.advance(0.1)
+    closed.move(to: Net.offline)
+    closed.advance(120)
+    #expect(!closed.routes && closed.status != "connected" && closed.saved?.onDemand == true)
+    closed.move(to: Net.home)
+    closed.advance(40)
+    #expect(closed.phase == .protected && closed.starts > 3)
+    Self.expectSafe(closed)
+  }
+
+  @Test func lossDuringRenewalKeepsRoutes() {
+    let model = Self.protected()
+    model.move(to: Net.cellular)
+    model.advance(0.45)
+    #expect(model.candidate != nil)
+    model.move(to: Net.offline)
+    model.advance(9)
+    #expect(model.phase == .recovering && model.routes && model.renewals == 0)
+    model.move(to: Net.cellular)
+    model.advance(2)
+    #expect(model.phase == .protected)
+    Self.expectSafe(model)
+
+    // The network changes again while the renewal is in flight.
+    let twice = Self.protected()
+    twice.move(to: Net.cellular)
+    twice.advance(0.45)
+    twice.move(to: Net.cafe)
+    twice.advance(10)
+    #expect(twice.phase == .protected && twice.renewals == 1 && twice.reassertions == 0)
+    Self.expectSafe(twice)
+  }
+
+  @Test func exhaustedRetriesStayBlockedUntilTheUserReconnects() {
+    let model = Self.protected()
+    // The path looks usable but nothing answers, for example a captive network.
+    model.dial = .fail
+    model.move(to: Net.cafe)
+    model.advance(60)
+    #expect(model.phase == .blocked && model.status == "reasserting" && model.routes)
+    #expect(model.dials == 6)
+    model.dial = .ok
+    model.move(to: Net.home)
+    model.advance(300)
+    // A returning network does not replenish the authentication budget.
+    #expect(model.phase == .blocked && model.routes && model.dials == 6)
+    Self.expectSafe(model)
+    model.disconnectTapped()
+    model.advance(5)
+    #expect(model.status == "disconnected" && model.starts == 1)
+    model.connectTapped()
+    model.advance(5)
+    #expect(model.phase == .protected)
+    Self.expectSafe(model, removals: [.stop(.userInitiated)])
+  }
+
+  @Test func outageWithoutAPathWaitsWithoutSpendingRetries() {
+    let model = Self.protected()
+    model.move(to: Net.offline)
+    model.advance(3600)
+    #expect(model.phase == .recovering && model.routes && model.dials == 1)
+    model.move(to: Net.cellular)
+    model.advance(2)
+    #expect(model.phase == .protected && model.dials == 2)
+    Self.expectSafe(model)
+  }
+
+  @Test func sleepAndWakeOnTheSameNetwork() {
+    let live = Self.protected()
+    live.sleep(600, forgotten: false)
+    #expect(live.routes && live.phase == .protected)
+    live.advance(30)
+    #expect(live.phase == .protected && live.dials == 1 && live.reassertions == 0)
+    Self.expectSafe(live)
+
+    let stale = Self.protected()
+    stale.sleep(7200, forgotten: true)
+    #expect(stale.routes)
+    stale.advance(2.9)
+    #expect(stale.renewals == 0)
+    stale.advance(30)
+    #expect(stale.phase == .protected && stale.renewals == 1 && stale.reassertions == 0)
+    Self.expectSafe(stale)
+  }
+
+  @Test func sleepAndWakeOnADifferentNetwork() {
+    let model = Self.protected()
+    model.sleep(7200, forgotten: true, wakeOn: Net.cafe)
+    #expect(model.routes)
+    model.advance(1)
+    #expect(model.phase == .protected && model.renewals == 1)
+    model.advance(30)
+    #expect(model.renewals == 1 && model.reassertions == 0)
+    Self.expectSafe(model)
+
+    let dark = Self.protected()
+    dark.sleep(7200, forgotten: true, wakeOn: Net.offline)
+    dark.advance(30)
+    #expect(dark.phase == .recovering && dark.routes)
+    dark.move(to: Net.cellular)
+    dark.advance(2)
+    #expect(dark.phase == .protected)
+    Self.expectSafe(dark)
+  }
+
+  @Test func accessRejectedMidSessionBlocksAndRetiresOnDemand() {
+    let model = Self.protected()
+    model.dial = .rejected
+    model.expire()
+    model.advance(30)
+    #expect(model.phase == .blocked && model.terminal == .accessRejected && model.routes)
+    #expect(model.status == "reasserting" && model.dials == 2)
+    #expect(model.saved?.onDemand == true)
+    model.appPoll()
+    #expect(model.saved?.onDemand == false && model.routes)
+    // A killed provider is no longer restarted into the same refusal.
+    model.kill()
+    model.advance(600)
+    #expect(model.status == "disconnected" && model.starts == 1)
+    Self.expectSafe(model, removals: [.killed])
+  }
+
+  @Test func terminalStartFailureCannotLoopOnDemand() {
+    // The app is not running, so nothing can retire on demand yet.
+    let model = Self.protected { $0.appRunning = false }
+    model.dial = .rejected
+    model.kill()
+    model.advance(600)
+    #expect(!model.routes && model.status != "connected")
+    #expect(model.starts > 3 && model.starts <= 26)
+    #expect(model.dials == model.starts)
+    model.appRunning = true
+    model.advance(60)
+    let settled = model.starts
+    #expect(model.saved?.onDemand == false && !model.wanted)
+    model.advance(3600)
+    #expect(model.starts == settled && model.status == "disconnected")
+    Self.expectSafe(model, removals: [.killed])
+
+    // Expired or missing credentials fail before any network exchange.
+    let expired = Self.protected()
+    expired.credentialsValid = false
+    expired.kill()
+    expired.advance(600)
+    #expect(expired.starts == 2 && expired.dials == 1 && expired.saved?.onDemand == false)
+    expired.connectTapped()
+    #expect(expired.status == "disconnected")
+    Self.expectSafe(expired, removals: [.killed])
+  }
+
+  @Test func userDisconnectWhileReasserting() {
+    let model = Self.protected()
+    model.move(to: Net.offline)
+    model.advance(6)
+    #expect(model.phase == .recovering)
+    model.disconnectTapped()
+    #expect(model.status == "disconnected" && !model.routes && model.saved?.onDemand == false)
+    model.move(to: Net.home)
+    model.advance(600)
+    #expect(model.status == "disconnected" && model.starts == 1 && model.configuration == .idle)
+    Self.expectSafe(model, removals: [.stop(.userInitiated)])
+  }
+
+  @Test func everyStopReasonRemovesRoutesAndIsDistinguishable() {
+    for reason in StopCause.allCases {
+      let model = Self.protected()
+      model.stop(reason)
+      #expect(!model.routes && model.status == "disconnected" && model.lastStop == reason)
+      model.advance(30)
+      switch reason {
+      case .configurationRemoved:
+        #expect(model.configuration == .removed && model.status == "disconnected")
+      case .configurationDisabled, .providerDisabled, .superceded:
+        #expect(model.configuration == .disabled && model.status == "disconnected")
+      default:
+        // The system restarts everything else while on demand stays enabled.
+        #expect(model.configuration == .ready && model.phase == .protected && model.starts == 2)
+      }
+      Self.expectSafe(model, removals: [.stop(reason)])
+    }
+  }
+
+  @Test func onDemandRestartsAfterKillAndReboot() {
+    let model = Self.protected()
+    model.kill()
+    #expect(!model.routes && model.status == "disconnected")
+    model.advance(5)
+    #expect(model.phase == .protected && model.starts == 2)
+    Self.expectSafe(model, removals: [.killed])
+
+    // The keychain cannot be read between a reboot and the first unlock.
+    let reboot = Self.protected { $0.appRunning = false }
+    reboot.locked = true
+    reboot.kill()
+    reboot.advance(120)
+    #expect(!reboot.routes && reboot.status != "connected" && reboot.dials == 1)
+    #expect(reboot.saved?.onDemand == true)
+    reboot.locked = false
+    reboot.advance(40)
+    #expect(reboot.phase == .protected)
+    Self.expectSafe(reboot, removals: [.killed])
+
+    // With automatic restart turned off the tunnel stays down.
+    let manual = Self.protected { $0.reconnect = false }
+    #expect(manual.saved?.onDemand == false && manual.configuration == .ready)
+    manual.kill()
+    manual.advance(600)
+    #expect(manual.status == "disconnected" && manual.starts == 1)
+    manual.setReconnect(true)
+    manual.advance(5)
+    #expect(manual.phase == .protected && manual.starts == 2)
+    Self.expectSafe(manual, removals: [.killed])
+  }
+
+  @Test func leaseFailureAtStartRetriesWithoutRoutes() {
+    let model = LifecycleModel()
+    model.appRunning = false
+    model.dial = .leaseFail
+    model.connectTapped()
+    model.advance(300)
+    #expect(!model.routes && model.status != "connected" && model.saved?.onDemand == true)
+    #expect(model.starts > 3 && model.starts <= 16)
+    model.dial = .ok
+    model.advance(40)
+    #expect(model.phase == .protected)
+    Self.expectSafe(model)
+  }
+
+  // Random event sequences with fixed seeds. The same invariants must hold
+  // after every step, and a healthy network must end protected or blocked.
+  @Test func randomSequencesKeepRoutesAndNeverOverclaim() {
+    struct Random {
+      var state: UInt64
+      mutating func draw(_ bound: Int) -> Int {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return Int((state >> 33) % UInt64(bound))
+      }
+    }
+    let networks = [Net.home, Net.cafe, Net.cellular, Net.offline, Net.wifi("172.16.5.9")]
+    let dials: [LifecycleModel.Dial] = [.ok, .ok, .ok, .fail, .leaseFail, .rejected]
+    let pauses = [0.05, 0.2, 0.4, 1, 3, 6, 20, 90]
+    var reached = Set<LinkPhase>()
+    var failed = 0
+    for seed in 1...3000 {
+      var random = Random(state: UInt64(seed) &* 0x9E3779B97F4A7C15)
+      let model = LifecycleModel()
+      model.reconnect = random.draw(8) != 0
+      model.connectTapped()
+      for _ in 0..<40 {
+        switch random.draw(24) {
+        case 0...6: model.move(to: networks[random.draw(networks.count)])
+        case 7...8: model.dial = dials[random.draw(dials.count)]
+        case 9: model.expire()
+        case 10: model.sleep(Double(1 + random.draw(3600)), forgotten: random.draw(2) == 0,
+                             wakeOn: random.draw(2) == 0 ? networks[random.draw(networks.count)] : nil)
+        case 11: model.kill()
+        case 12: model.stop(StopCause.allCases[random.draw(StopCause.allCases.count)])
+        case 13: model.disconnectTapped()
+        case 14: model.connectTapped()
+        case 15: model.credentialsValid = random.draw(3) != 0
+        case 16: model.locked = random.draw(2) == 0
+        case 17: model.appRunning = random.draw(2) == 0
+        case 18: model.appPoll()
+        case 19: model.setReconnect(random.draw(2) == 0)
+        default: break
+        }
+        model.advance(pauses[random.draw(pauses.count)])
+        reached.insert(model.phase)
+      }
+      model.dial = .ok
+      model.credentialsValid = true
+      model.locked = false
+      model.appRunning = true
+      model.move(to: Net.home)
+      model.advance(200)
+      let expectRunning = model.wanted && model.saved?.enabled == true && model.saved?.onDemand == true
+      if expectRunning && model.phase != .protected && model.phase != .blocked { failed += 1 }
+      if model.phase == .protected && !(model.routes && model.status == "connected") { failed += 1 }
+      if !model.violations.isEmpty || model.removals.contains(.failure) { failed += 1 }
+      if failed > 0 {
+        Issue.record("seed \(seed): \(model.violations.first ?? "ended \(model.phase) \(model.status)")")
+        break
+      }
+    }
+    #expect(failed == 0)
+    #expect(reached == [.stopped, .starting, .protected, .recovering, .blocked])
+  }
+}

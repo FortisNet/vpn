@@ -11,6 +11,7 @@
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		21F330B0EF9C93CD55B115D0 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 880B20CA71295458E326212E /* PacketTunnelProvider.swift */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
+		A1F0C2D53B5E4F6071829304 /* LifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0C2D43B5E4F6071829304 /* LifecycleTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		5C85B936DAF0A389391249CD /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F5B9C64351204AD68484112 /* Foundation.framework */; };
 		604D795F286C4C641511AFDD /* Identity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 518150102F8CB346B9665587 /* Identity.swift */; };
@@ -81,6 +82,7 @@
 		155E59AD2B03D798D4F15A8C /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		20A88CFD96410047F5D9D7E5 /* Wire.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; path = Wire.cpp; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
+		A1F0C2D43B5E4F6071829304 /* LifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifecycleTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		3CB5D7C7AE489717B83AB3CC /* OpenSSL-LICENSE.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = "OpenSSL-LICENSE.txt"; sourceTree = "<group>"; };
@@ -148,6 +150,7 @@
 			isa = PBXGroup;
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				A1F0C2D43B5E4F6071829304 /* LifecycleTests.swift */,
 				A1EE803FE9571DB67200AC02 /* FortisVPN.storekit */,
 			);
 			path = RunnerTests;
@@ -410,6 +413,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
+				A1F0C2D53B5E4F6071829304 /* LifecycleTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
