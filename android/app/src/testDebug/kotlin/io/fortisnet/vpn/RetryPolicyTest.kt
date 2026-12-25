@@ -30,6 +30,43 @@ class RetryPolicyTest {
         assertNull(RetryPolicy().nextDelay())
     }
 
+    @Test fun networkFailureBeforeFirstSessionIsRetried() {
+        val policy = RetryPolicy()
+        assertEquals(listOf(1000L, 2000L, 4000L, 8000L, 16000L, 30000L, 30000L),
+            List(7) { policy.nextDelay(reach = Reach.OFFLINE) })
+        repeat(100) { assertEquals(30000L, policy.nextDelay(reach = Reach.OFFLINE)) }
+        assertNull(policy.nextDelay(reach = Reach.ANSWERED))
+        for (failure in listOf(Failure.ACCESS, Failure.CREDENTIAL)) {
+            assertNull(policy.nextDelay(failure = failure, reach = Reach.OFFLINE))
+            assertNull(policy.nextDelay(failure = failure, reach = Reach.SILENT))
+        }
+    }
+
+    @Test fun silentGatewayBeforeFirstSessionHasABoundedBudget() {
+        val policy = RetryPolicy()
+        repeat(RetryPolicy.SILENT_LIMIT) { assertNotNull(policy.nextDelay(reach = Reach.SILENT)) }
+        assertNull(policy.nextDelay(reach = Reach.SILENT))
+        assertEquals(30000L, policy.nextDelay(reach = Reach.OFFLINE))
+        policy.ready()
+        repeat(100) { assertNotNull(policy.nextDelay(reach = Reach.SILENT)) }
+    }
+
+    @Test fun reachOfAFailedAttempt() {
+        assertEquals(Reach.OFFLINE, Reach.of(online = false, answered = false, elapsedMs = 10))
+        assertEquals(Reach.OFFLINE, Reach.of(online = false, answered = true, elapsedMs = 9000))
+        assertEquals(Reach.SILENT, Reach.of(online = true, answered = false, elapsedMs = 6000))
+        assertEquals(Reach.ANSWERED, Reach.of(online = true, answered = false, elapsedMs = 4999))
+        assertEquals(Reach.ANSWERED, Reach.of(online = true, answered = true, elapsedMs = 9000))
+    }
+
+    @Test fun repeatedRestartsWaitLongerBeforeTheFirstAttempt() {
+        assertEquals(listOf(0L, 0L, 1000L, 2000L, 4000L, 8000L, 16000L, 30000L, 30000L),
+            (0..8).map { RetryPolicy.resumeDelay(it) })
+        assertEquals(30000L, RetryPolicy.resumeDelay(Int.MAX_VALUE))
+        assertTrue(Failure.ACCESS.terminal && Failure.CREDENTIAL.terminal)
+        assertFalse(Failure.GATEWAY.terminal || Failure.TRANSPORT.terminal)
+    }
+
     @Test fun cappedBackoffAndResetAfterRecovery() {
         val policy = RetryPolicy()
         policy.ready()

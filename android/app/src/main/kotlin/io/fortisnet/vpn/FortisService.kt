@@ -173,9 +173,12 @@ class FortisService : VpnService() {
             }
             runCatching { manager.notify(42, notice(text)) }
         }
+        var retain = false
         try {
-            val action = StartPolicy.admit(intent != null, provisioned(this), prepare(this) == null,
-                managed.hasProduct())
+            val ready = provisioned(this)
+            val consent = prepare(this) == null
+            val action = StartPolicy.admit(intent != null, ready, consent, managed.hasProduct())
+            retain = action == StartAction.FAIL && StartPolicy.retains(ready, consent, managed.hasProduct())
             check(action != StartAction.FAIL)
             System.loadLibrary("fortis_client")
             val target = if (managed.hasProduct()) {
@@ -230,6 +233,13 @@ class FortisService : VpnService() {
             val device = checkNotNull(builder.establish())
             tun = device
             check(advance(ConnectionEvent.TUN_ESTABLISHED))
+            val sticky = StartPolicy.sticky(action, managed.hasProduct(), full)
+            // Count restarts that never authenticated. A user start begins again.
+            val resumes = if (action == StartAction.RESUME) settings.getInt("resumes", 0) + 1 else 0
+            settings.edit().apply {
+                if (sticky) putBoolean("started", true)
+                if (resumes > 0) putInt("resumes", resumes) else remove("resumes")
+            }.commit()
             protection = {
                 if (Build.VERSION.SDK_INT >= 29) Protection.of(Build.VERSION.SDK_INT, isAlwaysOn, isLockdownEnabled).wire
                 else Protection.UNKNOWN.wire
@@ -249,14 +259,19 @@ class FortisService : VpnService() {
                     }
                 }
             }
-            startWorker(device, target, RetryPolicy())
+            val wait = RetryPolicy.resumeDelay(resumes)
+            if (wait == 0L) startWorker(device, target, RetryPolicy())
+            // The route is already held. Only the first attempt waits.
+            else handler.postDelayed({ if (tun === device) startWorker(device, target, RetryPolicy()) }, wait)
             if (managed.hasProduct()) scheduleProduct(managed, device, 1)
-            if (StartPolicy.sticky(action, managed.hasProduct(), full)) restartMode = START_STICKY
+            if (sticky) restartMode = START_STICKY
             return restartMode
         } catch (_: Exception) {
+            if (!retain) settings.edit().remove("started").apply()
             finish(ConnectionEvent.STARTUP_FAILED)
             stopSelf()
         } catch (_: UnsatisfiedLinkError) {
+            settings.edit().remove("started").apply()
             finish(ConnectionEvent.STARTUP_FAILED)
             stopSelf()
         }
@@ -345,6 +360,8 @@ class FortisService : VpnService() {
             val reason = java.util.concurrent.atomic.AtomicReference(Failure.GATEWAY)
             var renewal = false
             var writeFailed = false
+            var answered = false
+            var attemptAt = SystemClock.elapsedRealtime()
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
             try {
@@ -380,7 +397,7 @@ class FortisService : VpnService() {
                             if (since == 0L) {
                                 since = SystemClock.elapsedRealtime()
                                 if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
-                                    .edit().putBoolean("started", true)
+                                    .edit().putBoolean("started", true).remove("resumes")
                                     .putLong("lastAdmission", System.currentTimeMillis()).apply()
                             }
                             association = id
@@ -390,10 +407,16 @@ class FortisService : VpnService() {
                 }
                 while (session == generation) {
                     val id = token.incrementAndGet()
+                    answered = false
+                    attemptAt = SystemClock.elapsedRealtime()
                     val ui = try {
                         openWorker(session, device, target, id, onFailure = reason::set).also {
                             candidate = it
-                            check(read(it) == 'P'.code && read(it) == target.slot)
+                            // P follows the completed handshake. Silence until
+                            // then is a path failure, not a refusal.
+                            val first = read(it)
+                            answered = true
+                            check(first == 'P'.code && read(it) == target.slot)
                         }
                     } catch (failure: Exception) {
                         // A failed candidate cannot retire the authenticated
@@ -689,11 +712,16 @@ class FortisService : VpnService() {
                 signal?.close()
                 candidate?.let { closeChannel(it) }
                 old?.let { closeChannel(it) }
+                val elapsed = SystemClock.elapsedRealtime() - attemptAt
                 mainExecutor.execute {
                     if (session == generation) {
                         pending?.let { finishSwitch(it, false) }
                         val failure = reason.get()
-                        val delay = policy.nextDelay(renewal, failure, writeFailed)
+                        val delay = policy.nextDelay(renewal, failure, writeFailed,
+                            Reach.of(transport.online, answered, elapsed))
+                        // Rejected access must not restart on its own.
+                        if (failure.terminal) getSharedPreferences("protection", MODE_PRIVATE)
+                            .edit().remove("started").apply()
                         advance(ConnectionMachine.afterWorker(failure, delay != null))
                         if (delay != null) {
                             transport.schedule({ run -> handler.postDelayed({ run() }, delay) }) {
@@ -722,16 +750,21 @@ class FortisService : VpnService() {
                 productRetry = null
                 thread(name = "FortisRenew") {
                     var failures = 0
+                    var declined = false
                     val delay = try {
                         managed.renewProduct()
                     } catch (_: AccessRejected) {
                         android.util.Log.w("FortisWire", "Product renewal declined")
+                        declined = true
                         0L
                     } catch (_: Exception) {
                         failures = attempt + 1
                         RenewalPolicy.retry(attempt)
                     }
                     handler.post {
+                        // Coverage that cannot be renewed is not resumed after a restart.
+                        if (tun === owner && declined) getSharedPreferences("protection", MODE_PRIVATE)
+                            .edit().remove("started").apply()
                         if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay, failures)
                     }
                 }

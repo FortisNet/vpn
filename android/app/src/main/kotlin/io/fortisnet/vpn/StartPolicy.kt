@@ -22,11 +22,17 @@ internal object StartPolicy {
         else -> StartAction.FAIL
     }
 
+    /** After a refused start, keep the stored wish only when consent alone
+     * is missing. The user can restore that. Anything else must not loop. */
+    fun retains(provisioned: Boolean, consent: Boolean, product: Boolean) = provisioned && product && !consent
+
     fun decide(disconnect: Boolean, intentPresent: Boolean, tunHeld: Boolean, started: Boolean,
                provisioned: Boolean, consent: Boolean, product: Boolean): StartAction =
         gate(disconnect, intentPresent, tunHeld, started) ?: admit(intentPresent, provisioned, consent, product)
 
-    /** Only a device-wide product tunnel asks Android to restart the service. */
+    /** Only a device-wide product tunnel asks Android to restart the service.
+     * The stored wish is written for exactly these starts, once the TUN is
+     * established, so a process killed during the first handshake resumes. */
     fun sticky(action: StartAction, product: Boolean, full: Boolean) =
         (action == StartAction.START || action == StartAction.RESUME) && product && full
 }

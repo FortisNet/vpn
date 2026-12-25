@@ -137,18 +137,21 @@ class LifecycleScenarioTest {
         assertTrue(sim.tun)
     }
 
-    @Test fun lossDuringTheFirstHandshakeBlocksWithTheRouteHeld() {
+    @Test fun lossDuringTheFirstHandshakeWaitsForTheNetworkWithTheRouteHeld() {
         val sim = TunnelSim()
         sim.up("wifi")
         sim.connect()
         sim.advanceTime(100)
         sim.down("wifi")
-        sim.advanceTime(60000)
-        // Nothing was ever verified, so there is no retry budget.
-        assertEquals(S.BLOCKED, sim.state)
+        sim.advanceTime(600000)
+        // A network failure before the first session is held, not final.
+        assertEquals(S.RECONNECTING, sim.state)
         assertTrue(sim.tun)
         assertEquals(1, sim.attempts)
-        assertFalse(sim.started)
+        assertTrue(sim.started)
+        sim.up("wifi")
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
         sim.disconnect()
         assertEquals(S.DOWN, sim.state)
         assertFalse(sim.tun)
@@ -255,24 +258,54 @@ class LifecycleScenarioTest {
         val first = sim.attemptTimes.size - 1
         sim.advanceTime(180000)
         assertEquals(S.RECONNECTING, sim.state)
-        // Each attempt expires after five seconds, then waits its backoff.
+        // Each attempt expires after six seconds, then waits its backoff.
         val gaps = sim.attemptTimes.drop(first).zipWithNext { a, b -> b - a }
-        assertEquals(listOf(7000L, 9000L, 13000L, 21000L, 35000L, 35000L), gaps.take(6))
+        assertEquals(listOf(8000L, 10000L, 14000L, 22000L, 36000L, 36000L), gaps.take(6))
         assertTrue(sim.heldSince(mark))
         sim.gateway(true)
         sim.advanceTime(36000)
         assertEquals(S.ACTIVE, sim.state)
     }
 
-    @Test fun unverifiedGatewayExhaustsAtOnce() {
+    @Test fun refusingGatewayBeforeFirstSessionBlocksAtOnce() {
+        val sim = TunnelSim()
+        sim.gatewayRefuses = true
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(3600_000)
+        assertEquals(S.BLOCKED, sim.state)
+        assertEquals(1, sim.attempts)
+        assertTrue(sim.tun)
+    }
+
+    @Test fun silentGatewayBeforeFirstSessionIsRetriedWithinABound() {
         val sim = TunnelSim()
         sim.gatewayUp = false
         sim.up("wifi")
         sim.connect()
         sim.advanceTime(120000)
+        assertEquals(S.RECONNECTING, sim.state)
+        assertEquals(listOf(7000L, 8000L, 10000L, 14000L, 22000L, 36000L),
+            sim.attemptTimes.zipWithNext { a, b -> b - a }.take(6))
+        sim.advanceTime(3600_000)
         assertEquals(S.BLOCKED, sim.state)
-        assertEquals(1, sim.attempts)
+        assertEquals(RetryPolicy.SILENT_LIMIT + 1, sim.attempts)
         assertTrue(sim.tun)
+    }
+
+    @Test fun bootWithNetworkButGatewayDownForFiveMinutes() {
+        val sim = TunnelSim()
+        sim.started = true
+        sim.gatewayUp = false
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        sim.advanceTime(300000)
+        assertEquals(S.RECONNECTING, sim.state)
+        assertTrue(sim.attempts in 5..12)
+        sim.gateway(true)
+        sim.advanceTime(37000)
+        assertEquals(S.ACTIVE, sim.state)
+        assertTrue(sim.trace.drop(1).all { it.tun })
     }
 
     @Test fun gatewaySuspendedThenBack() {
@@ -335,6 +368,7 @@ class LifecycleScenarioTest {
         sim.advanceTime(10000)
         assertEquals(S.ACCESS_REJECTED, sim.state)
         assertTrue(sim.tun)
+        assertFalse(sim.started)
         val attempts = sim.attempts
         sim.gateway(true)
         sim.down("wifi")
@@ -416,16 +450,90 @@ class LifecycleScenarioTest {
         assertFalse(sim.restartPending)
     }
 
-    @Test fun killedBeforeFirstAuthenticationIsNotResumed() {
+    @Test fun killedDuringTheFirstHandshakeIsResumedAndConnects() {
         val sim = TunnelSim()
         sim.up("wifi")
         sim.connect()
-        assertTrue(sim.tun && sim.restartPending)
+        sim.advanceTime(100)
+        assertTrue(sim.tun && sim.restartPending && sim.started)
         sim.kill()
         sim.systemStart(intent = false)
-        // Known gap: the stored flag is only written at first authentication.
+        assertEquals(S.OPENING, sim.state)
+        assertTrue(sim.tun)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+        assertEquals(0, sim.resumes)
+    }
+
+    @Test fun killedDuringTheFirstHandshakeThenAccessRejectedDoesNotLoop() {
+        val sim = TunnelSim()
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(100)
+        sim.kill()
+        sim.admission = Failure.ACCESS
+        sim.systemStart(intent = false)
+        sim.advanceTime(0)
+        assertEquals(S.ACCESS_REJECTED, sim.state)
+        assertTrue(sim.tun)
+        assertFalse(sim.started)
+        val attempts = sim.attempts
+        sim.kill()
+        sim.systemStart(intent = false)
+        sim.advanceTime(600000)
         assertEquals(S.DOWN, sim.state)
-        assertFalse(sim.tun)
+        assertFalse(sim.tun || sim.restartPending)
+        assertEquals(attempts, sim.attempts)
+    }
+
+    @Test fun restartWithoutProfileForgetsTheWish() {
+        val sim = connected()
+        sim.kill()
+        sim.provisioned = false
+        sim.systemStart(intent = false)
+        assertEquals(S.FAILED, sim.state)
+        assertFalse(sim.started || sim.tun)
+    }
+
+    @Test fun declinedRenewalIsNotResumedAfterAKill() {
+        val sim = TunnelSim()
+        sim.issuer = { TunnelSim.Issue.Rejected }
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(2000)
+        assertEquals(S.ACTIVE, sim.state)
+        assertFalse(sim.started)
+        sim.kill()
+        sim.systemStart(intent = false)
+        assertEquals(S.DOWN, sim.state)
+    }
+
+    @Test fun repeatedKillsDoNotHammerTheGateway() {
+        val sim = TunnelSim()
+        sim.gatewayUp = false
+        sim.up("wifi")
+        sim.connect()
+        val before = sim.attempts
+        repeat(10) {
+            sim.advanceTime(500)
+            sim.kill()
+            sim.systemStart(intent = false)
+            assertTrue(sim.tun)
+            assertEquals(S.OPENING, sim.state)
+        }
+        // Only the first restart attempts at once. Each later one waits longer.
+        assertEquals(before + 1, sim.attempts)
+        assertEquals(10, sim.resumes)
+        sim.advanceTime(29999)
+        assertEquals(before + 1, sim.attempts)
+        sim.gateway(true)
+        sim.advanceTime(301)
+        assertEquals(S.ACTIVE, sim.state)
+        assertEquals(0, sim.resumes)
+        sim.kill()
+        sim.systemStart(intent = false)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
     }
 
     @Test fun killedWhileOfflineResumesWithTheRouteAndWaits() {
@@ -434,10 +542,15 @@ class LifecycleScenarioTest {
         sim.kill()
         sim.systemStart(intent = false)
         assertTrue(sim.tun)
-        sim.advanceTime(60000)
-        // A fresh process has verified nothing, so it blocks with the route held.
-        assertEquals(S.BLOCKED, sim.state)
+        sim.advanceTime(600000)
+        // A fresh process has verified nothing. It keeps the route and waits.
+        assertEquals(S.RECONNECTING, sim.state)
         assertTrue(sim.tun)
+        val attempts = sim.attempts
+        sim.up("cell")
+        assertEquals(attempts + 1, sim.attempts)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
     }
 
     @Test fun restartAfterConsentWasWithdrawnFailsClosedWithoutARoute() {
@@ -447,6 +560,25 @@ class LifecycleScenarioTest {
         sim.systemStart(intent = false)
         assertEquals(S.FAILED, sim.state)
         assertFalse(sim.tun)
+        // Only consent is missing, so the client can still report the interruption.
+        assertTrue(sim.started)
+    }
+
+    @Test fun bootOfflineThenDisconnectWhileWaiting() {
+        val sim = TunnelSim()
+        sim.started = true
+        sim.systemStart(intent = true)
+        sim.advanceTime(45000)
+        assertEquals(S.RECONNECTING, sim.state)
+        assertTrue(sim.tun)
+        sim.disconnect()
+        assertEquals(S.DOWN, sim.state)
+        assertFalse(sim.tun || sim.started || sim.restartPending)
+        val attempts = sim.attempts
+        sim.up("wifi")
+        sim.advanceTime(600000)
+        assertEquals(attempts, sim.attempts)
+        assertEquals(S.DOWN, sim.state)
     }
 
     @Test fun coldStartAfterRebootWithAlwaysOn() {
@@ -458,14 +590,16 @@ class LifecycleScenarioTest {
         assertTrue(sim.tun)
         assertTrue(Protection.of(34, alwaysOn = true, lockdown = true).blocksOutside)
         assertFalse(Protection.of(34, alwaysOn = true, lockdown = false).blocksOutside)
-        sim.advanceTime(6000)
+        sim.advanceTime(120000)
+        // No network for two minutes. The route is held and nothing is final.
+        assertEquals(S.RECONNECTING, sim.state)
+        assertEquals(7, sim.attempts)
+        val attempts = sim.attempts
         sim.up("wifi")
-        sim.advanceTime(600000)
-        // Known gap: an unverified first handshake has no retry budget, so
-        // a boot without network stays blocked until the user reconnects.
-        assertEquals(S.BLOCKED, sim.state)
-        assertEquals(1, sim.attempts)
-        assertTrue(sim.tun)
+        assertEquals(attempts + 1, sim.attempts)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+        assertTrue(sim.trace.all { it.tun })
     }
 
     @Test fun coldStartAfterRebootWithNetworkReady() {

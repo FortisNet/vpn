@@ -27,6 +27,17 @@ class TransportGateTest {
         assertEquals(2, starts)
     }
 
+    @Test fun firstValidatedNetworkExpeditesARetryScheduledWithoutConnectivity() {
+        val deadlines = mutableListOf<() -> Unit>()
+        assertFalse(gate.online)
+        gate.schedule({ deadlines.add(it) }) { starts++ }
+        gate.update(1, true)
+        assertTrue(gate.online)
+        assertEquals(1, starts)
+        deadlines.single()()
+        assertEquals(1, starts)
+    }
+
     @Test fun closingCancelsDeadlineAndRestoration() {
         lateinit var expiry: () -> Unit
         gate.update(1, true)

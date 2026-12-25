@@ -22,10 +22,12 @@ class StartPolicyTest {
         assertEquals(StartAction.STAY_DOWN, decide(intent = false, started = false))
     }
 
-    // The flag is written at the first authentication, so a process killed
-    // earlier is not resumed. Always-on restarts it with an Intent instead.
-    @Test fun restartBeforeFirstAuthenticationStaysDown() {
-        assertEquals(StartAction.STAY_DOWN, decide(intent = false, started = false, product = true))
+    // The flag is written with the TUN for every sticky start, so a process
+    // killed during the first handshake resumes through the normal checks.
+    @Test fun restartBeforeFirstAuthenticationResumes() {
+        assertTrue(StartPolicy.sticky(StartAction.START, product = true, full = true))
+        assertEquals(StartAction.RESUME, decide(intent = false, started = true, product = true))
+        assertEquals(StartAction.FAIL, decide(intent = false, started = true, consent = false))
     }
 
     @Test fun restartOfAProfileWithoutProductFails() {
@@ -37,6 +39,13 @@ class StartPolicyTest {
             assertEquals(StartAction.FAIL, decide(intent = intent, started = true, consent = false, product = product))
             assertEquals(StartAction.FAIL, decide(intent = intent, started = true, provisioned = false, product = product))
         }
+    }
+
+    @Test fun onlyMissingConsentKeepsTheStoredWish() {
+        assertTrue(StartPolicy.retains(provisioned = true, consent = false, product = true))
+        assertFalse(StartPolicy.retains(provisioned = false, consent = false, product = true))
+        assertFalse(StartPolicy.retains(provisioned = true, consent = false, product = false))
+        assertFalse(StartPolicy.retains(provisioned = true, consent = true, product = false))
     }
 
     @Test fun disconnectWinsOverEverything() {

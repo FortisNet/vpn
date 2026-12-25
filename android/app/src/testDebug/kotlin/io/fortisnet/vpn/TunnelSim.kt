@@ -19,6 +19,8 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
 
     // Survives process death.
     var started = false
+    var resumes = 0
+        private set
     var consent = true
     var provisioned = true
     var restartPending = false
@@ -27,11 +29,12 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
     // Scripted environment.
     private val usable = LinkedHashSet<String>()
     var gatewayUp = true
+    var gatewayRefuses = false
     var admission: Failure? = null
     var credentialsNeedNetwork = false
     var issuer: () -> Issue = { Issue.Renewed(3600) }
     var handshakeMs = 300L
-    var handshakeTimeoutMs = 5000L
+    var handshakeTimeoutMs = 6000L
     var detectMs = 3000L
 
     // Process state.
@@ -151,6 +154,7 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         advance(if (intent) E.START_REQUESTED else E.PROCESS_RESTARTED)
         val action = StartPolicy.admit(intent, provisioned, consent, product)
         if (action == StartAction.FAIL) {
+            if (!StartPolicy.retains(provisioned, consent, product)) started = false
             release(E.STARTUP_FAILED)
             return
         }
@@ -161,9 +165,13 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         policy = RetryPolicy()
         // Registration reports the current networks.
         (if (bestMatching) usable.toList().takeLast(1) else usable.toList()).forEach { capabilities(it, true) }
-        startWorker()
+        val sticky = StartPolicy.sticky(action, product, full)
+        if (sticky) started = true
+        resumes = if (action == StartAction.RESUME) resumes + 1 else 0
+        val wait = RetryPolicy.resumeDelay(resumes)
+        if (wait == 0L) startWorker() else post(wait, true, "resume delay") { if (watch === made) startWorker() }
         if (product) scheduleProduct(1)
-        restartPending = StartPolicy.sticky(action, product, full)
+        restartPending = sticky
     }
 
     private fun release(event: E) {
@@ -302,18 +310,19 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         attempt()
         val refused = admission ?: Failure.TRANSPORT.takeIf { credentialsNeedNetwork && usable.isEmpty() }
         if (refused != null) {
-            post(0, false, "admission") { finish(session, refused, false) }
+            post(0, false, "admission") { finish(session, refused, false, true, 0) }
             return
         }
         val epoch = pathEpoch
         post(handshakeMs, false, "handshake") {
             if (session == generation) {
-                if (pathUp && epoch == pathEpoch) {
+                if (pathUp && gatewayRefuses) finish(session, Failure.GATEWAY, false, true, handshakeMs)
+                else if (pathUp && epoch == pathEpoch) {
                     worker = session
                     publish(session)
                     heartbeat(session)
                 } else post(handshakeTimeoutMs - handshakeMs, false, "handshake expired") {
-                    finish(session, Failure.GATEWAY, false)
+                    finish(session, Failure.GATEWAY, false, false, handshakeTimeoutMs)
                 }
             }
         }
@@ -324,6 +333,7 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         policy.ready()
         if (!since) {
             since = true
+            resumes = 0
             if (full) started = true
         }
         association++
@@ -341,12 +351,15 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         }
     }
 
-    private fun finish(session: Int, failure: Failure, renewal: Boolean) {
+    private fun finish(session: Int, failure: Failure, renewal: Boolean,
+                       answered: Boolean = true, elapsed: Long = 0) {
         if (session != generation) return
         worker = -1
         candidate = false
         queued = false
-        val delay = policy.nextDelay(renewal, failure)
+        val delay = policy.nextDelay(renewal, failure,
+            reach = Reach.of(checkNotNull(watch).gate.online, answered, elapsed))
+        if (failure.terminal) started = false
         advance(ConnectionMachine.afterWorker(failure, delay != null))
         if (delay == null) return
         checkNotNull(watch).gate.schedule({ run -> post(delay, true, "retry deadline") { run() } }) {
@@ -368,7 +381,10 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
             var failures = 0
             val delay = when (val reply = issuer()) {
                 is Issue.Renewed -> RenewalPolicy.next(reply.left, 0)
-                Issue.Rejected -> 0L
+                Issue.Rejected -> {
+                    started = false
+                    0L
+                }
                 Issue.Unavailable -> {
                     failures = attempt + 1
                     RenewalPolicy.retry(attempt, 0)

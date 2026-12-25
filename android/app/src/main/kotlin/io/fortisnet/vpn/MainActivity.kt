@@ -134,15 +134,6 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(opened)
                         return@setMethodCallHandler
                     }
-                    "openVpnSettings" -> {
-                        // Lockdown is a system setting. Never throw to Dart.
-                        val opened = listOf(android.provider.Settings.ACTION_VPN_SETTINGS,
-                            android.provider.Settings.ACTION_WIRELESS_SETTINGS).any { action ->
-                            runCatching { startActivity(Intent(action)) }.isSuccess
-                        }
-                        result.success(opened)
-                        return@setMethodCallHandler
-                    }
                     "gateways" -> {
                         val checkPool = call.argument<Boolean>("checkPool") == true &&
                             FortisService.state == "down"
