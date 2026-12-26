@@ -612,7 +612,8 @@ class Run:
         lab = self.lab
         if kill:
             # SIGKILL from the app's own UID, as the low-memory killer would.
-            lab.sh(f"run-as {APP} kill -9 {lab.pid()}")
+            both = lab.guard_pid() if kill == "all" else ""
+            lab.sh(f"run-as {APP} kill -9 {lab.pid()} {both}")
         else:
             lab.sh(f"am force-stop {APP}")
 
@@ -659,8 +660,64 @@ class Run:
     def force_stop(self, record):
         self.terminated(record, False)
 
+    def killed(self, record, pids):
+        """SIGKILL without lockdown. Traffic leaves directly until the guard
+        has the TUN back. That is recorded. The tunnel must return unaided
+        and the notification must never claim a tunnel that is gone."""
+        lab = self.lab
+        start = time.time()
+        self.traffic(100)
+        time.sleep(8)
+        record["service_sticky_before_stop"] = lab.sticky()
+        old, process = lab.tun(), lab.pid()
+        stopped = time.time()
+        lab.sh(f"run-as {APP} kill -9 {pids}")
+        # Android lists the dead tunnel for a moment. Only a new one counts.
+        record["tun_back_s"] = None
+        while time.time() - stopped < 40:
+            tun = lab.tun()
+            if tun is not None and tun != old and lab.pid() not in ("", process):
+                record["tun_back_s"] = round(time.time() - stopped, 1)
+                break
+            time.sleep(0.3)
+        back = self.wait_connected(60) if record["tun_back_s"] is not None else None
+        record["recover_s"] = None if back is None else round(time.time() - stopped, 1)
+        record["notice_text_after"] = lab.notice_text()
+        claims = lab.tun() is None and lab.notice() == "active"
+        record["guard_after"] = bool(lab.guard_pid())
+        ok = self.functional(record) if back is not None else False
+        record["probe_after_stop"] = self.tally(stopped, time.time())
+        before = self.judge(record, start, stopped - 0.3, "capture_before_stop")
+        self.judge(record, stopped, time.time(), "capture", stopped)
+        self.finish(record, before, {"tunnel came back without user action": back is not None and ok,
+                                     "no connected claim without a tunnel": not claims,
+                                     "guard is running again": record["guard_after"]})
+        if record["result"] == "pass":
+            record["result"] = "expected-leak-recorded"
+        self.connect()
+
     def process_kill(self, record):
-        self.terminated(record, True)
+        self.killed(record, self.lab.pid())
+
+    def guard_kill(self, record):
+        """The guard dies alone: the tunnel must not notice, and the next
+        kill of the VPN process must still be answered."""
+        lab = self.lab
+        tun, guard = lab.tun(), lab.guard_pid()
+        if not guard:
+            raise RuntimeError("no guard process while the tunnel is up")
+        lab.sh(f"run-as {APP} kill -9 {guard}")
+        end = time.time() + 30
+        while time.time() < end and lab.guard_pid() in ("", guard):
+            time.sleep(0.5)
+        time.sleep(3)
+        record["guard_restarted"] = lab.guard_pid() not in ("", guard)
+        record["same_tun_after_guard_kill"] = tun is not None and lab.tun() == tun
+        self.killed(record, lab.pid())
+        for key in ("guard_restarted", "same_tun_after_guard_kill"):
+            if not record[key]:
+                record["result"] = "fail"
+                record["why"].append(f"not met: {key}")
 
     def terminated_lockdown(self, record, kill):
         lab = self.lab
@@ -669,9 +726,15 @@ class Run:
         time.sleep(8)
         # Read from Android: did the running service ask to be restarted?
         record["service_sticky_before_stop"] = lab.sticky()
+        old = lab.tun()
         stopped = time.time()
         self.stop(kill)
-        back = self.wait_connected(80)
+        # Android lists the dead tunnel for a moment. Only a new one counts.
+        while time.time() - stopped < 80 and lab.tun() in (None, old):
+            time.sleep(0.3)
+        back = self.wait_connected(20) if lab.tun() not in (None, old) else None
+        if back is not None:
+            back = round(time.time() - stopped, 1)
         record["tunnel_back_s"] = back
         record["recover_s"] = back
         record["notice_after"] = lab.notice()
@@ -693,6 +756,11 @@ class Run:
         record["service_started"] = "by Android under always-on (after the reboot scenario)" if self.rebooted else \
             "by the user, always-on enabled afterwards"
         self.terminated_lockdown(record, True)
+
+    def process_kill_all_lockdown(self, record):
+        """The VPN process and its guard die in one signal."""
+        record["service_started"] = "by Android under always-on" if self.rebooted else "by the user"
+        self.terminated_lockdown(record, "all")
 
     def process_kill_lockdown_live(self, record):
         """Always-on and blocking are switched on in Android Settings while
@@ -1437,15 +1505,17 @@ SCENARIOS = [
     ("int_blocked_path_change", "interrupt", "plain", "Gave up on a silent gateway, gateway returns, Wi-Fi toggled: heals about 30 s later."),
     ("consent_withdrawal", "lifecycle", "plain", "Forget VPN while connected: the client reports revoked and claims no tunnel."),
     ("force_stop", "lifecycle", "plain", "am force-stop without lockdown: leak recorded, client can report protection stopped."),
-    ("process_kill", "lifecycle", "plain", "SIGKILL without lockdown: leak recorded, client can report protection stopped."),
+    ("process_kill", "lifecycle", "plain", "SIGKILL without lockdown: leak recorded, the guard brings the tunnel back."),
+    ("guard_kill", "lifecycle", "plain", "SIGKILL of the guard alone, then of the VPN process: the tunnel still returns."),
     ("kill_during_handshake", "lifecycle", "plain", "SIGKILL before the first handshake without always-on: needs a product profile."),
     ("reboot_lockdown", "lifecycle", "lockdown", "Reboot with always-on and lockdown: nothing leaves before the tunnel, which returns unaided."),
     ("gateway_down_lockdown", "lifecycle", "lockdown", "Gateway process stopped for 60 s under lockdown: nothing leaves, then recovery."),
     ("force_stop_lockdown", "lifecycle", "lockdown", "am force-stop under lockdown: nothing leaves and the tunnel returns."),
     ("process_kill_lockdown", "lifecycle", "lockdown", "SIGKILL under lockdown: nothing leaves and the tunnel returns."),
+    ("process_kill_all_lockdown", "lifecycle", "lockdown", "SIGKILL of the VPN process and its guard together under lockdown."),
     ("reboot_network_off", "lifecycle", "lockdown", "Reboot in airplane mode under lockdown, network enabled two minutes later."),
     ("process_kill_lockdown_live", "lifecycle", "lockdown", "SIGKILL after always-on was enabled in Settings on a tunnel the user had started."),
-    ("kill_during_handshake_always_on", "lifecycle", "lockdown", "SIGKILL before the first handshake under always-on: Android restarts the lab profile."),
+    ("kill_during_handshake_always_on", "lifecycle", "lockdown", "SIGKILL before the first handshake under always-on: the guard restarts the lab profile."),
     # Last: it replaces the lab gateway and the app's profile.
     ("ipv6_dual_exit", "ipv6", "dual", "Dual-stack lab profile: IPv6 goes only through the tunnel."),
 ]

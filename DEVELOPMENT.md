@@ -216,12 +216,15 @@ The `lifecycle` group:
 | doze | Forced deep Doze on battery. |
 | gateway_suspend | The gateway refuses the session for 30 seconds without lockdown. Traffic is blocked on the held TUN. |
 | consent_withdrawal | Forget VPN in Android Settings. The client must report revoked. The leak that follows is recorded. |
-| force_stop, process_kill | Termination without lockdown. The leak is recorded. The stored wish must let the client report interrupted protection. |
+| force_stop | Termination without lockdown. The leak is recorded. The stored wish must let the client report interrupted protection. |
+| process_kill | SIGKILL without lockdown. The leak until the TUN is back is recorded. The guard process must bring the tunnel back unaided. |
+| guard_kill | The guard process is killed alone and the TUN must stay. Then the VPN process is killed and must still come back. |
 | kill_during_handshake | SIGKILL between TUN creation and the first handshake, without always-on. Only a product profile is restarted then, and the lab cannot install one: it needs a debug entry point for `installProduct`, a lab issuer for the product certificate and JWT, and a lab gateway with a product slot. The row reports BLOCKED with that reason. |
-| kill_during_handshake_always_on | The same kill under always-on with the lab profile. Android restarts the service and the tunnel must come up unaided. |
+| kill_during_handshake_always_on | The same kill under always-on with the lab profile. The guard restarts the service and the tunnel must come up unaided. |
 | reboot_lockdown | Reboot with always-on and lockdown. The tunnel returns without user action. |
 | gateway_down_lockdown | Gateway process stopped for 60 seconds under lockdown. |
 | force_stop_lockdown, process_kill_lockdown | Termination under lockdown after Android itself started the service at boot. No app packet may leave and the tunnel should return. The row records whether the service was sticky (`dumpsys activity services`, `stopIfKilled`). |
+| process_kill_all_lockdown | The VPN process and its guard are killed together under lockdown. Android restarts the guard, which restarts the tunnel. |
 | process_kill_lockdown_live | The same kill after always-on and blocking were switched on in Settings on a tunnel the user had started. |
 | reboot_network_off | Reboot in airplane mode under lockdown, network enabled two minutes later. |
 
@@ -261,6 +264,8 @@ The `interrupt` group injects faults on the gateway or in a fault hop inside the
 | int_flapping | Ten cycles of 3 seconds down and 5 seconds up. |
 | int_retries_exhausted | Connect is tapped while the gateway is silent. Before a first verified session the client allows 24 silent handshakes, about 12 minutes, then shows the gateway as unavailable and holds the TUN. The gateway returns and the network stays as it is. The slow timer must start another round 5 to 6 minutes after giving up. After a verified session the client retries every 30 seconds without end, which the SIGSTOP rows cover. |
 | int_blocked_path_change | The same until the client gives up. Then the gateway returns and Wi-Fi is toggled. A new validated path must start a round within about 30 seconds. |
+
+Android does not restart a killed VpnService by itself, even with `START_STICKY`: the TUN closes with the process, and unbinding the dead service drops it from the restart list. `GuardService` runs in the `:guard` process, watches the VPN process and starts the service again. Disconnect and revocation release it first. A force stop ends both processes and Android restarts neither.
 
 Results are written to `build/lifecycle/run-DATE/`: `results.json`, `summary.txt`, `run.log`, the gateway log and both captures. At the end the captures keep every packet outside the tunnel whole and cut tunnel packets to 64 bytes. The tester's public address is replaced in the results. The summary shows the `app`, `system` and `tail` counts of every row. `results.json` lists the flows of each class and marks the run invalid when this Mac's default route, resolvers or public address changed while it ran. When the host network has working IPv6 the emulator keeps retransmitting the ends of IPv6 connections made before Connect for several minutes, because the guest's resets now go into the TUN. Those are `inbound_tail`.
 

@@ -29,6 +29,8 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
     var notice: String? = null
         private set
     private var noticeLive = false
+    /** The guard process is armed and will start the service after a kill.
+     * Android's own sticky restart is not modelled: it is lost with the TUN. */
     var restartPending = false
         private set
 
@@ -183,6 +185,7 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         advance(if (intent) E.START_REQUESTED else E.PROCESS_RESTARTED)
         notice = Notice.restart(true)
         noticeLive = true
+        restartPending = true
         val action = StartPolicy.admit(intent, provisioned, consent)
         if (action == StartAction.FAIL) {
             if (!StartPolicy.retains(provisioned, consent)) started = false
@@ -197,13 +200,11 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         retry = RetryPolicy()
         // Registration reports the current networks.
         (if (bestMatching) usable.toList().takeLast(1) else usable.toList()).forEach { capabilities(it, true) }
-        val sticky = StartPolicy.sticky(action)
         if (StartPolicy.wishes(action, product, full, StartPolicy.alwaysOn(alwaysOn, intent && system))) started = true
         resumes = if (StartPolicy.unattended(intent, system)) resumes + 1 else 0
         val wait = RetryPolicy.resumeDelay(resumes)
         if (wait == 0L) startWorker() else post(wait, true, "resume delay") { if (watch === made) startWorker() }
         if (product) scheduleProduct(1)
-        restartPending = sticky
     }
 
     private fun release(event: E) {

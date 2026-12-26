@@ -29,7 +29,7 @@ class FortisService : VpnService() {
         fun policy(context: Context): String = Protection.report(protection?.invoke(), !idle,
             context.getSharedPreferences("protection", Context.MODE_PRIVATE).getBoolean("started", false))
 
-        private fun notice(context: Context, text: String, ongoing: Boolean): Notification {
+        internal fun notice(context: Context, text: String, ongoing: Boolean): Notification {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
@@ -109,6 +109,8 @@ class FortisService : VpnService() {
     @Volatile private var generation = 0
     private val handler = Handler(Looper.getMainLooper())
 
+    private val guard by lazy { GuardLink(applicationContext) }
+
     private var stopWatching: (() -> Unit)? = null
     private var transport = TransportGate<Network>()
 
@@ -155,7 +157,11 @@ class FortisService : VpnService() {
         stopWatching = { manager.unregisterNetworkCallback(callback) }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(command: Intent?, flags: Int, startId: Int): Int {
+        // The guard's start stands for the restart Android drops after a kill.
+        // It is a foreground start, so every path below must take the foreground.
+        val guarded = command?.action == GuardService.RESTART
+        val intent = command.takeUnless { guarded }
         val settings = getSharedPreferences("protection", MODE_PRIVATE)
         when (StartPolicy.gate(intent?.action == "disconnect", intent != null, tun != null,
             settings.getBoolean("started", false))) {
@@ -170,16 +176,23 @@ class FortisService : VpnService() {
                 if (StartPolicy.wishes(StartAction.KEEP, false, false, intent?.action == SERVICE_INTERFACE)) {
                     settings.edit().putBoolean("started", true).apply()
                 }
+                if (guarded) runCatching {
+                    startForeground(42, notice(this, Notice.text(connection.state,
+                        protection?.invoke()?.blocksOutside == true) ?: Notice.CONNECTING, true))
+                }
                 return START_STICKY
             }
             null -> Unit
             // A sticky restart has no Intent. Never revive an explicitly stopped
             // profile. Replace whatever the killed process left in the shade.
             else -> {
-                runCatching {
-                    getSystemService(NotificationManager::class.java)
-                        .notify(42, notice(this, Notice.restart(false), false))
+                guard.release()
+                val text = notice(this, Notice.restart(false), false)
+                if (guarded) runCatching {
+                    startForeground(42, text)
+                    stopForeground(STOP_FOREGROUND_DETACH)
                 }
+                runCatching { getSystemService(NotificationManager::class.java).notify(42, text) }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -192,6 +205,8 @@ class FortisService : VpnService() {
         val first = notice(this, Notice.restart(true), true)
         // A restart from the background may be refused the foreground. Keep the tunnel.
         runCatching { startForeground(42, first) }.onFailure { runCatching { manager.notify(42, first) } }
+        // Before the TUN exists, so a kill during the first handshake is covered.
+        guard.arm()
         statusNotice = {
             Notice.text(connection.state, protection?.invoke()?.blocksOutside == true)?.let { text ->
                 runCatching { manager.notify(42, notice(this, text, true)) }
@@ -840,6 +855,8 @@ class FortisService : VpnService() {
     }
 
     private fun releaseTunnel() {
+        // First. Nothing may restart a tunnel that ends on purpose.
+        guard.release()
         generation++
         request = null
         pending?.let { finishSwitch(it, false) }

@@ -39,9 +39,10 @@ internal object StartPolicy {
                provisioned: Boolean, consent: Boolean): StartAction =
         gate(disconnect, intentPresent, tunHeld, started) ?: admit(intentPresent, provisioned, consent)
 
-    /** Every accepted start asks Android to restart a killed service. The
-     * restart then resumes or tells the truth and stops. It never depends on
-     * a system setting read during the start. */
+    /** Every accepted start asks Android to restart a killed service. Android
+     * drops that request when the TUN closes with the process, so
+     * [GuardService] makes the restart. It then resumes or tells the truth
+     * and stops. It never depends on a system setting read during the start. */
     fun sticky(action: StartAction) =
         action == StartAction.START || action == StartAction.RESUME || action == StartAction.KEEP
 

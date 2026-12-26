@@ -191,12 +191,16 @@ class Lab:
         """Whether Android will restart the VPN service after a kill:
         the service's last onStartCommand returned START_STICKY. None
         when there is no service record."""
-        text = self.sh(f"dumpsys activity services {APP}", 20)
+        text = self.sh(f"dumpsys activity services {APP}/.FortisService", 20)
         found = re.search(r"stopIfKilled=(true|false)", text)
         return None if not found else found.group(1) == "false"
 
     def pid(self):
         return self.sh(f"pidof {APP}").strip()
+
+    def guard_pid(self):
+        """The process that restarts the VPN service (GuardService)."""
+        return self.sh(f"pidof {APP}:guard").strip()
 
     # Probe app, separate UID.
     def probe(self, *extras, wait=14):
