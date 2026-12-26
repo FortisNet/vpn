@@ -40,6 +40,19 @@ internal enum class Reach {
 internal class RetryPolicy {
     companion object {
         const val SILENT_LIMIT = 24
+        /** Further silent handshakes allowed by one [round]. */
+        const val ROUND_LIMIT = 4
+        const val ROUND_GAP_MS = 30000L
+        const val SLOW_MS = 300000L
+        const val SLOW_SPREAD_MS = 60000L
+
+        /** While given up on a silent gateway over a stable network. */
+        fun slowDelay(spread: Long = kotlin.random.Random.nextLong(SLOW_SPREAD_MS + 1)) =
+            SLOW_MS + spread.coerceIn(0, SLOW_SPREAD_MS)
+
+        /** A validated network arrived while given up. Never sooner than one
+         * capped backoff after the last attempt, however often the path flaps. */
+        fun roundDelay(sinceLastAttemptMs: Long) = (ROUND_GAP_MS - sinceLastAttemptMs).coerceIn(0, ROUND_GAP_MS)
         /** Wait before the first attempt of a process restarted without an
          * Intent. Repeated restarts must not hammer the gateway. */
         fun resumeDelay(resumes: Int): Long =
@@ -48,16 +61,31 @@ internal class RetryPolicy {
     private var verified = false
     private var attempts = 0
     private var silent = 0
+    /** Gave up on a gateway that never answered. A new path or the slow
+     * timer may begin another [round]. A refusal never sets this. */
+    var healing = false
+        private set
 
-    fun ready() { verified = true; attempts = 0; silent = 0 }
+    fun ready() { verified = true; attempts = 0; silent = 0; healing = false }
+
+    /** One more bounded run of attempts at the capped backoff. */
+    fun round() {
+        check(healing)
+        healing = false
+        silent = SILENT_LIMIT - ROUND_LIMIT
+    }
 
     fun nextDelay(renewal: Boolean = false, failure: Failure = Failure.GATEWAY,
                   writeFailed: Boolean = false, reach: Reach = Reach.ANSWERED): Long? {
+        healing = false
         if (failure.terminal) return null
         if (!verified && failure != Failure.TRANSPORT) {
             // A gateway that answers and refuses is never asked again.
             if (reach == Reach.ANSWERED) return null
-            if (reach == Reach.SILENT && ++silent > SILENT_LIMIT) return null
+            if (reach == Reach.SILENT && ++silent > SILENT_LIMIT) {
+                healing = true
+                return null
+            }
         }
         val attempt = attempts
         attempts = (attempt + 1).coerceAtMost(5)

@@ -23,6 +23,19 @@ class ProtectionTest {
         }
     }
 
+    @Test fun reportInEveryState() {
+        // A held TUN reports the live system setting, whatever is stored.
+        for (level in Protection.values()) for (started in listOf(true, false)) {
+            assertEquals(level.wire, Protection.report(level, engaged = true, started = started))
+        }
+        // After a kill nothing is engaged. A stored wish is an interruption.
+        assertEquals("interrupted", Protection.report(null, engaged = false, started = true))
+        assertEquals("unknown", Protection.report(null, engaged = false, started = false))
+        // Opening before the TUN exists is not an interruption.
+        assertEquals("unknown", Protection.report(null, engaged = true, started = true))
+        assertEquals("unknown", Protection.report(null, engaged = true, started = false))
+    }
+
     @Test fun wireStringsAreStable() {
         assertEquals(listOf("continuous", "blockedOutside", "alwaysOn", "optional", "unknown"),
             Protection.values().map { it.wire })

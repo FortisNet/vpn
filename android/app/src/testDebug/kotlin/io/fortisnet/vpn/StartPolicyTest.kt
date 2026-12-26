@@ -6,8 +6,8 @@ import org.junit.Test
 class StartPolicyTest {
     private fun decide(disconnect: Boolean = false, intent: Boolean = true, tun: Boolean = false,
                        started: Boolean = false, provisioned: Boolean = true, consent: Boolean = true,
-                       product: Boolean = true) =
-        StartPolicy.decide(disconnect, intent, tun, started, provisioned, consent, product)
+                       product: Boolean = true, alwaysOn: Boolean = false) =
+        StartPolicy.decide(disconnect, intent, tun, started, provisioned, consent, product, alwaysOn)
 
     @Test fun userStart() {
         assertEquals(StartAction.START, decide())
@@ -46,6 +46,31 @@ class StartPolicyTest {
         assertFalse(StartPolicy.retains(provisioned = false, consent = false, product = true))
         assertFalse(StartPolicy.retains(provisioned = true, consent = false, product = false))
         assertFalse(StartPolicy.retains(provisioned = true, consent = true, product = false))
+    }
+
+    @Test fun alwaysOnBringsBackAnyProvisionedProfile() {
+        assertEquals(StartAction.RESUME, decide(intent = false, started = true, product = false, alwaysOn = true))
+        assertEquals(StartAction.START, decide(intent = true, product = false, alwaysOn = true))
+        for (product in listOf(true, false)) for (full in listOf(true, false)) {
+            assertTrue(StartPolicy.sticky(StartAction.START, product, full, alwaysOn = true))
+            assertTrue(StartPolicy.sticky(StartAction.RESUME, product, full, alwaysOn = true))
+            assertFalse(StartPolicy.sticky(StartAction.FAIL, product, full, alwaysOn = true))
+        }
+    }
+
+    @Test fun alwaysOnStillObeysRefusalsAndAStoppedProfile() {
+        assertEquals(StartAction.STAY_DOWN, decide(intent = false, started = false, product = false, alwaysOn = true))
+        assertEquals(StartAction.FAIL, decide(intent = true, provisioned = false, alwaysOn = true))
+        assertEquals(StartAction.FAIL, decide(intent = false, started = true, provisioned = false, alwaysOn = true))
+        assertEquals(StartAction.FAIL, decide(intent = true, consent = false, alwaysOn = true))
+        assertTrue(StartPolicy.retains(provisioned = true, consent = false, product = false, alwaysOn = true))
+        assertFalse(StartPolicy.retains(provisioned = false, consent = false, product = false, alwaysOn = true))
+    }
+
+    @Test fun systemStartsCountTowardsTheRestartGuard() {
+        assertTrue(StartPolicy.unattended(intentPresent = false, serviceAction = false))
+        assertTrue(StartPolicy.unattended(intentPresent = true, serviceAction = true))
+        assertFalse(StartPolicy.unattended(intentPresent = true, serviceAction = false))
     }
 
     @Test fun disconnectWinsOverEverything() {

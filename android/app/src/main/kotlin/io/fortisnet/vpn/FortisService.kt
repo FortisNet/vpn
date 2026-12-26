@@ -25,10 +25,32 @@ import kotlin.concurrent.thread
 class FortisService : VpnService() {
     companion object {
         private var statusNotice: ((String) -> Unit)? = null
-        private var protection: (() -> String)? = null
-        fun policy(context: Context): String = protection?.invoke()
-            ?: if (context.getSharedPreferences("protection", Context.MODE_PRIVATE)
-                .getBoolean("started", false)) "interrupted" else "unknown"
+        private var protection: (() -> Protection)? = null
+        fun policy(context: Context): String = Protection.report(protection?.invoke(), !idle,
+            context.getSharedPreferences("protection", Context.MODE_PRIVATE).getBoolean("started", false))
+
+        private fun notice(context: Context, text: String, ongoing: Boolean): Notification {
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE)
+            return Notification.Builder(context, "wire")
+                .setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("FortisNet VPN")
+                .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing)
+                .setContentText(text).setContentIntent(open).build()
+        }
+
+        /** Main thread. A killed process can leave its last notification
+         * behind. Replace or remove it whenever no tunnel is held here. */
+        fun reconcile(context: Context) {
+            if (!idle) return
+            val text = Notice.stale(context.getSharedPreferences("protection", Context.MODE_PRIVATE)
+                .getBoolean("started", false))
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                if (text == null) manager.cancel(42) else manager.notify(42, notice(context, text, false))
+            }
+        }
         var changed: (() -> Unit)? = null
         @Volatile var state = "down"
             private set(value) {
@@ -110,6 +132,7 @@ class FortisService : VpnService() {
                     advance(ConnectionEvent.NETWORK_RETURNED)
                     productRetry?.run()
                 }
+                if (step.arrived) pathArrived()
                 val change = step.debounce ?: return
                 val owner = association
                 handler.postDelayed({
@@ -148,6 +171,7 @@ class FortisService : VpnService() {
             null -> Unit
             // A sticky restart has no Intent. Never revive an explicitly stopped profile.
             else -> {
+                reconcile(this)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -156,29 +180,22 @@ class FortisService : VpnService() {
         // A system start reports opening too, so the client can still disconnect.
         advance(if (intent == null) ConnectionEvent.PROCESS_RESTARTED else ConnectionEvent.START_REQUESTED)
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        fun notice(text: String) = Notification.Builder(this, "wire")
-            .setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("FortisNet VPN")
-            .setOnlyAlertOnce(true).setOngoing(true)
-            .setContentText(text).setContentIntent(open).build()
-        startForeground(42, notice("Connecting…"))
-        statusNotice = { next ->
-            val text = when (next) {
-                "active" -> "Tunnel connected · Open to check protection"
-                "accessRejected", "invalidCredentials" -> "Access needs attention · Traffic paused"
-                "blocked" -> "Gateway unavailable · Traffic paused"
-                "networkRetry", "reconnecting" -> "Reconnecting · Traffic paused"
-                else -> "Checking connection…"
+        // Every start, also after a kill, begins from the real state.
+        startForeground(42, notice(this, Notice.CONNECTING, true))
+        statusNotice = {
+            Notice.text(connection.state, protection?.invoke()?.blocksOutside == true)?.let { text ->
+                runCatching { manager.notify(42, notice(this, text, true)) }
             }
-            runCatching { manager.notify(42, notice(text)) }
         }
         var retain = false
         try {
             val ready = provisioned(this)
             val consent = prepare(this) == null
-            val action = StartPolicy.admit(intent != null, ready, consent, managed.hasProduct())
-            retain = action == StartAction.FAIL && StartPolicy.retains(ready, consent, managed.hasProduct())
+            // After a kill only a sticky restart brings an always-on tunnel back.
+            val alwaysOn = Build.VERSION.SDK_INT >= 29 && isAlwaysOn
+            val action = StartPolicy.admit(intent != null, ready, consent, managed.hasProduct(), alwaysOn)
+            retain = action == StartAction.FAIL &&
+                StartPolicy.retains(ready, consent, managed.hasProduct(), alwaysOn)
             check(action != StartAction.FAIL)
             System.loadLibrary("fortis_client")
             val target = if (managed.hasProduct()) {
@@ -233,16 +250,17 @@ class FortisService : VpnService() {
             val device = checkNotNull(builder.establish())
             tun = device
             check(advance(ConnectionEvent.TUN_ESTABLISHED))
-            val sticky = StartPolicy.sticky(action, managed.hasProduct(), full)
-            // Count restarts that never authenticated. A user start begins again.
-            val resumes = if (action == StartAction.RESUME) settings.getInt("resumes", 0) + 1 else 0
+            val sticky = StartPolicy.sticky(action, managed.hasProduct(), full, alwaysOn)
+            // Count system starts that never authenticated. A user start begins again.
+            val resumes = if (StartPolicy.unattended(intent != null, intent?.action == SERVICE_INTERFACE))
+                settings.getInt("resumes", 0) + 1 else 0
             settings.edit().apply {
                 if (sticky) putBoolean("started", true)
                 if (resumes > 0) putInt("resumes", resumes) else remove("resumes")
             }.commit()
             protection = {
-                if (Build.VERSION.SDK_INT >= 29) Protection.of(Build.VERSION.SDK_INT, isAlwaysOn, isLockdownEnabled).wire
-                else Protection.UNKNOWN.wire
+                if (Build.VERSION.SDK_INT >= 29) Protection.of(Build.VERSION.SDK_INT, isAlwaysOn, isLockdownEnabled)
+                else Protection.UNKNOWN
             }
             if (target.overlap && target.temporary) {
                 val (reader, writer) = ParcelFileDescriptor.createSocketPair()
@@ -267,8 +285,9 @@ class FortisService : VpnService() {
             if (sticky) restartMode = START_STICKY
             return restartMode
         } catch (_: Exception) {
-            if (!retain) settings.edit().remove("started").apply()
+            if (!retain) settings.edit().remove("started").commit()
             finish(ConnectionEvent.STARTUP_FAILED)
+            reconcile(this)
             stopSelf()
         } catch (_: UnsatisfiedLinkError) {
             settings.edit().remove("started").apply()
@@ -723,6 +742,13 @@ class FortisService : VpnService() {
                         if (failure.terminal) getSharedPreferences("protection", MODE_PRIVATE)
                             .edit().remove("started").apply()
                         advance(ConnectionMachine.afterWorker(failure, delay != null))
+                        if (delay == null && policy.healing) awaitPath {
+                            if (session == generation) {
+                                policy.round()
+                                advance(ConnectionEvent.RETRY_SCHEDULED)
+                                startWorker(device, target, policy)
+                            }
+                        }
                         if (delay != null) {
                             transport.schedule({ run -> handler.postDelayed({ run() }, delay) }) {
                                 if (session == generation) startWorker(device, target, policy, if (renewal) emptySet() else tried + target.gateway)
@@ -732,6 +758,36 @@ class FortisService : VpnService() {
                 }
             }
         }
+    }
+
+    // Main thread. Given up on a silent gateway with the TUN held. One
+    // ticket, so a flapping path can neither stack rounds nor shorten waits.
+    private var heal: (() -> Unit)? = null
+    private var healTimer: Runnable? = null
+    private var gaveUpAt = 0L
+
+    private fun armHeal(delay: Long) {
+        healTimer?.let { handler.removeCallbacks(it) }
+        val timer = Runnable {
+            // Offline: the next validated network arms it again.
+            if (!transport.offline) heal?.let { start ->
+                heal = null
+                healTimer = null
+                start()
+            }
+        }
+        healTimer = timer
+        handler.postDelayed(timer, delay)
+    }
+
+    private fun awaitPath(start: () -> Unit) {
+        heal = start
+        gaveUpAt = SystemClock.elapsedRealtime()
+        armHeal(RetryPolicy.slowDelay())
+    }
+
+    private fun pathArrived() {
+        if (heal != null) armHeal(RetryPolicy.roundDelay(SystemClock.elapsedRealtime() - gaveUpAt))
     }
 
     // Main-thread ticket. Only deferred network retries may run on restoration.
@@ -791,6 +847,8 @@ class FortisService : VpnService() {
         runCatching { stopWatching?.invoke() }
         stopWatching = null
         productRetry = null
+        heal = null
+        healTimer = null
         handler.removeCallbacksAndMessages(null)
         synchronized(channels) {
             channels.forEach { runCatching { Os.shutdown(it.fileDescriptor, OsConstants.SHUT_RDWR) } }

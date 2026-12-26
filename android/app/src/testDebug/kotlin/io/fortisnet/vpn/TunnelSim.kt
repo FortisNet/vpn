@@ -23,6 +23,12 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         private set
     var consent = true
     var provisioned = true
+    var alwaysOn = false
+    var lockdown = false
+    /** The notification shade. It outlives a killed process. */
+    var notice: String? = null
+        private set
+    private var noticeLive = false
     var restartPending = false
         private set
 
@@ -61,7 +67,10 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
     private var order = 0L
     private var generation = 0
     private var watch: NetworkWatch<String>? = null
-    private var policy = RetryPolicy()
+    private var retry = RetryPolicy()
+    private var heal: (() -> Unit)? = null
+    private var healTicket = 0
+    private var gaveUpAt = 0L
     private var worker = -1
     private var candidate = false
     private var queued = false
@@ -82,8 +91,24 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
 
     private fun advance(event: E) {
         val step = ConnectionMachine.step(connection, event)
-        if (step.accepted) connection = step.next
+        if (!step.accepted) return
+        connection = step.next
+        if (step.report && noticeLive) {
+            Notice.text(state, tun && Protection.of(sdk, alwaysOn, lockdown).blocksOutside)?.let { notice = it }
+        }
     }
+
+    private fun reconcile() {
+        if (state.idle) notice = Notice.stale(started)
+    }
+
+    /** The process starts because the user opens the client. */
+    fun openApp() {
+        reconcile()
+        observe("open app")
+    }
+
+    val policy get() = Protection.report(Protection.of(sdk, alwaysOn, lockdown).takeIf { tun }, !state.idle, started)
 
     private fun observe(label: String) {
         trace.add(Entry(now, label, state, tun))
@@ -119,25 +144,25 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
             else {
                 consent = true
                 advance(E.START_REQUESTED)
-                startCommand(intent = true)
+                startCommand(intent = true, system = false)
             }
         }
         observe("connect")
     }
 
     fun disconnect() {
-        if (!state.idle) startCommand(intent = true, disconnect = true)
+        if (!state.idle) startCommand(intent = true, system = false, disconnect = true)
         else advance(E.DISCONNECT_REQUESTED)
         observe("disconnect")
     }
 
     /** The system starts the service: always-on with an Intent, or a sticky restart without one. */
     fun systemStart(intent: Boolean) {
-        startCommand(intent)
+        startCommand(intent, system = true)
         observe(if (intent) "always-on start" else "sticky restart")
     }
 
-    private fun startCommand(intent: Boolean, disconnect: Boolean = false) {
+    private fun startCommand(intent: Boolean, system: Boolean, disconnect: Boolean = false) {
         when (StartPolicy.gate(disconnect, intent, tun, started)) {
             StartAction.DISCONNECT -> {
                 started = false
@@ -148,26 +173,30 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
             null -> Unit
             else -> {
                 restartPending = false
+                reconcile()
                 return
             }
         }
         advance(if (intent) E.START_REQUESTED else E.PROCESS_RESTARTED)
-        val action = StartPolicy.admit(intent, provisioned, consent, product)
+        notice = Notice.CONNECTING
+        noticeLive = true
+        val action = StartPolicy.admit(intent, provisioned, consent, product, alwaysOn)
         if (action == StartAction.FAIL) {
-            if (!StartPolicy.retains(provisioned, consent, product)) started = false
+            if (!StartPolicy.retains(provisioned, consent, product, alwaysOn)) started = false
             release(E.STARTUP_FAILED)
+            reconcile()
             return
         }
         val made = NetworkWatch<String>(bestMatching)
         watch = made
         tun = true
         advance(E.TUN_ESTABLISHED)
-        policy = RetryPolicy()
+        retry = RetryPolicy()
         // Registration reports the current networks.
         (if (bestMatching) usable.toList().takeLast(1) else usable.toList()).forEach { capabilities(it, true) }
-        val sticky = StartPolicy.sticky(action, product, full)
+        val sticky = StartPolicy.sticky(action, product, full, alwaysOn)
         if (sticky) started = true
-        resumes = if (action == StartAction.RESUME) resumes + 1 else 0
+        resumes = if (StartPolicy.unattended(intent, system)) resumes + 1 else 0
         val wait = RetryPolicy.resumeDelay(resumes)
         if (wait == 0L) startWorker() else post(wait, true, "resume delay") { if (watch === made) startWorker() }
         if (product) scheduleProduct(1)
@@ -179,6 +208,9 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         generation++
         timers.removeIf { it.handler }
         productRetry = null
+        heal = null
+        noticeLive = false
+        notice = null
         watch?.gate?.close()
         worker = -1
         candidate = false
@@ -209,6 +241,8 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         generation++
         watch = null
         productRetry = null
+        heal = null
+        noticeLive = false
         worker = -1
         candidate = false
         queued = false
@@ -262,6 +296,7 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
             advance(E.NETWORK_RETURNED)
             productRetry?.invoke()
         }
+        if (step.arrived && heal != null) armHeal(RetryPolicy.roundDelay(now - gaveUpAt))
         val change = step.debounce ?: return
         val owner = association
         post(NetworkWatch.DEBOUNCE_MS, true, "debounce") {
@@ -330,7 +365,7 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
 
     private fun publish(session: Int) {
         if (session != generation) return
-        policy.ready()
+        retry.ready()
         if (!since) {
             since = true
             resumes = 0
@@ -357,13 +392,35 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         worker = -1
         candidate = false
         queued = false
-        val delay = policy.nextDelay(renewal, failure,
+        val delay = retry.nextDelay(renewal, failure,
             reach = Reach.of(checkNotNull(watch).gate.online, answered, elapsed))
         if (failure.terminal) started = false
         advance(ConnectionMachine.afterWorker(failure, delay != null))
+        if (delay == null && retry.healing) {
+            heal = {
+                if (session == generation) {
+                    retry.round()
+                    advance(E.RETRY_SCHEDULED)
+                    startWorker()
+                }
+            }
+            gaveUpAt = now
+            armHeal(RetryPolicy.slowDelay(0))
+        }
         if (delay == null) return
         checkNotNull(watch).gate.schedule({ run -> post(delay, true, "retry deadline") { run() } }) {
             if (session == generation) startWorker()
+        }
+    }
+
+    // One ticket. A newer timer replaces the older one.
+    private fun armHeal(delay: Long) {
+        val ticket = ++healTicket
+        post(delay, true, "heal") {
+            if (ticket == healTicket && !checkNotNull(watch).offline) heal?.let { start ->
+                heal = null
+                start()
+            }
         }
     }
 

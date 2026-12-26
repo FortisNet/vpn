@@ -287,10 +287,291 @@ class LifecycleScenarioTest {
         assertEquals(S.RECONNECTING, sim.state)
         assertEquals(listOf(7000L, 8000L, 10000L, 14000L, 22000L, 36000L),
             sim.attemptTimes.zipWithNext { a, b -> b - a }.take(6))
-        sim.advanceTime(3600_000)
+        sim.advanceTime(640000)
         assertEquals(S.BLOCKED, sim.state)
         assertEquals(RetryPolicy.SILENT_LIMIT + 1, sim.attempts)
         assertTrue(sim.tun)
+    }
+
+    private fun blockedOnSilentGateway() = TunnelSim().apply {
+        gatewayUp = false
+        up("wifi")
+        connect()
+        advanceTime(760000)
+        assertEquals(S.BLOCKED, state)
+        assertEquals(25, attempts)
+    }
+
+    @Test fun blockedOnSilentGatewayHealsOnStableNetwork() {
+        val sim = blockedOnSilentGateway()
+        sim.gateway(true)
+        sim.advanceTime(290000)
+        assertEquals(S.BLOCKED, sim.state)
+        assertEquals(25, sim.attempts)
+        sim.advanceTime(2000)
+        assertEquals(S.ACTIVE, sim.state)
+        assertEquals(26, sim.attempts)
+        assertTrue(sim.trace.drop(2).all { it.tun })
+    }
+
+    @Test fun slowRoundsStayBoundedWhileTheGatewayStaysSilent() {
+        val sim = blockedOnSilentGateway()
+        sim.advanceTime(3600_000)
+        assertTrue(sim.tun)
+        // One round of five attempts about every eight minutes.
+        assertTrue(sim.attempts - 25 in 30..45)
+        assertTrue(sim.attemptTimes.zipWithNext { a, b -> b - a }.drop(5).all { it >= 36000L })
+        sim.gateway(true)
+        sim.advanceTime(480000)
+        assertEquals(S.ACTIVE, sim.state)
+    }
+
+    @Test fun blockedThenWifiToggledStartsOneRound() {
+        val sim = blockedOnSilentGateway()
+        sim.advanceTime(40000)
+        sim.gateway(true)
+        sim.down("wifi")
+        sim.up("wifi")
+        sim.advanceTime(0)
+        assertEquals(26, sim.attempts)
+        assertEquals(S.RECONNECTING, sim.state)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+    }
+
+    @Test fun blockedThenCellularTakesOverStartsOneRound() {
+        val sim = blockedOnSilentGateway()
+        sim.advanceTime(40000)
+        sim.gateway(true)
+        sim.up("cell")
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+        assertEquals(26, sim.attempts)
+    }
+
+    @Test fun flappingWhileBlockedNeitherStacksRoundsNorShortensTheWait() {
+        val sim = blockedOnSilentGateway()
+        // Given up nine seconds ago. Nothing may start within thirty.
+        repeat(20) {
+            sim.down("wifi")
+            sim.up(if (it % 2 == 0) "cell" else "wifi")
+            sim.down("cell")
+            sim.up("wifi")
+            sim.advanceTime(1000)
+        }
+        assertEquals(25, sim.attempts)
+        sim.advanceTime(2000)
+        assertEquals(26, sim.attempts)
+        repeat(20) {
+            sim.up("cell")
+            sim.down("cell")
+            sim.advanceTime(100)
+        }
+        assertEquals(26, sim.attempts)
+        sim.advanceTime(30000)
+        assertTrue(sim.attempts <= 28)
+        assertTrue(sim.tun)
+    }
+
+    @Test fun blockedThenTerminalRefusalStaysBlocked() {
+        val sim = blockedOnSilentGateway()
+        sim.advanceTime(40000)
+        sim.admission = Failure.ACCESS
+        sim.down("wifi")
+        sim.up("wifi")
+        sim.advanceTime(0)
+        assertEquals(S.ACCESS_REJECTED, sim.state)
+        assertFalse(sim.started)
+        assertEquals(26, sim.attempts)
+        sim.admission = null
+        repeat(5) {
+            sim.down("wifi")
+            sim.up("wifi")
+            sim.advanceTime(400000)
+        }
+        assertEquals(S.ACCESS_REJECTED, sim.state)
+        assertEquals(26, sim.attempts)
+        assertTrue(sim.tun)
+    }
+
+    @Test fun refusedGatewayNeverHealsOnPathChangeOrTime() {
+        val sim = TunnelSim()
+        sim.gatewayRefuses = true
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(1000)
+        sim.gatewayRefuses = false
+        repeat(5) {
+            sim.down("wifi")
+            sim.up("cell")
+            sim.up("wifi")
+            sim.advanceTime(400000)
+        }
+        assertEquals(S.BLOCKED, sim.state)
+        assertEquals(1, sim.attempts)
+        assertTrue(sim.tun)
+    }
+
+    @Test fun alwaysOnBringsALabProfileBackAfterAKill() {
+        val sim = TunnelSim(product = false, full = false)
+        sim.alwaysOn = true
+        sim.lockdown = true
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+        assertTrue(sim.restartPending && sim.started)
+        assertEquals("continuous", sim.policy)
+        sim.kill()
+        assertEquals("interrupted", sim.policy)
+        sim.systemStart(intent = false)
+        assertEquals(S.OPENING, sim.state)
+        assertTrue(sim.tun)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+    }
+
+    @Test fun withoutAlwaysOnALabProfileIsNotRestarted() {
+        val sim = TunnelSim(product = false, full = false)
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+        assertFalse(sim.restartPending || sim.started)
+        sim.kill()
+        assertEquals("unknown", sim.policy)
+    }
+
+    @Test fun alwaysOnStartWithoutAProfileFailsFast() {
+        val sim = TunnelSim(product = false)
+        sim.alwaysOn = true
+        sim.lockdown = true
+        sim.provisioned = false
+        sim.started = true
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        assertEquals(S.FAILED, sim.state)
+        assertFalse(sim.tun || sim.started || sim.restartPending)
+        assertNull(sim.notice)
+        sim.advanceTime(3600_000)
+        assertEquals(0, sim.attempts)
+        assertEquals(S.FAILED, sim.state)
+    }
+
+    @Test fun alwaysOnRefusedAccessDoesNotLoopAcrossKills() {
+        val sim = TunnelSim(product = false, full = false)
+        sim.alwaysOn = true
+        sim.admission = Failure.ACCESS
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        sim.advanceTime(0)
+        assertEquals(S.ACCESS_REJECTED, sim.state)
+        assertFalse(sim.started)
+        sim.kill()
+        sim.systemStart(intent = false)
+        assertEquals(S.DOWN, sim.state)
+        assertEquals(1, sim.attempts)
+    }
+
+    @Test fun alwaysOnSystemStartsAreGuardedAgainstARestartLoop() {
+        val sim = TunnelSim(product = false, full = false)
+        sim.alwaysOn = true
+        sim.gatewayUp = false
+        sim.up("wifi")
+        repeat(8) {
+            sim.systemStart(intent = true)
+            sim.advanceTime(400)
+            sim.kill()
+        }
+        // Only the first start attempts at once. Later ones wait with the route held.
+        assertEquals(1, sim.attempts)
+    }
+
+    @Test fun noticeFollowsTheRealStateAcrossKillAndRestart() {
+        val sim = TunnelSim()
+        assertNull(sim.notice)
+        sim.up("wifi")
+        sim.connect()
+        assertEquals("Connecting…", sim.notice)
+        sim.advanceTime(300)
+        assertEquals("Tunnel connected · Open to check protection", sim.notice)
+        // The platform keeps the last text while the process is gone.
+        sim.kill()
+        assertEquals("Tunnel connected · Open to check protection", sim.notice)
+        sim.gatewayUp = false
+        sim.systemStart(intent = false)
+        assertEquals("Connecting…", sim.notice)
+        sim.advanceTime(6000)
+        assertEquals("Reconnecting · Traffic paused", sim.notice)
+        sim.gateway(true)
+        sim.advanceTime(1300)
+        assertEquals("Tunnel connected · Open to check protection", sim.notice)
+        sim.disconnect()
+        assertNull(sim.notice)
+    }
+
+    @Test fun leftoverNoticeOfAProfileThatWillNotResumeIsCleared() {
+        val sim = TunnelSim(product = false, full = false)
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(300)
+        sim.kill()
+        assertNotNull(sim.notice)
+        sim.openApp()
+        assertNull(sim.notice)
+    }
+
+    @Test fun leftoverNoticeBecomesInterruptedWhenResumeCannotRun() {
+        val sim = TunnelSim()
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(300)
+        sim.kill()
+        sim.consent = false
+        sim.systemStart(intent = false)
+        assertEquals(S.FAILED, sim.state)
+        assertEquals("Protection interrupted · Open to reconnect", sim.notice)
+        assertEquals("interrupted", sim.policy)
+        sim.kill()
+        sim.openApp()
+        assertEquals("Protection interrupted · Open to reconnect", sim.notice)
+    }
+
+    @Test fun lockdownIsNamedOnlyOnceAuthenticated() {
+        val sim = TunnelSim()
+        sim.alwaysOn = true
+        sim.lockdown = true
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        assertEquals("Connecting…", sim.notice)
+        assertEquals("continuous", sim.policy)
+        sim.advanceTime(300)
+        assertEquals("Tunnel connected · Other traffic blocked", sim.notice)
+        sim.down("wifi")
+        sim.advanceTime(5000)
+        assertEquals("Reconnecting · Traffic paused", sim.notice)
+    }
+
+    @Test fun protectionPolicyInEveryState() {
+        val sim = TunnelSim()
+        assertEquals("unknown", sim.policy)
+        sim.up("wifi")
+        sim.connect()
+        assertEquals("optional", sim.policy)
+        sim.advanceTime(300)
+        assertEquals("optional", sim.policy)
+        sim.down("wifi")
+        sim.advanceTime(5000)
+        assertEquals("optional", sim.policy)
+        sim.kill()
+        assertEquals("interrupted", sim.policy)
+        sim.systemStart(intent = false)
+        assertEquals("optional", sim.policy)
+        sim.revoke()
+        assertEquals("unknown", sim.policy)
+        sim.connect()
+        sim.disconnect()
+        assertEquals("unknown", sim.policy)
     }
 
     @Test fun bootWithNetworkButGatewayDownForFiveMinutes() {
@@ -658,6 +939,8 @@ class LifecycleScenarioTest {
                     product = random.nextInt(4) != 0, full = random.nextInt(4) != 0,
                     overlap = random.nextBoolean())
                 sim.credentialsNeedNetwork = random.nextBoolean()
+                sim.alwaysOn = random.nextInt(3) == 0
+                sim.gatewayRefuses = random.nextInt(8) == 0
                 repeat(40) {
                     when (random.nextInt(16)) {
                         0, 1 -> sim.up(networks[random.nextInt(4)])
@@ -677,8 +960,14 @@ class LifecycleScenarioTest {
                         12 -> sim.issuer = listOf({ TunnelSim.Issue.Renewed(3600) }, { TunnelSim.Issue.Unavailable },
                             { TunnelSim.Issue.Rejected })[random.nextInt(3)]
                         13 -> if (random.nextInt(8) == 0) sim.destroy() else sim.systemStart(intent = random.nextBoolean())
-                        else -> sim.advanceTime(listOf(50L, 349L, 350L, 1000L, 5000L, 60000L)[random.nextInt(6)])
+                        14 -> sim.openApp()
+                        else -> sim.advanceTime(listOf(50L, 349L, 350L, 1000L, 5000L, 60000L, 900000L)[random.nextInt(7)])
                     }
+                    // Never "connected" in the shade of a live process without an authenticated tunnel.
+                    if (sim.notice?.contains("connected") == true && sim.restartPending.not() && sim.tun) {
+                        assertEquals(S.ACTIVE, sim.state)
+                    }
+                    if (sim.tun && sim.notice?.contains("connected") == true) assertEquals(S.ACTIVE, sim.state)
                 }
                 for (entry in sim.trace) {
                     if (entry.state == S.ACTIVE) assertTrue(entry.tun)

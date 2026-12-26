@@ -13,8 +13,9 @@ internal class NetworkWatch<T : Any>(private val bestMatching: Boolean,
     }
 
     /** [restored] released a held retry. Run a parked renewal too.
-     * [debounce] is a ticket for [settled] after [DEBOUNCE_MS]. */
-    data class Change(val restored: Boolean, val debounce: Long?)
+     * [debounce] is a ticket for [settled] after [DEBOUNCE_MS].
+     * [arrived] reports a validated path that was not in use before. */
+    data class Change(val restored: Boolean, val debounce: Long?, val arrived: Boolean = false)
 
     var preferred: T? = null
         private set
@@ -25,13 +26,14 @@ internal class NetworkWatch<T : Any>(private val bestMatching: Boolean,
     fun capabilities(network: T, usable: Boolean, active: Boolean): Change {
         if (bestMatching) preferred = network.takeIf { usable }
         val restored = gate.offline && usable
+        val arrived = usable && !gate.online
         gate.update(network, usable)
-        if (!bestMatching || !usable || network == prior) return Change(restored, null)
+        if (!bestMatching || !usable || network == prior) return Change(restored, null, arrived)
         val changed = prior != null
         prior?.let { gate.update(it, false) }
         prior = network
         val change = ++revision
-        return Change(restored, change.takeIf { changed && active })
+        return Change(restored, change.takeIf { changed && active }, true)
     }
 
     fun lost(network: T) {

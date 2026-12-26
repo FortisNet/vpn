@@ -75,6 +75,7 @@ class MainActivity : FlutterFragmentActivity() {
             else result.notImplemented()
         }
         Provisioning.initialize(applicationContext)
+        FortisService.reconcile(applicationContext)
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "fortiswire/android")
         statusCallback = { channel.invokeMethod("statusChanged", null) }
         FortisService.changed = statusCallback

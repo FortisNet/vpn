@@ -17,9 +17,9 @@ class NetworkWatchTest {
     }
 
     @Test fun firstNetworkNeverReadmits() {
-        assertEquals(NetworkWatch.Change(false, null), watch.capabilities("wifi", true, active = true))
+        assertEquals(NetworkWatch.Change(false, null, true), watch.capabilities("wifi", true, active = true))
         assertEquals("wifi", watch.preferred)
-        assertEquals(NetworkWatch.Change(false, null), watch.capabilities("wifi", true, active = true))
+        assertEquals(NetworkWatch.Change(false, null, false), watch.capabilities("wifi", true, active = true))
     }
 
     @Test fun changedPathReadmitsOnceSettled() {
@@ -72,7 +72,21 @@ class NetworkWatchTest {
         assertEquals(NetworkWatch.Change(false, null), watch.capabilities("cell", false, active = true))
         assertNull(watch.preferred)
         assertTrue(watch.offline)
-        assertEquals(NetworkWatch.Change(true, null), watch.capabilities("cell", true, active = true))
+        assertEquals(NetworkWatch.Change(true, null, true), watch.capabilities("cell", true, active = true))
+    }
+
+    @Test fun arrivalIsAValidatedPathThatWasNotInUse() {
+        assertTrue(watch.capabilities("wifi", true, active = false).arrived)
+        assertFalse(watch.capabilities("wifi", true, active = false).arrived)
+        assertFalse(watch.capabilities("wifi", false, active = false).arrived)
+        assertTrue(watch.capabilities("wifi", true, active = false).arrived)
+        assertTrue(watch.capabilities("cell", true, active = false).arrived)
+        val old = NetworkWatch<String>(bestMatching = false)
+        assertTrue(old.capabilities("wifi", true, active = false).arrived)
+        assertFalse(old.capabilities("cell", true, active = false).arrived)
+        old.lost("wifi")
+        old.lost("cell")
+        assertTrue(old.capabilities("cell", true, active = false).arrived)
     }
 
     @Test fun sameHandleReturningDoesNotReadmit() {
