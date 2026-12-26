@@ -88,6 +88,17 @@ class ConnectionMachineTest {
         assertEquals(E.RETRY_EXHAUSTED, ConnectionMachine.afterWorker(Failure.GATEWAY, false))
     }
 
+    @Test fun controlRequestsLeaveOutsideOnlyWithoutASession() {
+        for (state in S.values()) {
+            // Never outside unless the caller asked for the underlying network.
+            assertFalse(ControlPath.underlying(false, state.wire, admission = true))
+            // Renewal and directory lookups ride an active session.
+            assertEquals(state != S.ACTIVE, ControlPath.underlying(true, state.wire, admission = false))
+            // Admission for a new path may always leave.
+            assertTrue(ControlPath.underlying(true, state.wire, admission = true))
+        }
+    }
+
     @Test fun consentWithdrawalIsDistinctFromDisconnect() {
         for (now in all) {
             assertEquals(Connection(S.REVOKED, false), run(E.REVOKED, from = now))

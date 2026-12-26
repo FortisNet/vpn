@@ -31,6 +31,11 @@ class NoticeTest {
         assertEquals(Notice.text(S.BLOCKED, true), Notice.text(S.BLOCKED, false))
     }
 
+    @Test fun aRestartedServiceNeverClaimsAConnection() {
+        assertEquals("Connecting…", Notice.restart(resuming = true))
+        assertEquals("Protection interrupted · Open to reconnect", Notice.restart(resuming = false))
+    }
+
     @Test fun aLeftoverNoticeIsReplacedOrRemoved() {
         assertEquals("Protection interrupted · Open to reconnect", Notice.stale(started = true))
         assertNull(Notice.stale(started = false))

@@ -5,78 +5,44 @@ import org.junit.Test
 
 class StartPolicyTest {
     private fun decide(disconnect: Boolean = false, intent: Boolean = true, tun: Boolean = false,
-                       started: Boolean = false, provisioned: Boolean = true, consent: Boolean = true,
-                       product: Boolean = true, alwaysOn: Boolean = false) =
-        StartPolicy.decide(disconnect, intent, tun, started, provisioned, consent, product, alwaysOn)
+                       started: Boolean = false, provisioned: Boolean = true, consent: Boolean = true) =
+        StartPolicy.decide(disconnect, intent, tun, started, provisioned, consent)
 
     @Test fun userStart() {
         assertEquals(StartAction.START, decide())
-        assertEquals(StartAction.START, decide(product = false))
     }
 
-    @Test fun restartAfterKillResumesAStartedProduct() {
+    @Test fun restartAfterKillResumesWhateverWasWished() {
         assertEquals(StartAction.RESUME, decide(intent = false, started = true))
     }
 
     @Test fun restartNeverRevivesAStoppedProfile() {
         assertEquals(StartAction.STAY_DOWN, decide(intent = false, started = false))
-    }
-
-    // The flag is written with the TUN for every sticky start, so a process
-    // killed during the first handshake resumes through the normal checks.
-    @Test fun restartBeforeFirstAuthenticationResumes() {
-        assertTrue(StartPolicy.sticky(StartAction.START, product = true, full = true))
-        assertEquals(StartAction.RESUME, decide(intent = false, started = true, product = true))
-        assertEquals(StartAction.FAIL, decide(intent = false, started = true, consent = false))
-    }
-
-    @Test fun restartOfAProfileWithoutProductFails() {
-        assertEquals(StartAction.FAIL, decide(intent = false, started = true, product = false))
+        // Whatever else holds, a cleared wish stays down.
+        for (provisioned in listOf(true, false)) for (consent in listOf(true, false)) {
+            assertEquals(StartAction.STAY_DOWN, decide(intent = false, started = false,
+                provisioned = provisioned, consent = consent))
+        }
     }
 
     @Test fun noStartWithoutConsentOrProfile() {
-        for (intent in listOf(true, false)) for (product in listOf(true, false)) {
-            assertEquals(StartAction.FAIL, decide(intent = intent, started = true, consent = false, product = product))
-            assertEquals(StartAction.FAIL, decide(intent = intent, started = true, provisioned = false, product = product))
+        for (intent in listOf(true, false)) {
+            assertEquals(StartAction.FAIL, decide(intent = intent, started = true, consent = false))
+            assertEquals(StartAction.FAIL, decide(intent = intent, started = true, provisioned = false))
         }
     }
 
     @Test fun onlyMissingConsentKeepsTheStoredWish() {
-        assertTrue(StartPolicy.retains(provisioned = true, consent = false, product = true))
-        assertFalse(StartPolicy.retains(provisioned = false, consent = false, product = true))
-        assertFalse(StartPolicy.retains(provisioned = true, consent = false, product = false))
-        assertFalse(StartPolicy.retains(provisioned = true, consent = true, product = false))
-    }
-
-    @Test fun alwaysOnBringsBackAnyProvisionedProfile() {
-        assertEquals(StartAction.RESUME, decide(intent = false, started = true, product = false, alwaysOn = true))
-        assertEquals(StartAction.START, decide(intent = true, product = false, alwaysOn = true))
-        for (product in listOf(true, false)) for (full in listOf(true, false)) {
-            assertTrue(StartPolicy.sticky(StartAction.START, product, full, alwaysOn = true))
-            assertTrue(StartPolicy.sticky(StartAction.RESUME, product, full, alwaysOn = true))
-            assertFalse(StartPolicy.sticky(StartAction.FAIL, product, full, alwaysOn = true))
-        }
-    }
-
-    @Test fun alwaysOnStillObeysRefusalsAndAStoppedProfile() {
-        assertEquals(StartAction.STAY_DOWN, decide(intent = false, started = false, product = false, alwaysOn = true))
-        assertEquals(StartAction.FAIL, decide(intent = true, provisioned = false, alwaysOn = true))
-        assertEquals(StartAction.FAIL, decide(intent = false, started = true, provisioned = false, alwaysOn = true))
-        assertEquals(StartAction.FAIL, decide(intent = true, consent = false, alwaysOn = true))
-        assertTrue(StartPolicy.retains(provisioned = true, consent = false, product = false, alwaysOn = true))
-        assertFalse(StartPolicy.retains(provisioned = false, consent = false, product = false, alwaysOn = true))
-    }
-
-    @Test fun systemStartsCountTowardsTheRestartGuard() {
-        assertTrue(StartPolicy.unattended(intentPresent = false, serviceAction = false))
-        assertTrue(StartPolicy.unattended(intentPresent = true, serviceAction = true))
-        assertFalse(StartPolicy.unattended(intentPresent = true, serviceAction = false))
+        assertTrue(StartPolicy.retains(provisioned = true, consent = false))
+        assertFalse(StartPolicy.retains(provisioned = false, consent = false))
+        assertFalse(StartPolicy.retains(provisioned = true, consent = true))
     }
 
     @Test fun disconnectWinsOverEverything() {
         for (tun in listOf(true, false)) for (started in listOf(true, false)) for (consent in listOf(true, false)) {
             assertEquals(StartAction.DISCONNECT, decide(disconnect = true, tun = tun, started = started, consent = consent))
         }
+        assertFalse(StartPolicy.sticky(StartAction.DISCONNECT))
     }
 
     @Test fun aHeldTunIsNeverReplaced() {
@@ -85,10 +51,34 @@ class StartPolicyTest {
         }
     }
 
-    @Test fun onlyDeviceWideProductTunnelsAreSticky() {
-        for (action in StartAction.values()) for (product in listOf(true, false)) for (full in listOf(true, false)) {
-            val expected = (action == StartAction.START || action == StartAction.RESUME) && product && full
-            assertEquals(expected, StartPolicy.sticky(action, product, full))
+    @Test fun everyAcceptedStartIsStickyAndNothingElse() {
+        assertEquals(listOf(StartAction.KEEP, StartAction.START, StartAction.RESUME),
+            StartAction.values().filter { StartPolicy.sticky(it) })
+    }
+
+    @Test fun theWishIsStoredForDeviceWideProductsAndAlwaysOn() {
+        for (action in listOf(StartAction.START, StartAction.RESUME)) {
+            for (product in listOf(true, false)) for (full in listOf(true, false)) for (alwaysOn in listOf(true, false)) {
+                assertEquals((product && full) || alwaysOn, StartPolicy.wishes(action, product, full, alwaysOn))
+            }
         }
+        // A system start that finds the tunnel held is always-on asking for it.
+        assertTrue(StartPolicy.wishes(StartAction.KEEP, product = false, full = false, alwaysOn = true))
+        assertFalse(StartPolicy.wishes(StartAction.KEEP, product = true, full = true, alwaysOn = false))
+        for (action in listOf(StartAction.DISCONNECT, StartAction.STAY_DOWN, StartAction.FAIL)) {
+            assertFalse(StartPolicy.wishes(action, product = true, full = true, alwaysOn = true))
+        }
+    }
+
+    @Test fun theSystemsOwnStartProvesAlwaysOn() {
+        assertTrue(StartPolicy.alwaysOn(reported = false, serviceAction = true))
+        assertTrue(StartPolicy.alwaysOn(reported = true, serviceAction = false))
+        assertFalse(StartPolicy.alwaysOn(reported = false, serviceAction = false))
+    }
+
+    @Test fun systemStartsCountTowardsTheRestartGuard() {
+        assertTrue(StartPolicy.unattended(intentPresent = false, serviceAction = false))
+        assertTrue(StartPolicy.unattended(intentPresent = true, serviceAction = true))
+        assertFalse(StartPolicy.unattended(intentPresent = true, serviceAction = false))
     }
 }

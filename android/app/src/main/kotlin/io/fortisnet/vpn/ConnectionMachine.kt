@@ -30,6 +30,14 @@ internal enum class ConnectionEvent {
         this == DESTROYED || this == STARTUP_FAILED
 }
 
+/** Account and directory requests leave outside the tunnel only while no
+ * session can carry them. Admission for a new path is always allowed out,
+ * because the session it replaces may already be dead. */
+internal object ControlPath {
+    fun underlying(requested: Boolean, state: String, admission: Boolean) =
+        requested && (admission || state != ConnectionState.ACTIVE.wire)
+}
+
 internal data class Connection(val state: ConnectionState = ConnectionState.DOWN, val tunHeld: Boolean = false)
 
 /** [release] asks the service to close the TUN and its workers.

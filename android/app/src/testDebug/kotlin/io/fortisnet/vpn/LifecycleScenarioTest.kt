@@ -431,15 +431,88 @@ class LifecycleScenarioTest {
         assertEquals(S.ACTIVE, sim.state)
     }
 
-    @Test fun withoutAlwaysOnALabProfileIsNotRestarted() {
+    @Test fun killWithoutAWishTellsTheTruthAndStops() {
         val sim = TunnelSim(product = false, full = false)
         sim.up("wifi")
         sim.connect()
         sim.advanceTime(300)
         assertEquals(S.ACTIVE, sim.state)
-        assertFalse(sim.restartPending || sim.started)
+        // Every accepted start is restarted, so the notice can be corrected.
+        assertTrue(sim.restartPending)
+        assertFalse(sim.started)
         sim.kill()
         assertEquals("unknown", sim.policy)
+        assertEquals("Tunnel connected · Open to check protection", sim.notice)
+        val attempts = sim.attempts
+        sim.systemStart(intent = false)
+        assertEquals(S.DOWN, sim.state)
+        assertFalse(sim.tun || sim.restartPending)
+        assertEquals("Protection interrupted · Open to reconnect", sim.notice)
+        sim.advanceTime(3600_000)
+        assertEquals(attempts, sim.attempts)
+    }
+
+    @Test fun killUnderAlwaysOnResumesAProductProfile() {
+        val sim = TunnelSim()
+        sim.alwaysOn = true
+        sim.lockdown = true
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        sim.advanceTime(300)
+        sim.kill()
+        sim.systemStart(intent = false)
+        assertEquals("Connecting…", sim.notice)
+        assertTrue(sim.tun)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+        assertEquals("Tunnel connected · Other traffic blocked", sim.notice)
+    }
+
+    @Test fun theSystemsStartAloneStoresTheWish() {
+        // The service reads always-on as off, yet the system itself started it.
+        val sim = TunnelSim(product = false, full = false)
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        sim.advanceTime(300)
+        assertTrue(sim.started && sim.restartPending)
+        sim.kill()
+        sim.systemStart(intent = false)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+    }
+
+    @Test fun aSystemStartOverAHeldTunnelStoresTheWish() {
+        val sim = TunnelSim(product = false, full = false)
+        sim.up("wifi")
+        sim.connect()
+        sim.advanceTime(300)
+        assertFalse(sim.started)
+        val association = sim.association
+        sim.systemStart(intent = true)
+        assertTrue(sim.started)
+        assertEquals(association, sim.association)
+        sim.kill()
+        sim.systemStart(intent = false)
+        sim.advanceTime(300)
+        assertEquals(S.ACTIVE, sim.state)
+    }
+
+    @Test fun disconnectThenARestartStaysDownEvenUnderAlwaysOn() {
+        val sim = TunnelSim(product = false, full = false)
+        sim.alwaysOn = true
+        sim.up("wifi")
+        sim.systemStart(intent = true)
+        sim.advanceTime(300)
+        sim.disconnect()
+        assertFalse(sim.started || sim.restartPending || sim.tun)
+        assertNull(sim.notice)
+        val attempts = sim.attempts
+        sim.kill()
+        sim.systemStart(intent = false)
+        sim.advanceTime(3600_000)
+        assertEquals(S.DOWN, sim.state)
+        assertFalse(sim.tun)
+        assertEquals(attempts, sim.attempts)
     }
 
     @Test fun alwaysOnStartWithoutAProfileFailsFast() {

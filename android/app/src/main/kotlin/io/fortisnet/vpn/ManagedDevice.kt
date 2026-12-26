@@ -299,7 +299,7 @@ internal class ManagedDevice(private val context: Context) {
 
     fun best(profile: ManagedProfile, failed: Set<String>): String? {
         val location = profile.location ?: return null
-        val connection = open(URL("https://${AppInvite.host}/api/nodes/near/${profile.gateway}"), true)
+        val connection = open(URL("https://${AppInvite.host}/api/nodes/near/${profile.gateway}"), true, false)
         try {
             connection.apply {
                 instanceFollowRedirects = false
@@ -323,10 +323,11 @@ internal class ManagedDevice(private val context: Context) {
         } finally { connection.disconnect() }
     }
 
-    private fun open(url: URL, underlying: Boolean): HttpsURLConnection {
+    private fun open(url: URL, underlying: Boolean, admission: Boolean): HttpsURLConnection {
         // During reconnect the TUN cannot carry HTTPS. Bind just this request
         // to a validated underlying network, never the process or other apps.
-        return (if (!underlying) url.openConnection() else {
+        // An active session carries renewal and directory requests itself.
+        return (if (!ControlPath.underlying(underlying, FortisService.state, admission)) url.openConnection() else {
             val manager = context.getSystemService(ConnectivityManager::class.java)
             // Android can list standby cellular before foreground Wi-Fi.
             // Snapshot each capability set once so handoffs cannot change ordering mid-sort.
@@ -352,7 +353,7 @@ internal class ManagedDevice(private val context: Context) {
             "lease" -> URL("https://${AppInvite.host}/api/lease")
             else -> error("Unsupported device endpoint")
         }
-        val connection = open(url, renewing)
+        val connection = open(url, renewing, path != "renew")
         try {
             connection.apply {
                 requestMethod = "POST"

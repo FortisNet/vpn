@@ -155,7 +155,6 @@ class FortisService : VpnService() {
         stopWatching = { manager.unregisterNetworkCallback(callback) }
     }
 
-    private var restartMode = START_NOT_STICKY
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val settings = getSharedPreferences("protection", MODE_PRIVATE)
         when (StartPolicy.gate(intent?.action == "disconnect", intent != null, tun != null,
@@ -167,11 +166,20 @@ class FortisService : VpnService() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            StartAction.KEEP -> return restartMode
+            StartAction.KEEP -> {
+                if (StartPolicy.wishes(StartAction.KEEP, false, false, intent?.action == SERVICE_INTERFACE)) {
+                    settings.edit().putBoolean("started", true).apply()
+                }
+                return START_STICKY
+            }
             null -> Unit
-            // A sticky restart has no Intent. Never revive an explicitly stopped profile.
+            // A sticky restart has no Intent. Never revive an explicitly stopped
+            // profile. Replace whatever the killed process left in the shade.
             else -> {
-                reconcile(this)
+                runCatching {
+                    getSystemService(NotificationManager::class.java)
+                        .notify(42, notice(this, Notice.restart(false), false))
+                }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -181,7 +189,9 @@ class FortisService : VpnService() {
         advance(if (intent == null) ConnectionEvent.PROCESS_RESTARTED else ConnectionEvent.START_REQUESTED)
         val manager = getSystemService(NotificationManager::class.java)
         // Every start, also after a kill, begins from the real state.
-        startForeground(42, notice(this, Notice.CONNECTING, true))
+        val first = notice(this, Notice.restart(true), true)
+        // A restart from the background may be refused the foreground. Keep the tunnel.
+        runCatching { startForeground(42, first) }.onFailure { runCatching { manager.notify(42, first) } }
         statusNotice = {
             Notice.text(connection.state, protection?.invoke()?.blocksOutside == true)?.let { text ->
                 runCatching { manager.notify(42, notice(this, text, true)) }
@@ -191,11 +201,8 @@ class FortisService : VpnService() {
         try {
             val ready = provisioned(this)
             val consent = prepare(this) == null
-            // After a kill only a sticky restart brings an always-on tunnel back.
-            val alwaysOn = Build.VERSION.SDK_INT >= 29 && isAlwaysOn
-            val action = StartPolicy.admit(intent != null, ready, consent, managed.hasProduct(), alwaysOn)
-            retain = action == StartAction.FAIL &&
-                StartPolicy.retains(ready, consent, managed.hasProduct(), alwaysOn)
+            val action = StartPolicy.admit(intent != null, ready, consent)
+            retain = action == StartAction.FAIL && StartPolicy.retains(ready, consent)
             check(action != StartAction.FAIL)
             System.loadLibrary("fortis_client")
             val target = if (managed.hasProduct()) {
@@ -250,12 +257,15 @@ class FortisService : VpnService() {
             val device = checkNotNull(builder.establish())
             tun = device
             check(advance(ConnectionEvent.TUN_ESTABLISHED))
-            val sticky = StartPolicy.sticky(action, managed.hasProduct(), full, alwaysOn)
+            // Read after establishment. The system's own start is proof on its own.
+            val alwaysOn = StartPolicy.alwaysOn(Build.VERSION.SDK_INT >= 29 && isAlwaysOn,
+                intent?.action == SERVICE_INTERFACE)
+            val wish = StartPolicy.wishes(action, managed.hasProduct(), full, alwaysOn)
             // Count system starts that never authenticated. A user start begins again.
             val resumes = if (StartPolicy.unattended(intent != null, intent?.action == SERVICE_INTERFACE))
                 settings.getInt("resumes", 0) + 1 else 0
             settings.edit().apply {
-                if (sticky) putBoolean("started", true)
+                if (wish) putBoolean("started", true)
                 if (resumes > 0) putInt("resumes", resumes) else remove("resumes")
             }.commit()
             protection = {
@@ -282,8 +292,7 @@ class FortisService : VpnService() {
             // The route is already held. Only the first attempt waits.
             else handler.postDelayed({ if (tun === device) startWorker(device, target, RetryPolicy()) }, wait)
             if (managed.hasProduct()) scheduleProduct(managed, device, 1)
-            if (sticky) restartMode = START_STICKY
-            return restartMode
+            return if (StartPolicy.sticky(action)) START_STICKY else START_NOT_STICKY
         } catch (_: Exception) {
             if (!retain) settings.edit().remove("started").commit()
             finish(ConnectionEvent.STARTUP_FAILED)
@@ -856,7 +865,6 @@ class FortisService : VpnService() {
         tun?.close()
         tun = null
         statusNotice = null
-        restartMode = START_NOT_STICKY
         protection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
     }

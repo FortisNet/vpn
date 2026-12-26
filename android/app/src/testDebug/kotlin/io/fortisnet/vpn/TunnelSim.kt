@@ -169,20 +169,23 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
                 release(E.DISCONNECT_REQUESTED)
                 return
             }
-            StartAction.KEEP -> return
+            StartAction.KEEP -> {
+                if (StartPolicy.wishes(StartAction.KEEP, false, false, intent && system)) started = true
+                return
+            }
             null -> Unit
             else -> {
                 restartPending = false
-                reconcile()
+                notice = Notice.restart(false)
                 return
             }
         }
         advance(if (intent) E.START_REQUESTED else E.PROCESS_RESTARTED)
-        notice = Notice.CONNECTING
+        notice = Notice.restart(true)
         noticeLive = true
-        val action = StartPolicy.admit(intent, provisioned, consent, product, alwaysOn)
+        val action = StartPolicy.admit(intent, provisioned, consent)
         if (action == StartAction.FAIL) {
-            if (!StartPolicy.retains(provisioned, consent, product, alwaysOn)) started = false
+            if (!StartPolicy.retains(provisioned, consent)) started = false
             release(E.STARTUP_FAILED)
             reconcile()
             return
@@ -194,8 +197,8 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         retry = RetryPolicy()
         // Registration reports the current networks.
         (if (bestMatching) usable.toList().takeLast(1) else usable.toList()).forEach { capabilities(it, true) }
-        val sticky = StartPolicy.sticky(action, product, full, alwaysOn)
-        if (sticky) started = true
+        val sticky = StartPolicy.sticky(action)
+        if (StartPolicy.wishes(action, product, full, StartPolicy.alwaysOn(alwaysOn, intent && system))) started = true
         resumes = if (StartPolicy.unattended(intent, system)) resumes + 1 else 0
         val wait = RetryPolicy.resumeDelay(resumes)
         if (wait == 0L) startWorker() else post(wait, true, "resume delay") { if (watch === made) startWorker() }

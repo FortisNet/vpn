@@ -17,6 +17,9 @@ internal object Notice {
         ConnectionState.DOWN, ConnectionState.DENIED, ConnectionState.FAILED, ConnectionState.REVOKED -> null
     }
 
+    /** First text of a service restarted after a kill. */
+    fun restart(resuming: Boolean) = if (resuming) CONNECTING else INTERRUPTED
+
     /** For a process that holds no tunnel. A notification left by a killed
      * process is replaced when protection was wanted and removed otherwise. */
     fun stale(started: Boolean): String? = if (started) INTERRUPTED else null
