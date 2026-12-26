@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'direct_product.dart';
+
 class FakeAccount extends AccountClient {
   bool approved = false;
   bool push = false;
@@ -17,7 +19,10 @@ class FakeAccount extends AccountClient {
   ]) async {
     switch (path) {
       case 'auth/delegate/request':
-        expect(body, {'device': 'pub'});
+        expect(body, {
+          'device': 'pub',
+          if (directProduct) 'binding': bindingProof,
+        });
         return {
           'code': 'ABCDEF123456',
           'secret': 'do-not-sharexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
@@ -33,7 +38,9 @@ class FakeAccount extends AccountClient {
             'device': 'pub',
             'signature': 'signature',
           });
-          return {'pending': true};
+          return directProduct && approved
+              ? {'session': 'vpnonly', 'service': 'vpn'}
+              : {'pending': true};
         }
         expect(body, {'secret': 'private'});
         return approved
@@ -131,8 +138,10 @@ void main() {
   testWidgets(
     'disclosure, explicit pairing, pending approval, VPN session and logout',
     (tester) async {
-      FlutterSecureStorage.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues(savedBinding('pub'));
       final client = FakeAccount();
+      // A direct build signs in with its device key and shows the QR code at once.
+      final code = directProduct ? 'ABCDEF123456' : '123456ABCDEF';
       final links = <Uri>[];
       await tester.pumpWidget(
         AccountGate(
@@ -175,21 +184,31 @@ void main() {
       await click('Recover account');
       expect(links.single.toString(), 'https://account.fortisnet.io/#recover');
       await click('Continue and sign in');
-      expect(find.text('123456ABCDEF'), findsOneWidget);
+      expect(find.text(code), findsOneWidget);
       expect(find.text('private'), findsNothing);
+      expect(find.textContaining('do-not-share'), findsNothing);
       expect(find.byType(EditableText), findsNothing);
       expect(copied, isNull);
       expect(find.bySemanticsLabel('Copy pairing code'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Copy pairing code'));
       await tester.pumpAndSettle();
-      expect(copied, '123456ABCDEF');
+      expect(copied, code);
       final copyLink = find.bySemanticsLabel('Copy sign-in link');
       await tester.ensureVisible(copyLink);
       await tester.tap(copyLink);
       await tester.pumpAndSettle();
-      expect(copied, 'https://account.fortisnet.io/?pair=vpn');
+      expect(
+        copied,
+        directProduct
+            ? delegationUrl(code)
+            : 'https://account.fortisnet.io/?pair=vpn',
+      );
       expect(find.text('sign-in link copied'), findsOneWidget);
-      await click('Show QR code instead');
+      if (directProduct) {
+        expect(find.text('Show QR code instead'), findsNothing);
+      } else {
+        await click('Show QR code instead');
+      }
       expect(find.byType(QrImageView), findsOneWidget);
       expect(
         delegationUrl("ABCDEF123456"),

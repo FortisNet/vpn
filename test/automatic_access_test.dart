@@ -11,6 +11,7 @@ import 'package:fortis_vpn/Service/directory.dart';
 import 'package:fortis_vpn/discovery_dashboard.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'direct_product.dart';
 import 'guest_checkout_test.dart' show Guest, Store, sku;
 
 import 'package:in_app_purchase/in_app_purchase.dart';
@@ -19,7 +20,7 @@ import 'mac_session_test.dart' show FakeWorker;
 
 final identity = List.filled(91, 1);
 
-class Access extends AccountClient {
+class Access extends AccountClient with DirectGateway {
   Completer<void>? startup;
   String state = 'active';
   bool autoRenew = false;
@@ -34,7 +35,7 @@ class Access extends AccountClient {
         return {'challenge': 'A' * 43};
       case 'vpn/bind':
         binds++;
-        return {};
+        return bound(body);
       case 'vpn/payment-status':
         checks++;
         state = 'active';
@@ -72,7 +73,7 @@ class Access extends AccountClient {
   }
 }
 
-class Shop extends Guest {
+class Shop extends Guest with DirectGateway {
   Shop() : super(true, expired: true);
   int binds = 0;
   @override
@@ -84,7 +85,7 @@ class Shop extends Guest {
     if (path == 'vpn/bind') {
       expect(paid, isTrue);
       binds++;
-      return {};
+      return bound(body);
     }
     final response = await super.request(path, body);
     if (path == 'vpn') {
@@ -106,7 +107,18 @@ void main() {
     testWidgets('Quick Connect during startup, background=$background', (t) async {
       FlutterSecureStorage.setMockInitialValues({'fortis.vpn.session.v1': 'test'});
       final api = Access()..startup = Completer<void>();
-      final worker = FakeWorker();
+      final worker = FakeWorker(), product = ProductStore();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      messenger.setMockMethodCallHandler(channel, (c) async {
+        return switch (c.method) {
+          'bundledIssuer' => 'fixture',
+          'accountProof' => {'device': base64Encode(identity), 'proof': 'fixture'},
+          _ => product.call(c),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await t.pumpWidget(
         AccountGate(
           client: api,
@@ -142,6 +154,8 @@ void main() {
       await t.pumpAndSettle();
       expect(worker.peer, background ? null : '192.0.2.3');
       expect(worker.starts, background ? 0 : 1);
+      // A direct build first installs the credential it connects with.
+      expect(product.installs, directProduct && !background ? 1 : 0);
       await t.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -162,10 +176,12 @@ void main() {
     api.state = 'active';
     AccountGate.showAccount(t.element(find.text('Dashboard')));
     await t.pumpAndSettle();
-    expect(checks, 1);
+    // Direct credentials have no certificate to check. idle_renewal_test
+    // covers how they renew.
+    expect(checks, directProduct ? 0 : 1);
     await t.pump(const Duration(minutes: 2));
     await t.pumpAndSettle();
-    expect(checks, 1);
+    expect(checks, directProduct ? 0 : 1);
   });
   for (final interruption in ['none','drawer','store']) {
     final cancel=interruption!='none';
@@ -176,6 +192,7 @@ void main() {
           'fortis.vpn.session.v1': 'guest',
         });
         final api = Shop(), store = Store(), worker = FakeWorker();
+        final product = ProductStore();
         addTearDown(store.stream.close);
         var installed = false;
         final messenger =
@@ -195,7 +212,7 @@ void main() {
               installed = true;
               return 'installed';
             default:
-              throw StateError(c.method);
+              return product.call(c);
           }
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -210,7 +227,9 @@ void main() {
             child: MaterialApp(
               home: DiscoveryDashboard(
                 tunnel: worker,
-                fetch: () async => data.forBrowsing(installed ? null : {}),
+                fetch: () async => data.forBrowsing(
+                  installed || product.installs > 0 ? null : {},
+                ),
               ),
             ),
           ),
@@ -252,6 +271,8 @@ void main() {
         await t.pumpAndSettle();
         expect(api.paid, isTrue);
         expect(api.binds, cancel ? 0 : 1);
+        expect(product.installs, directProduct && !cancel ? 1 : 0);
+        expect(installed, !directProduct && !cancel);
         expect(worker.peer, cancel ? null : '192.0.2.3');
         await t.pumpWidget(const SizedBox.shrink());
       },
@@ -271,6 +292,9 @@ void main() {
         'fortis.vpn.session.v1': 'test',
       });
       final api = Access(), worker = FakeWorker();
+      final product = ProductStore(
+        reply: scenario == 'interrupted' ? 'failed' : 'ok',
+      );
       if (['expired', 'pending'].contains(scenario)) api.state = scenario;
       var installed = scenario == 'pending';
       final messenger =
@@ -296,7 +320,7 @@ void main() {
             installed = true;
             return 'installed';
           default:
-            throw StateError(c.method);
+            return product.call(c);
         }
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -311,7 +335,9 @@ void main() {
           child: MaterialApp(
             home: DiscoveryDashboard(
               tunnel: worker,
-              fetch: () async => data.forBrowsing(installed ? null : {}),
+              fetch: () async => data.forBrowsing(
+                installed || product.installs > 0 ? null : {},
+              ),
             ),
           ),
         ),
@@ -334,10 +360,29 @@ void main() {
         worker.peer,
         ['recover', 'pending'].contains(scenario) ? '192.0.2.3' : null,
       );
-      expect(api.binds, ['recover', 'interrupted'].contains(scenario) ? 1 : 0);
+      // A verified payment restores coverage. A direct build still has to
+      // fetch its credential before it can connect.
+      expect(
+        api.binds,
+        ['recover', 'interrupted'].contains(scenario) ||
+                (directProduct && scenario == 'pending')
+            ? 1
+            : 0,
+      );
+      expect(
+        product.installs,
+        directProduct && ['recover', 'pending'].contains(scenario) ? 1 : 0,
+      );
       if (scenario == 'interrupted') {
         expect(find.text('Recover access'), findsNothing);
-        expect(find.textContaining('Could not renew this device certificate'), findsOneWidget);
+        expect(
+          find.textContaining(
+            directProduct
+                ? 'Could not install the VPN credential'
+                : 'Could not renew this device certificate',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Retry device activation'), findsOneWidget);
       }
       if (['changed key', 'revoked'].contains(scenario)) {

@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,8 +12,11 @@ import 'package:fortis_vpn/mobile_dashboard.dart';
 import 'package:fortis_vpn/network_globe.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _Account extends AccountClient {
-  bool approved = false;
+import 'automatic_access_test.dart' show identity;
+import 'direct_product.dart';
+
+class _Account extends AccountClient with DirectGateway {
+  bool approved = false, registered = false;
   @override
   Future<Map<String, dynamic>> request(
     String path, [
@@ -19,11 +24,33 @@ class _Account extends AccountClient {
   ]) async {
     return switch (path) {
       'pair' => {'code': '123456ABCDEF', 'secret': 'test'},
+      'auth/delegate/request' => {
+        'code': '123456ABCDEF',
+        'secret': 's' * 43,
+        'service': 'vpn',
+      },
+      'vpn/challenge' => {'challenge': 'c' * 43},
+      'vpn/bind' => _register(body),
       'redeem' =>
         approved ? {'service': 'vpn', 'session': 'local'} : {'pending': true},
-      'vpn' => {'expires': '2099-01-01T00:00:00Z', 'devices': []},
+      'vpn' => {
+        'expires': '2099-01-01T00:00:00Z',
+        'devices': [
+          if (registered)
+            {
+              'digest': sha256.convert(identity).toString(),
+              'label': 'Test',
+              'thisDevice': true,
+            },
+        ],
+      },
       _ => throw StateError(path),
     };
+  }
+
+  Map<String, dynamic> _register(Map<String, dynamic>? body) {
+    registered = true;
+    return bound(body);
   }
 }
 
@@ -115,6 +142,21 @@ void main() {
     testWidgets(
       'selected city survives browser approval and connects exactly once, close=$close',
       (t) async {
+        final device = base64Encode(identity);
+        FlutterSecureStorage.setMockInitialValues(savedBinding(device));
+        final product = ProductStore();
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => switch (call.method) {
+            'bundledIssuer' => 'fixture',
+            'accountProof' => {'device': device, 'proof': 'fixture'},
+            _ => product.call(call),
+          },
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         final client = _Account();
         final targets = <String>[];
         await t.pumpWidget(
@@ -174,6 +216,7 @@ void main() {
         await t.pumpAndSettle();
         expect(client.session, 'local');
         expect(targets, ['192.0.2.11']);
+        expect(product.installs, directProduct ? 1 : 0);
         await t.pump(const Duration(seconds: 10));
         expect(targets, hasLength(1));
       },

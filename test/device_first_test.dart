@@ -9,6 +9,8 @@ import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/device_registration.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'direct_product.dart';
+
 class DeviceAccount extends AccountClient {
   @override
   Future<Map<String, dynamic>> request(
@@ -45,6 +47,7 @@ class LinkAccount extends DeviceAccount {
     Map<String, dynamic>? body,
   ]) async {
     if (path == 'auth/delegate/request') {
+      expect(body?['binding'], directProduct ? bindingProof : null);
       return {'code': 'ABCDEF123456', 'secret': 's' * 43, 'service': 'vpn'};
     }
     if (path == 'vpn/device/link') {
@@ -197,6 +200,7 @@ void main() {
     (tester) async {
       FlutterSecureStorage.setMockInitialValues({
         'fortis.vpn.session.v1': 'guest',
+        ...savedBinding('d' * 124),
       });
       final api = LinkAccount();
       var approvals = 0;

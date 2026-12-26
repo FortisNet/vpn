@@ -10,6 +10,8 @@ import 'package:fortis_vpn/palette.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'direct_product.dart';
+
 const sku = 'io.fortisnet.vpn.monthly';
 const owner = '304cd155-d8de-44ea-90d1-f097ad232b04';
 
@@ -28,6 +30,7 @@ class Guest extends AccountClient {
     expect(session, 'guest');
     if (path == 'auth/delegate/request') {
       expect(body?['device'], 'pub');
+      expect(body?['binding'], directProduct ? bindingProof : null);
       return {'code': 'ABCDEF123456', 'secret': 'a' * 43, 'service': 'vpn'};
     }
     if (path == 'vpn/purchase-check') {
@@ -113,6 +116,7 @@ void main() {
     ) async {
       FlutterSecureStorage.setMockInitialValues({
         'fortis.vpn.session.v1': 'guest',
+        ...savedBinding('pub'),
       });
       final store = Store();
       addTearDown(store.stream.close);
