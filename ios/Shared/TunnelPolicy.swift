@@ -595,12 +595,58 @@ struct DropOutcome: Equatable {
 }
 
 // Why forwarding is paused with routes kept. Only a pause caused by the
-// network ends by itself, when a usable path arrives or the device wakes
-// on one. Rejected access and invalid credentials never retry alone.
+// network ends by itself: when a usable path arrives, when the device wakes
+// on one, or on the slow heal timer. Rejected access and invalid
+// credentials never retry alone.
 enum Blockage: Equatable {
   case none, waiting, terminal
 
   func resumes(pathUsable: Bool) -> Bool { self == .waiting && pathUsable }
+}
+
+// A gateway can fall silent while the network stays up, so no path change
+// ever comes. While blocked on a network failure one more round is tried on
+// a slow timer. One ticket covers the timer and a round that a path change
+// or a wake starts, so rounds never stack.
+struct HealSchedule {
+  static let interval = 300.0
+  static let jitter = 60.0
+
+  struct Ticket: Equatable {
+    let id: UInt64
+    let delay: Double
+  }
+
+  private var serial: UInt64 = 0
+  private var pending: UInt64?
+  var armed: Bool { pending != nil }
+
+  private mutating func issue(_ delay: Double) -> Ticket {
+    serial &+= 1
+    pending = serial
+    return Ticket(id: serial, delay: delay)
+  }
+
+  // The slow timer. Nil when one is already pending. A refusal clears it.
+  mutating func arm(_ blockage: Blockage, spread: Double = .random(in: 0...1)) -> Ticket? {
+    guard blockage == .waiting else {
+      pending = nil
+      return nil
+    }
+    guard pending == nil else { return nil }
+    return issue(Self.interval + Self.jitter * min(1, max(0, spread)))
+  }
+
+  // A round starts after its own backoff. It replaces the slow timer.
+  mutating func round(after delay: Double) -> Ticket { issue(delay) }
+
+  mutating func cancel() { pending = nil }
+
+  mutating func due(_ id: UInt64) -> Bool {
+    guard pending == id else { return false }
+    pending = nil
+    return true
+  }
 }
 
 // The state reported to the app. Protection is only claimed while routes

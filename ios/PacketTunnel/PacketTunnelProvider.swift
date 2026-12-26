@@ -111,7 +111,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var blocked = false
   private var terminal: TunnelStartFailure?
   private var blockage: Blockage { blocked ? (terminal == nil ? .waiting : .terminal) : .none }
-  private var resumeRevision = 0
+  private var heal = HealSchedule()
+  private var healTimer: DispatchSourceTimer?
   private var manual = false
   private var held: ((Error?) -> Void)?
   private var holdRevision = 0
@@ -383,6 +384,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       // Only the app adds this. On demand and Settings start without options.
       self.manual = options?["origin"] as? String == "app"
       self.paths = PathReducer()
+      self.cancelHeal()
       self.blocked = false
       self.terminal = nil
       self.initialTicket = Identity.startTicket(options, id, config.serverAddress)
@@ -459,21 +461,53 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     guard blockage.resumes(pathUsable: paths.online) else { return }
     blocked = false
     reasserting = phase.reasserting
-    let delay = retry.resume()
-    lifecycleLog.info("Network returned, retrying in \(delay) s")
+    healTimer?.cancel()
+    healTimer = nil
+    let ticket = heal.round(after: retry.resume())
+    lifecycleLog.info("Retrying a blocked tunnel in \(ticket.delay) s")
     let epoch = generation
-    resumeRevision += 1
-    let revision = resumeRevision
-    queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-      guard let self, self.generation == epoch, self.resumeRevision == revision,
+    queue.asyncAfter(deadline: .now() + ticket.delay) { [weak self] in
+      guard let self, self.generation == epoch, self.heal.due(ticket.id),
             self.session == nil, self.refresh == nil, self.routesInstalled, !self.blocked else { return }
       // The path left again during the wait. The next arrival starts over.
       guard self.paths.online else {
         self.blocked = true
+        self.armHeal()
         return
       }
       self.connect()
     }
+  }
+
+  // The gateway may come back while the network never changes. The timer
+  // tolerates a wide leeway and does not run during sleep, so it cannot keep
+  // the device awake. A wake starts its own check.
+  private func armHeal() {
+    guard let ticket = heal.arm(blockage) else {
+      if blockage != .waiting {
+        healTimer?.cancel()
+        healTimer = nil
+      }
+      return
+    }
+    healTimer?.cancel()
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + ticket.delay, leeway: .seconds(30))
+    let epoch = generation
+    timer.setEventHandler { [weak self] in
+      guard let self, self.generation == epoch, self.heal.due(ticket.id) else { return }
+      self.healTimer?.cancel()
+      self.healTimer = nil
+      if self.blockage.resumes(pathUsable: self.paths.online) { self.resume() } else { self.armHeal() }
+    }
+    healTimer = timer
+    timer.resume()
+  }
+
+  private func cancelHeal() {
+    heal.cancel()
+    healTimer?.cancel()
+    healTimer = nil
   }
 
   private var phase: LinkPhase {
@@ -484,6 +518,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private func adopt(_ current: Session) {
     blocked = false
     terminal = nil
+    cancelHeal()
     reasserting = phase.reasserting
     if let check = paths.establish(current.pathKey) { schedule(check) }
   }
@@ -761,6 +796,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       blocked = true
       if outcome.disableOnDemand { terminal = failure }
       lifecycleLog.error("Forwarding blocked with routes kept, failure \(failure.rawValue)")
+      armHeal()
     case .reassert:
       blocked = false
     }
@@ -813,6 +849,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     session?.cancel()
     session = nil
     paths = PathReducer()
+    cancelHeal()
     productTask?.cancel()
     productTask = nil
     profileID = nil

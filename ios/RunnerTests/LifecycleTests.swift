@@ -423,7 +423,10 @@ final class LifecycleModel {
   private var paths = PathReducer()
   private var generation = 0
   private var holdToken = 0
-  private var resumeToken = 0
+  private var heal = HealSchedule()
+  // Where in the jitter window the slow timer lands, and when it is due.
+  var spread = 0.5
+  private(set) var healAt: Double?
   // Survive the provider process.
   private var failures = 0
   private var failureAt: Int64 = 0
@@ -436,6 +439,7 @@ final class LifecycleModel {
   private(set) var starts = 0
   private(set) var renewals = 0
   private(set) var dials = 0
+  private(set) var rounds = 0
   private(set) var reassertions = 0
   private(set) var violations = [String]()
 
@@ -489,6 +493,9 @@ final class LifecycleModel {
     if phase == .protected && !routes { violations.append("protected phase without routes at \(now)") }
     if reasserting && !routes { violations.append("recovering without routes at \(now)") }
     if blocked && !routes { violations.append("blocked without routes at \(now)") }
+    if heal.armed && !(running && routes) { violations.append("heal pending without routes at \(now)") }
+    if heal.armed && terminal != nil { violations.append("heal pending after a refusal at \(now)") }
+    if healAt != nil && blockage != .waiting { violations.append("slow timer outside a network block at \(now)") }
     if !running && (routes || session != nil) { violations.append("state left after exit at \(now)") }
   }
 
@@ -540,6 +547,7 @@ final class LifecycleModel {
     guard running else { return }
     generation += 1
     holdToken += 1
+    cancelHeal()
     session = nil
     candidate = nil
     blocked = false
@@ -625,6 +633,7 @@ final class LifecycleModel {
     retry = RetryBudget()
     gate = TransportGate()
     paths = PathReducer()
+    cancelHeal()
     blocked = false
     terminal = nil
     // The model reads the world directly. The provider learns the first
@@ -646,16 +655,36 @@ final class LifecycleModel {
     guard blockage.resumes(pathUsable: paths.online) else { return }
     blocked = false
     reasserting = phase.reasserting
-    resumeToken += 1
-    let token = resumeToken
-    later(retry.resume()) {
-      guard self.resumeToken == token, self.session == nil, self.routes, !self.blocked else { return }
+    healAt = nil
+    let ticket = heal.round(after: retry.resume())
+    rounds += 1
+    later(ticket.delay) {
+      guard self.heal.due(ticket.id), self.session == nil, self.routes, !self.blocked else { return }
       guard self.paths.online else {
         self.blocked = true
+        self.armHeal()
         return
       }
       self.connect()
     }
+  }
+
+  private func armHeal() {
+    guard let ticket = heal.arm(blockage, spread: spread) else {
+      if blockage != .waiting { healAt = nil }
+      return
+    }
+    healAt = now + ticket.delay
+    later(ticket.delay) {
+      guard self.heal.due(ticket.id) else { return }
+      self.healAt = nil
+      if self.blockage.resumes(pathUsable: self.paths.online) { self.resume() } else { self.armHeal() }
+    }
+  }
+
+  private func cancelHeal() {
+    heal.cancel()
+    healAt = nil
   }
 
   private func dead(_ link: Link) -> Bool { link.expired || link.key == nil || link.key != path.key }
@@ -726,6 +755,7 @@ final class LifecycleModel {
   private func adopt(_ link: Link) {
     blocked = false
     terminal = nil
+    cancelHeal()
     reasserting = phase.reasserting
     if let check = paths.establish(link.key) { schedule(check) }
   }
@@ -744,6 +774,7 @@ final class LifecycleModel {
     case .blocked:
       blocked = true
       if outcome.disableOnDemand { terminal = failure }
+      armHeal()
     case .reassert:
       blocked = false
     }
@@ -773,6 +804,7 @@ final class LifecycleModel {
   private func terminate(_ failure: TunnelStartFailure?, _ removal: Removal, stopping: Bool) {
     generation += 1
     holdToken += 1
+    cancelHeal()
     candidate = nil
     session = nil
     paths = PathReducer()
@@ -960,8 +992,8 @@ extension LifecycleTests {
 
   @Test func exhaustedRetriesResumeWhenTheNetworkReturns() {
     let model = Self.exhausted()
-    model.advance(300)
-    // Nothing changes without a new path, so nothing is spent.
+    model.advance(200)
+    // Before the slow timer nothing is spent without a new path.
     #expect(model.phase == .blocked && model.dials == 6)
     model.dial = .ok
     model.move(to: Net.home)
@@ -977,13 +1009,16 @@ extension LifecycleTests {
   @Test func tenMinuteOutageThenWifiReturnsWithoutUserAction() {
     let model = Self.exhausted()
     model.advance(600)
+    // One healing round ran on the stable network and failed.
+    #expect(model.phase == .blocked && model.dials == 10 && model.rounds == 1)
     model.move(to: Net.offline)
     model.advance(600)
-    #expect(model.phase == .blocked && model.routes && model.dials == 6)
+    // Without a path the timer spends nothing.
+    #expect(model.phase == .blocked && model.routes && model.dials == 10 && model.rounds == 1)
     model.dial = .ok
     model.move(to: Net.home)
     model.advance(5)
-    #expect(model.phase == .protected && model.dials == 7 && model.starts == 1)
+    #expect(model.phase == .protected && model.dials == 11 && model.starts == 1)
     Self.expectSafe(model)
 
     // A wake on a usable network resumes too.
@@ -1001,7 +1036,7 @@ extension LifecycleTests {
     model.advance(300)
     // One round: the resumed attempt and three retries, then blocked again.
     #expect(model.phase == .blocked && model.routes && model.dials == 10)
-    model.advance(3600)
+    model.advance(20)
     #expect(model.dials == 10)
     model.move(to: Net.cellular)
     model.advance(3.9)
@@ -1048,6 +1083,134 @@ extension LifecycleTests {
     expired.advance(600)
     #expect(expired.phase == .blocked && expired.dials == 6)
     Self.expectSafe(expired)
+  }
+
+  @Test func healScheduleHasOneTicketAndBoundedJitter() {
+    var heal = HealSchedule()
+    let refused = heal.arm(.terminal, spread: 0.5)
+    let idle = heal.arm(.none, spread: 0.5)
+    #expect(refused == nil && idle == nil && !heal.armed)
+    let first = heal.arm(.waiting, spread: 0)
+    #expect(first?.delay == 300 && heal.armed)
+    let second = heal.arm(.waiting, spread: 1)
+    #expect(second == nil)
+    let fired = heal.due(first?.id ?? 0)
+    let again = heal.due(first?.id ?? 0)
+    #expect(fired && !again && !heal.armed)
+    for (spread, delay) in [(-4.0, 300.0), (0.25, 315), (1, 360), (9, 360)] {
+      var next = HealSchedule()
+      #expect(next.arm(.waiting, spread: spread)?.delay == delay)
+    }
+    for _ in 0..<200 {
+      var random = HealSchedule()
+      let delay = random.arm(.waiting)?.delay ?? 0
+      #expect((300...360).contains(delay))
+    }
+
+    // A round started by a path change or a wake takes the ticket over.
+    let slow = heal.arm(.waiting, spread: 0)
+    let round = heal.round(after: 4)
+    #expect(round.delay == 4 && round.id != slow?.id)
+    let stale = heal.due(slow?.id ?? 0)
+    let stacked = heal.arm(.waiting, spread: 0)
+    #expect(!stale && stacked == nil)
+    let started = heal.due(round.id)
+    #expect(started)
+
+    // Disconnect and a refusal both clear a pending ticket.
+    let pending = heal.arm(.waiting, spread: 0)
+    heal.cancel()
+    let cancelled = heal.due(pending?.id ?? 0)
+    #expect(!cancelled && !heal.armed)
+    let waiting = heal.arm(.waiting, spread: 0)
+    _ = heal.arm(.terminal, spread: 0)
+    let cleared = heal.due(waiting?.id ?? 0)
+    #expect(!cleared && !heal.armed)
+  }
+
+  @Test func silentGatewayOnStableWifiHealsWithoutUserAction() {
+    let model = Self.exhausted()
+    model.advance(1200)
+    // Three slow rounds in twenty minutes, four attempts each, routes kept.
+    #expect(model.phase == .blocked && model.routes && model.rounds == 3 && model.dials == 18)
+    #expect(model.status == "reasserting" && model.starts == 1)
+    model.dial = .ok
+    let due = model.healAt ?? 0
+    model.advance(due - model.now - 1)
+    #expect(model.phase == .blocked && model.dials == 18)
+    model.advance(40)
+    #expect(model.phase == .protected && model.status == "connected" && model.dials == 19)
+    #expect(model.starts == 1 && model.healAt == nil)
+    Self.expectSafe(model)
+
+    // The jitter window bounds when the first slow round can start.
+    for spread in [0.0, 1.0] {
+      let edge = LifecycleModel()
+      edge.spread = spread
+      edge.connectTapped()
+      edge.advance(10)
+      edge.dial = .fail
+      edge.move(to: Net.cafe)
+      edge.advance(60)
+      let wait = (edge.healAt ?? 0) - edge.now
+      #expect(wait > 240 && wait <= 360)
+    }
+  }
+
+  @Test func refusalOnAHealedAttemptIsTerminal() {
+    let model = Self.exhausted()
+    model.dial = .rejected
+    model.advance(400)
+    #expect(model.phase == .blocked && model.terminal == .accessRejected && model.routes)
+    #expect(model.dials == 7 && model.rounds == 1 && model.healAt == nil)
+    model.appPoll()
+    #expect(model.saved?.onDemand == false)
+    model.dial = .ok
+    model.advance(7200)
+    #expect(model.phase == .blocked && model.dials == 7 && model.rounds == 1 && model.routes)
+    Self.expectSafe(model)
+  }
+
+  @Test func healTimerAroundSleepAndWakeStartsOneRound() {
+    // The timer comes due just after a wake that already started a round.
+    let model = Self.exhausted()
+    model.dial = .ok
+    model.advance((model.healAt ?? 0) - model.now - 1)
+    model.sleep(900, forgotten: true)
+    #expect(model.phase == .recovering && model.rounds == 1 && model.routes)
+    model.advance(30)
+    #expect(model.phase == .protected && model.dials == 7 && model.rounds == 1)
+    Self.expectSafe(model)
+
+    // The timer fires first. The wake during the round's wait adds nothing.
+    let late = Self.exhausted()
+    late.dial = .ok
+    late.advance((late.healAt ?? 0) - late.now + 0.5)
+    #expect(late.phase == .recovering && late.rounds == 1 && late.dials == 6)
+    late.sleep(900, forgotten: true)
+    late.advance(30)
+    #expect(late.phase == .protected && late.dials == 7 && late.rounds == 1)
+    Self.expectSafe(late)
+
+    // A long sleep only delays the timer. Waking without a path spends no attempt.
+    let asleep = Self.exhausted()
+    asleep.sleep(86400, forgotten: true, wakeOn: Net.offline)
+    asleep.advance(1000)
+    #expect(asleep.phase == .blocked && asleep.rounds == 1 && asleep.dials == 6 && asleep.routes)
+    #expect(asleep.healAt != nil)
+    Self.expectSafe(asleep)
+  }
+
+  @Test func userDisconnectWhileWaitingForTheHealTimer() {
+    let model = Self.exhausted()
+    model.dial = .ok
+    model.advance(100)
+    #expect(model.healAt != nil)
+    model.disconnectTapped()
+    #expect(model.healAt == nil)
+    model.advance(7200)
+    #expect(model.status == "disconnected" && model.dials == 6 && model.rounds == 0 && model.starts == 1)
+    Self.expectSafe(model, removals: [.stop(.userInitiated)])
   }
 
   @Test func userDisconnectDuringTheResumeWait() {
@@ -1257,13 +1420,14 @@ extension LifecycleTests {
     }
     let networks = [Net.home, Net.cafe, Net.cellular, Net.offline, Net.wifi("172.16.5.9")]
     let dials: [LifecycleModel.Dial] = [.ok, .ok, .ok, .fail, .leaseFail, .rejected]
-    let pauses = [0.05, 0.2, 0.4, 1, 3, 6, 20, 90]
+    let pauses = [0.05, 0.2, 0.4, 1, 3, 6, 20, 90, 320, 700]
     var reached = Set<LinkPhase>()
     var failed = 0
     for seed in 1...3000 {
       var random = Random(state: UInt64(seed) &* 0x9E3779B97F4A7C15)
       let model = LifecycleModel()
       model.reconnect = random.draw(8) != 0
+      model.spread = Double(random.draw(101)) / 100
       model.connectTapped()
       for _ in 0..<40 {
         switch random.draw(24) {
@@ -1291,9 +1455,14 @@ extension LifecycleTests {
       model.locked = false
       model.appRunning = true
       let refused = model.terminal != nil
-      model.move(to: Net.offline)
-      model.move(to: Net.home)
-      model.advance(200)
+      // Half the runs get no path change, so only the slow timer can heal.
+      if seed % 2 == 0 {
+        model.move(to: Net.offline)
+        model.move(to: Net.home)
+      } else if model.path != Net.home {
+        model.move(to: Net.home)
+      }
+      model.advance(seed % 2 == 0 ? 200 : 800)
       let expectRunning = model.wanted && model.saved?.enabled == true && model.saved?.onDemand == true
       // A healthy network always brings protection back, except after a refusal.
       if expectRunning && model.phase != .protected && !(model.phase == .blocked && refused) { failed += 1 }
