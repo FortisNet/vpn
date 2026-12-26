@@ -157,7 +157,7 @@ extension _View on _AccountGateState {
       (api.session == null
           ? null
           : stale
-          ? 'Account sync failed'
+          ? (_held ? 'Account updates after you connect' : 'Account sync failed')
           : renewalNotice ?? reminder);
 
   ClientDetails? get clientDetails {
