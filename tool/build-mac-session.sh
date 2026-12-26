@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 : "${FORTISWIRE_ISSUER_SPKI:?supply the approved issuer public key}"
 test "${#FORTISWIRE_ISSUER_SPKI}" = 124
 case "$FORTISWIRE_ISSUER_SPKI" in *[!A-Za-z0-9+/=]*) exit 2;; esac
+. tool/openssl3.sh
 out=build/mac-session
 mkdir -p "$out"
 printf 'let issuerPin = "%s"\n' "$FORTISWIRE_ISSUER_SPKI" > "$out/Pin.swift"
