@@ -32,10 +32,12 @@ internal enum class ConnectionEvent {
 
 /** Account and directory requests leave outside the tunnel only while no
  * session can carry them. Admission for a new path is always allowed out,
- * because the session it replaces may already be dead. */
+ * because the session it replaces may already be dead. [RenewalPath] lets
+ * a renewal out when the session cannot carry it. */
 internal object ControlPath {
-    fun underlying(requested: Boolean, state: String, admission: Boolean) =
-        requested && (admission || state != ConnectionState.ACTIVE.wire)
+    /** [direct] is admission, or a renewal the active session failed to carry. */
+    fun underlying(requested: Boolean, state: String, direct: Boolean) =
+        requested && (direct || state != ConnectionState.ACTIVE.wire)
 }
 
 internal data class Connection(val state: ConnectionState = ConnectionState.DOWN, val tunHeld: Boolean = false)

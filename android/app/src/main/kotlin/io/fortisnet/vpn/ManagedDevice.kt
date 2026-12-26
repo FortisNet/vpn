@@ -77,7 +77,7 @@ internal class ManagedDevice(private val context: Context) {
     }
 
     // No account bearer, passkey or Flutter engine is needed by the service.
-    fun renewProduct(): Long {
+    fun renewProduct(path: RenewalPath): Long {
         val old = product()
         val left = old.expires - System.currentTimeMillis() / 1000
         if (left <= 0) return 0
@@ -86,7 +86,19 @@ internal class ManagedDevice(private val context: Context) {
             addProperty("id", old.id)
             signed("FortisNet renewal v1\n" + old.id).forEach { (name,value) -> addProperty(name,value) }
         }
-        val reply = post(body.toString().toByteArray(), true, 65536, "renew")
+        val outside = path.outside(left)
+        val tunneled = !ControlPath.underlying(true, FortisService.state, outside)
+        val reply = try {
+            post(body.toString().toByteArray(), true, 65536, "renew", outside)
+        } catch (error: Exception) {
+            // IllegalStateException is an unexpected HTTP status.
+            if (error is ServiceUnavailable || error is AccessRejected || error is IllegalStateException)
+                path.answered(tunneled)
+            else path.failed(tunneled)
+            throw error
+        }
+        path.renewed()
+        if (outside && !tunneled) android.util.Log.i("FortisWire", "Product renewed outside the tunnel")
         val text = old.refreshed(reply)
         installProduct(text, old)
         val current = product()
@@ -323,11 +335,11 @@ internal class ManagedDevice(private val context: Context) {
         } finally { connection.disconnect() }
     }
 
-    private fun open(url: URL, underlying: Boolean, admission: Boolean): HttpsURLConnection {
+    private fun open(url: URL, underlying: Boolean, direct: Boolean): HttpsURLConnection {
         // During reconnect the TUN cannot carry HTTPS. Bind just this request
         // to a validated underlying network, never the process or other apps.
         // An active session carries renewal and directory requests itself.
-        return (if (!ControlPath.underlying(underlying, FortisService.state, admission)) url.openConnection() else {
+        return (if (!ControlPath.underlying(underlying, FortisService.state, direct)) url.openConnection() else {
             val manager = context.getSystemService(ConnectivityManager::class.java)
             // Android can list standby cellular before foreground Wi-Fi.
             // Snapshot each capability set once so handoffs cannot change ordering mid-sort.
@@ -346,14 +358,15 @@ internal class ManagedDevice(private val context: Context) {
         }) as HttpsURLConnection
     }
 
-    private fun post(body: ByteArray, renewing: Boolean, limit: Int, path: String = "enroll"): String {
+    private fun post(body: ByteArray, renewing: Boolean, limit: Int, path: String = "enroll",
+                     direct: Boolean = path != "renew"): String {
         val url = when (path) {
             "enroll" -> URL("https://${AppInvite.host}/api/enroll")
             "renew" -> URL("https://account.fortisnet.io/v1/vpn/renew")
             "lease" -> URL("https://${AppInvite.host}/api/lease")
             else -> error("Unsupported device endpoint")
         }
-        val connection = open(url, renewing, path != "renew")
+        val connection = open(url, renewing, direct)
         try {
             connection.apply {
                 requestMethod = "POST"
@@ -368,7 +381,7 @@ internal class ManagedDevice(private val context: Context) {
             connection.outputStream.use { it.write(body) }
             when (connection.responseCode) {
                 200 -> Unit
-                408, 429, in 500..599 -> throw java.io.IOException("Service unavailable")
+                408, 429, in 500..599 -> throw ServiceUnavailable()
                 401, 403 -> throw AccessRejected()
                 else -> error("Invalid admission response")
             }

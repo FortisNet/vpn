@@ -91,11 +91,11 @@ class ConnectionMachineTest {
     @Test fun controlRequestsLeaveOutsideOnlyWithoutASession() {
         for (state in S.values()) {
             // Never outside unless the caller asked for the underlying network.
-            assertFalse(ControlPath.underlying(false, state.wire, admission = true))
+            assertFalse(ControlPath.underlying(false, state.wire, direct = true))
             // Renewal and directory lookups ride an active session.
-            assertEquals(state != S.ACTIVE, ControlPath.underlying(true, state.wire, admission = false))
-            // Admission for a new path may always leave.
-            assertTrue(ControlPath.underlying(true, state.wire, admission = true))
+            assertEquals(state != S.ACTIVE, ControlPath.underlying(true, state.wire, direct = false))
+            // Admission, and a renewal the session failed to carry, may leave.
+            assertTrue(ControlPath.underlying(true, state.wire, direct = true))
         }
     }
 

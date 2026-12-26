@@ -41,6 +41,15 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
     var admission: Failure? = null
     var credentialsNeedNetwork = false
     var issuer: () -> Issue = { Issue.Renewed(3600) }
+    /** The gateway forwards traffic. It can answer handshakes without. */
+    var exitWorks = true
+    var directWorks = true
+    /** Seconds one unanswered renewal takes. */
+    var renewalTimeout = 20L
+    /** Profile end on the fake clock, in milliseconds. */
+    var expires = Long.MAX_VALUE
+    /** For every renewal: whether it went through the tunnel. */
+    val renewalPaths = mutableListOf<Boolean>()
     var handshakeMs = 300L
     var handshakeTimeoutMs = 6000L
     var detectMs = 3000L
@@ -428,7 +437,7 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
         }
     }
 
-    private fun scheduleProduct(seconds: Long, attempt: Int = 0) {
+    private fun scheduleProduct(seconds: Long, attempt: Int = 0, path: RenewalPath = RenewalPath()) {
         val owner = watch
         lateinit var ticket: () -> Unit
         ticket = run@{
@@ -438,10 +447,26 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
                 return@run
             }
             productRetry = null
+            val left = if (expires == Long.MAX_VALUE) expires else (expires - now) / 1000
+            if (left <= 0) return@run
             renewals++
+            val tunneled = !ControlPath.underlying(true, state.wire, path.outside(left))
+            renewalPaths.add(tunneled)
+            if (if (tunneled) !exitWorks else !directWorks) {
+                path.failed(tunneled)
+                post(renewalTimeout * 1000, true, "renewal timed out") {
+                    scheduleProduct(RenewalPolicy.retry(attempt, 0, left - renewalTimeout), attempt + 1, path)
+                }
+                return@run
+            }
             var failures = 0
-            val delay = when (val reply = issuer()) {
-                is Issue.Renewed -> RenewalPolicy.next(reply.left, 0)
+            val reply = issuer()
+            if (reply is Issue.Renewed) path.renewed() else path.answered(tunneled)
+            val delay = when (reply) {
+                is Issue.Renewed -> {
+                    if (expires != Long.MAX_VALUE) expires = now + reply.left * 1000
+                    RenewalPolicy.next(reply.left, 0)
+                }
                 Issue.Rejected -> {
                     started = false
                     0L
@@ -451,7 +476,7 @@ internal class TunnelSim(private val sdk: Int = 34, private val product: Boolean
                     RenewalPolicy.retry(attempt, 0)
                 }
             }
-            if (delay > 0) scheduleProduct(delay, failures)
+            if (delay > 0) scheduleProduct(delay, failures, path)
         }
         if (attempt > 0) productRetry = ticket
         post(seconds * 1000, true, "product renewal", ticket)

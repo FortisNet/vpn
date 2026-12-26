@@ -823,7 +823,8 @@ class FortisService : VpnService() {
     private var productRetry: Runnable? = null
 
     private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor,
-                                seconds: Long, attempt: Int = 0) {
+                                seconds: Long, attempt: Int = 0,
+                                path: RenewalPath = RenewalPath()) {
         val ticket = object : Runnable {
             override fun run() {
                 if (tun !== owner || (attempt > 0 && productRetry !== this)) return
@@ -837,20 +838,22 @@ class FortisService : VpnService() {
                     var failures = 0
                     var declined = false
                     val delay = try {
-                        managed.renewProduct()
+                        managed.renewProduct(path)
                     } catch (_: AccessRejected) {
                         android.util.Log.w("FortisWire", "Product renewal declined")
                         declined = true
                         0L
                     } catch (_: Exception) {
                         failures = attempt + 1
-                        RenewalPolicy.retry(attempt)
+                        val left = runCatching { managed.productExpiry() }.getOrNull()
+                            ?.let { it - System.currentTimeMillis() / 1000 }
+                        RenewalPolicy.retry(attempt, left = left ?: Long.MAX_VALUE)
                     }
                     handler.post {
                         // Coverage that cannot be renewed is not resumed after a restart.
                         if (tun === owner && declined) getSharedPreferences("protection", MODE_PRIVATE)
                             .edit().remove("started").apply()
-                        if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay, failures)
+                        if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay, failures, path)
                     }
                 }
             }

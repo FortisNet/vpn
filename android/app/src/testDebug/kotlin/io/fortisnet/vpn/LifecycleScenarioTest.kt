@@ -216,6 +216,59 @@ class LifecycleScenarioTest {
         assertEquals(3, sim.renewals)
     }
 
+    private fun renewing(left: Long, setup: TunnelSim.() -> Unit): TunnelSim {
+        val sim = TunnelSim()
+        sim.up("wifi")
+        // The first renewal check runs a second after the start, once active.
+        sim.expires = left * 1000 + 1000
+        sim.setup()
+        sim.connect()
+        return sim
+    }
+
+    @Test fun renewalStaysInsideAWorkingTunnel() {
+        val sim = renewing(285) {}
+        sim.advanceTime(3_400_000)
+        assertEquals(listOf(true, true), sim.renewalPaths)
+    }
+
+    @Test fun aGatewayWithoutAnExitCannotLetTheProfileExpire() {
+        // Even when each unanswered attempt takes very long.
+        for (timeout in listOf(5L, 20L, 50L, 80L)) for (left in listOf(285L, 200L, 120L)) {
+            val sim = renewing(left) { exitWorks = false; renewalTimeout = timeout }
+            sim.advanceTime(left * 1000)
+            assertEquals("timeout $timeout left $left", false, sim.renewalPaths.last())
+            assertTrue("timeout $timeout left $left", sim.expires > left * 1000 + 1000)
+            assertTrue("tunnel first", sim.renewalPaths.first())
+            assertEquals(S.ACTIVE, sim.state)
+        }
+    }
+
+    @Test fun almostExpiredGoesOutsideAtOnce() {
+        val sim = renewing(40) { exitWorks = false }
+        sim.advanceTime(2_000)
+        assertEquals(listOf(false), sim.renewalPaths)
+        assertTrue(sim.expires > 41_000)
+    }
+
+    @Test fun aBusyIssuerNeverSendsRenewalOutside() {
+        val sim = renewing(285) { issuer = { TunnelSim.Issue.Unavailable } }
+        sim.advanceTime(285_000)
+        assertTrue(sim.renewalPaths.size > 4)
+        assertTrue(sim.renewalPaths.all { it })
+    }
+
+    @Test fun aBlockedDirectPathReturnsToTheTunnel() {
+        val sim = renewing(285) { exitWorks = false; directWorks = false; renewalTimeout = 8 }
+        sim.advanceTime(200_000)
+        assertEquals(listOf(true, true, false, true), sim.renewalPaths.take(4))
+        // The exit recovers: the tunnel carries it again.
+        sim.exitWorks = true
+        sim.advanceTime(80_000)
+        assertTrue(sim.renewalPaths.last())
+        assertTrue(sim.expires > 286_000)
+    }
+
     @Test fun productRenewalBacksOffWhileTheIssuerIsUnavailable() {
         val sim = TunnelSim()
         sim.issuer = { TunnelSim.Issue.Unavailable }
