@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+. tool/openssl3.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 (cd "$tmp"; sh "$OLDPWD/../fortiswire/vpn/tests/credentials.sh")

@@ -3,19 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
-# The app ships OpenSSL 3.5. Homebrew's default can be 4, which deprecates
-# calls used here. OPENSSL_PREFIX selects another OpenSSL 3 installation.
-if test -z "${OPENSSL_PREFIX:-}"; then
-  for formula in openssl@3.5 openssl@3; do
-    OPENSSL_PREFIX=$(brew --prefix --installed "$formula" 2>/dev/null) && break
-  done
-fi
-export PKG_CONFIG_PATH="${OPENSSL_PREFIX:-/missing}/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-export PATH="${OPENSSL_PREFIX:-/missing}/bin:$PATH"
-case "$(pkg-config --modversion openssl 2>/dev/null) $(openssl version)" in
-  3.*" OpenSSL 3."*) ;;
-  *) echo 'OpenSSL 3 is required: brew install openssl@3.5' >&2; exit 1 ;;
-esac
+. tool/openssl3.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 options=""
