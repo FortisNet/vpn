@@ -8,20 +8,24 @@
 # than the tunnel's own outer UDP is reported as outside the tunnel.
 set -eu
 usage() {
-  echo 'usage: lifecycle-android.sh [--skip-build] [--list] [SCENARIO ...]' >&2
+  echo 'usage: lifecycle-android.sh [--skip-build] [--resume RUN_DIR] [--list] [GROUP|SCENARIO ...]' >&2
   exit 2
 }
 build=yes
+resume=
 while test "$#" -gt 0; do
   case "$1" in
     --skip-build) build=no; shift ;;
+    # Results are written after every scenario. A cut-off run is finished
+    # by naming its directory: only rows without a verdict run again.
+    --resume) test -s "${2:-}/results.json" || usage; resume=$(cd "$2" && pwd); shift 2 ;;
     --list) exec python3 -B "$(dirname "$0")/lifecycle_scenarios.py" --list ;;
     -*) usage ;;
     *) break ;;
   esac
 done
 app=$(cd "$(dirname "$0")/.." && pwd)
-python3 -B "$app/tool/lifecycle_scenarios.py" --validate "$@"
+python3 -B "$app/tool/lifecycle_scenarios.py" ${resume:+--resume "$resume"} --validate "$@"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -149,6 +153,9 @@ for _ in $(seq 1 180); do
 done
 test -e "$tmp/gw/ready" || { tail -20 "$run/gateway-setup.log"; exit 1; }
 status=0
-python3 -B "$app/tool/lifecycle_scenarios.py" --state "$tmp/gw" --out "$run" \
+# ipv6_dual_exit swaps the lab for its dual-stack profile and needs these.
+export FW_LIFECYCLE_GATEWAY="$app/../node-os/tools/fortiswire/lifecycle-gateway.sh"
+export FW_LIFECYCLE_PACKAGE="$package" FW_LIFECYCLE_TMP="$tmp"
+python3 -B "$app/tool/lifecycle_scenarios.py" ${resume:+--resume "$resume"} --state "$tmp/gw" --out "$run" \
   --capture "$run/capture-cell.pcap" --capture "$run/capture-wifi.pcap" "$@" || status=$?
 exit "$status"

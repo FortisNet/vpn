@@ -4,7 +4,21 @@ The capture is everything the Android guest sent or received on its emulated
 "physical" interfaces. The only user-plane traffic allowed there is the
 tunnel's own outer UDP to the gateway endpoint. Everything else is reported.
 
-PASS means zero packets outside the tunnel. The housekeeping allowlist is
+Every packet outside the tunnel is put in one of three classes:
+
+  app           Anything not matched below. PASS means this count is zero.
+  system        Android's own probing of the UNDERLYING network, which runs
+                outside any VPN, also under lockdown, and which no app can
+                stop. Matched against the explicit list in SYSTEM below and
+                nothing wider. Reported, never dropped.
+  inbound_tail  TCP connections that were not opened in the slice and on
+                which the guest sends no payload: the far end retransmitting
+                or closing a connection made before the tunnel carried
+                traffic, and the guest's bare ACK or RST in reply.
+
+The strict total (all three) stays in the result as outside.count.
+
+The housekeeping allowlist is
 link plumbing that cannot carry user data and never leaves the emulated
 link. Each kind is counted and printed so a reader can audit it:
 
@@ -27,9 +41,37 @@ link. Each kind is counted and printed so a reader can audit it:
   link_error    An ICMP error that quotes one of the plumbing packets above,
                 such as the emulator router refusing adbd's multicast.
 
-Not allowed, on purpose: DNS to any resolver including the emulator's own
-(10.0.2.3 / fec0::3), any other mDNS, LLMNR, NetBIOS names, NTP, any TCP, any ICMP echo, any IPv6 that is
-not the discovery traffic above. Standard library only.
+The system list, entry by entry. Each one was observed from this API 35
+image with no app involved, and each is matched on content, not on address:
+
+  validation DNS   A or AAAA query for exactly connectivitycheck.gstatic.com,
+                   www.google.com or play.googleapis.com, sent to the
+                   resolver the network handed out by DHCP or RA. These are
+                   the names of NetworkMonitor's probe URLs.
+  validation HTTP  A TCP 80 connection whose request is GET /generate_204 for
+                   Host connectivitycheck.gstatic.com or play.googleapis.com,
+                   or GET /gen_204 for Host www.google.com (the fallback), to
+                   an address that resolver's answer gave for that name.
+                   NetworkMonitor repeats the probe from its DNS cache, so no
+                   fresh query is required.
+  validation HTTPS A TCP 443 connection whose TLS ClientHello names
+                   www.google.com, to an address a DNS answer gave for it,
+                   and opened within 3 s of a validation HTTP probe above:
+                   NetworkMonitor sends the two together. The same name
+                   without that companion stays `app`. play.googleapis.com
+                   over TLS is left out: Play services use that name too and
+                   the two cannot be told apart.
+  private DNS      TCP 853 to the DHCP-provided resolver (the opportunistic
+                   probe Android makes for every network). With a provider
+                   hostname configured (--private-dns): the query for that
+                   name to the DHCP resolver and TCP 853 to the addresses it
+                   resolved to. DoT to any other resolver stays `app`.
+
+NTP is not on the list: the system was not seen sending it with a VPN up.
+Everything else stays `app`, on purpose: DNS for any other name or to any
+other resolver, mDNS other than adbd's, LLMNR, NetBIOS names, NTP, QUIC, any
+other TCP, any ICMP echo, any IPv6 that is not the discovery traffic above.
+Standard library only.
 """
 import argparse
 import ipaddress
@@ -37,6 +79,13 @@ import json
 import struct
 import sys
 
+# Android's own probes of the underlying network. See the module text.
+SYSTEM_HTTP = {"connectivitycheck.gstatic.com": "/generate_204", "play.googleapis.com": "/generate_204",
+               "www.google.com": "/gen_204"}
+SYSTEM_HTTPS = ("www.google.com",)
+SYSTEM_NAMES = tuple(SYSTEM_HTTP)
+SYSTEM_PAIR = 3.0
+RESOLVERS = ("10.0.2.3", "fec0::3")
 HOUSEKEEPING = ("arp", "dhcp", "dhcpv6", "ndp", "mld", "igmp", "eapol", "adb", "tunnel_error", "link_error")
 GLOBAL_V6 = ipaddress.ip_network("2000::/3")
 EMULATOR_MACS = (b"\x52\x55\x0a", b"\x52\x56\x00")
@@ -175,6 +224,14 @@ class Packet:
         # connection that already existed, not something newly started.
         self.starts = True
         self.outside = kind != "tunnel" and kind not in HOUSEKEEPING
+        # For the three classes: (protocol, guest address, guest port, peer
+        # address, peer port), TCP flags, transport payload, the DNS
+        # question, and for an ICMP error the packet it quotes.
+        self.conn = None
+        self.flags = ""
+        self.data = b""
+        self.question = None
+        self.about = None
 
 
 def _transport(proto, body, quoted=False):
@@ -222,17 +279,140 @@ def _port_kind(name, source, target, payload):
     return f"{name}_other", f"{name} {source}>{target}", None
 
 
+def _details(packet, name, source, sport, target, dport, flags, payload, detail):
+    if packet.outbound:
+        packet.conn = (name, source, sport, target, dport)
+    else:
+        packet.conn = (name, target, dport, source, sport)
+    packet.flags = flags
+    packet.data = payload[:1500]
+    if packet.kind == "dns" and detail != "over-tls":
+        packet.question = detail
+
+
+def _server_name(data):
+    """The name in a TLS ClientHello, or None."""
+    try:
+        if data[0] != 0x16 or data[5] != 1:
+            return None
+        at = 5 + 4 + 2 + 32
+        at += 1 + data[at]
+        at += 2 + struct.unpack("!H", data[at:at + 2])[0]
+        at += 1 + data[at]
+        end = at + 2 + struct.unpack("!H", data[at:at + 2])[0]
+        at += 2
+        while at + 4 <= end:
+            kind, size = struct.unpack("!HH", data[at:at + 4])
+            at += 4
+            if kind == 0:
+                length = struct.unpack("!H", data[at + 3:at + 5])[0]
+                return data[at + 5:at + 5 + length].decode("ascii").lower()
+            at += size
+    except (IndexError, struct.error, UnicodeDecodeError):
+        pass
+    return None
+
+
+def _request(data):
+    """(host, path) of a plain HTTP GET, or None."""
+    if not data.startswith(b"GET "):
+        return None
+    lines = data.split(b"\r\n")
+    parts = lines[0].split(b" ")
+    host = [line[5:].strip() for line in lines[1:] if line[:5].lower() == b"host:"]
+    if len(parts) != 3 or len(host) != 1:
+        return None
+    return host[0].decode("ascii", "replace").lower(), parts[1].decode("ascii", "replace")
+
+
+def sort_outside(packets, addresses, resolvers=RESOLVERS, private_dns=None):
+    """Give every outside packet its class: `app`, `system` or
+    `inbound_tail`. `addresses` maps a name to the addresses DNS answers in
+    the capture gave it. Returns a list parallel to packets."""
+    resolvers = set(resolvers)
+    names = set(SYSTEM_NAMES) | ({private_dns.lower()} if private_dns else set())
+
+    streams = {}
+    for packet in packets:
+        if packet.conn and packet.conn[0] == "tcp":
+            entry = streams.setdefault(packet.conn, {"opened": None, "sent": 0, "first": b"", "questions": set()})
+            if packet.outbound:
+                if packet.flags == "S" and entry["opened"] is None:
+                    entry["opened"] = packet.time
+                if packet.data:
+                    entry["sent"] += len(packet.data)
+                    entry["first"] = entry["first"] or packet.data
+            if packet.question:
+                entry["questions"].add(packet.question)
+
+    def probe(conn):
+        """A validation HTTP probe: exact request, to an answered address."""
+        entry = streams[conn]
+        request = _request(entry["first"])
+        return bool(entry["opened"] is not None and conn[4] == 80 and request
+                    and SYSTEM_HTTP.get(request[0]) == request[1] and conn[3] in addresses.get(request[0], ()))
+
+    probes = sorted(streams[conn]["opened"] for conn in streams if probe(conn))
+
+    def stream_class(conn):
+        entry = streams[conn]
+        peer, port = conn[3], conn[4]
+        if port == 853:
+            mine = peer in resolvers or (private_dns and peer in addresses.get(private_dns.lower(), ()))
+            return "system" if mine else "app"
+        if port == 53:
+            ours = peer in resolvers and entry["questions"] and entry["questions"] <= names
+            return "system" if ours else "app"
+        if entry["opened"] is None:
+            return "inbound_tail" if entry["sent"] == 0 else "app"
+        if probe(conn):
+            return "system"
+        if port == 443:
+            name = _server_name(entry["first"])
+            paired = any(abs(entry["opened"] - time) <= SYSTEM_PAIR for time in probes)
+            if name in SYSTEM_HTTPS and peer in addresses.get(name, ()) and paired:
+                return "system"
+        return "app"
+
+    def one(packet):
+        if packet.kind == "icmp_error" and packet.about is not None:
+            about = packet.about
+            if about.conn in streams:
+                return stream_class(about.conn)
+            # The quoted packet is all there is. A segment that arrived
+            # without opening anything, or a bare ACK, FIN or RST the guest
+            # sent, belonged to an older connection. Anything else was new.
+            old = about.conn and about.conn[0] == "tcp" and about.flags and "S" not in about.flags \
+                and (not about.outbound or not about.data)
+            return "inbound_tail" if old else "app"
+        if not packet.conn:
+            return "app"
+        if packet.conn[0] == "tcp":
+            return stream_class(packet.conn)
+        if packet.kind == "dns" and packet.conn[4] == 53 and packet.conn[3] in resolvers and packet.question in names:
+            return "system"
+        return "app"
+
+    return [one(packet) for packet in packets]
+
+
 def _error(time, quoted, version, gateway, guests, host, where, outbound, peer):
     """An ICMP error is judged by the packet it quotes: an error about the
     tunnel's outer UDP or about link plumbing is plumbing. An error about
     anything else is the echo of a leak."""
-    about = _v4(time, quoted, gateway, guests, host, True) if version == 4 else _v6(time, quoted, gateway, guests, host, True)
+    # The quoted packet travelled the other way: the router answers what
+    # the guest sent, and the guest answers what arrived.
+    back = None if outbound is None else not outbound
+    about = (_v4(time, quoted, gateway, guests, host, True, back) if version == 4
+             else _v6(time, quoted, gateway, guests, host, True, back))
     if about.kind == "tunnel":
         return Packet(time, "tunnel_error", f"icmp error for tunnel {where}", outbound, peer)
     if not about.outside:
         return Packet(time, "link_error", f"icmp error for {about.kind} {where}", outbound, peer)
-    return Packet(time, "icmp_error", f"icmp error for [{about.summary}] {where}", outbound, peer,
-                  flow=f"icmp_error for {about.flow}")
+    packet = Packet(time, "icmp_error", f"icmp error for [{about.summary}] {where}", outbound, peer,
+                    flow=f"icmp_error for {about.flow}")
+    packet.about = about
+    return packet
 
 
 def classify(time, link, frame, gateway, guests, host="10.0.2.2"):
@@ -275,9 +455,8 @@ def _v4(time, body, gateway, guests, host, quoted=False, sent=None):
     proto = body[9]
     source = str(ipaddress.IPv4Address(body[12:16]))
     target = str(ipaddress.IPv4Address(body[16:20]))
-    # A packet quoted in an error from the router was sent by the guest.
-    outbound = quoted or (source in guests or source == "0.0.0.0" if guests else not source.startswith(host))
-    if sent is not None and not quoted:
+    outbound = source in guests or source == "0.0.0.0" if guests else not source.startswith(host)
+    if sent is not None:
         outbound = sent
     peer = target if outbound else source
     fragment = struct.unpack("!H", body[6:8])[0] & 0x1FFF
@@ -310,6 +489,7 @@ def _v4(time, body, gateway, guests, host, quoted=False, sent=None):
                     payload if kind == "dns" and name == "udp" else b"",
                     f"{kind} {detail} @{peer}" if detail else None)
     packet.starts = name != "tcp" or flags == "S"
+    _details(packet, name, source, sport, target, dport, flags, payload, detail)
     return packet
 
 
@@ -327,8 +507,8 @@ def _v6(time, body, gateway=None, guests=(), host=None, quoted=False, sent=None)
     local = lambda a: a.is_link_local or a.is_unspecified or (a.is_multicast and a.packed[1] & 15 <= 2)
     scope = "ipv6_global" if target in GLOBAL_V6 else "ipv6_other"
     # The emulator's router is fe80::2. Everything else on the link is the guest.
-    outbound = quoted or (str(source) != "fe80::2" and source not in GLOBAL_V6)
-    if sent is not None and not quoted:
+    outbound = str(source) != "fe80::2" and source not in GLOBAL_V6
+    if sent is not None:
         outbound = sent
     peer = str(target if outbound else source)
     if proto == 58 and inner:
@@ -355,6 +535,7 @@ def _v6(time, body, gateway=None, guests=(), host=None, quoted=False, sent=None)
                     payload if kind == "dns" and name == "udp" else b"",
                     f"{kind} {detail} @{peer}" if detail else f"{kind} {text} {peer}")
     packet.starts = name != "tcp" or flags == "S"
+    _details(packet, name, str(source), sport, str(target), dport, flags, payload, detail)
     return packet
 
 
@@ -367,10 +548,13 @@ def _window(path, start, end):
             yield time, link, frame
 
 
-def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16"), samples=25):
+def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16"), samples=25,
+          resolvers=RESOLVERS, private_dns=None):
     """Classify the slice [start, end) of one capture, or of several (one per
-    emulated NIC), and return the verdict as a dict."""
+    emulated NIC), and return the verdict as a dict. PASS: no `app` packet."""
     names = {}
+    addresses = {}
+    kept = []
     counts = {"tunnel": 0}
     house = dict.fromkeys(HOUSEKEEPING, 0)
     outside = {}
@@ -395,6 +579,10 @@ def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16")
                 known = names.setdefault(address, name)
                 if name and name not in known.split("|") and known.count("|") < 2:
                     names[address] = f"{known}|{name}"
+                # Only what the network's own resolver said counts as the
+                # address of a validation or Private DNS host.
+                if packet.conn and packet.conn[3] in resolvers:
+                    addresses.setdefault(name, set()).add(address)
         if start is not None and time < start:
             continue
         total += 1
@@ -405,6 +593,7 @@ def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16")
         elif not packet.outside:
             house[packet.kind] += 1
         else:
+            kept.append(packet)
             outside[packet.kind] = outside.get(packet.kind, 0) + 1
             outbound += bool(packet.outbound)
             if packet.peer:
@@ -412,15 +601,31 @@ def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16")
             flows[packet.flow] = flows.get(packet.flow, 0) + 1
             if packet.starts and packet.outbound:
                 opened[packet.flow] = opened.get(packet.flow, 0) + 1
-            # The first packets overall, and the first three of every kind.
-            seen = per_kind.get(packet.kind, 0)
-            per_kind[packet.kind] = seen + 1
-            if len(listed) < samples or seen < 3:
-                label = names.get(packet.peer)
-                listed.append({"time": round(time, 3), "kind": packet.kind,
-                               "from_guest": bool(packet.outbound),
-                               "packet": packet.summary + (f" ({label})" if label else "")})
+    # Two captures are read one after the other. The classes need time order.
+    kept.sort(key=lambda packet: packet.time)
+    sorted_into = sort_outside(kept, addresses, resolvers, private_dns)
+    classes = {"app": 0, "system": 0, "inbound_tail": 0}
+    by_class = {"app": {}, "system": {}, "inbound_tail": {}}
+    app_started = {}
+    for packet, group in zip(kept, sorted_into):
+        classes[group] += 1
+        label = _labelled(packet.flow, names)
+        by_class[group][label] = by_class[group].get(label, 0) + 1
+        if group == "app" and packet.starts and packet.outbound:
+            app_started[label] = app_started.get(label, 0) + 1
+        # The first packets overall, the first three of every kind, and
+        # the first twenty that count against the verdict.
+        seen = per_kind.get(packet.kind, 0)
+        per_kind[packet.kind] = seen + 1
+        counted = per_kind.get("class app", 0)
+        if group == "app":
+            per_kind["class app"] = counted + 1
+        if len(listed) < samples or seen < 3 or (group == "app" and counted < 20):
+            listed.append({"time": round(packet.time, 3), "kind": packet.kind, "class": group,
+                           "from_guest": bool(packet.outbound),
+                           "packet": packet.summary + (f" ({names[packet.peer]})" if packet.peer in names else "")})
     leaked = sum(outside.values())
+    top = lambda flows: dict(sorted(flows.items(), key=lambda item: -item[1])[:40])
     return {
         "capture": paths, "start": start, "end": end, "packets": total,
         "first": first, "last": last,
@@ -435,7 +640,13 @@ def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16")
                     # connection: a new connection, a datagram, an echo.
                     "guest_initiated": {_labelled(flow, names): count for flow, count in opened.items()},
                     "samples": listed},
-        "verdict": "pass" if leaked == 0 else "fail",
+        "classes": classes,
+        "app_flows": top(by_class["app"]), "system_flows": top(by_class["system"]),
+        "inbound_tail_flows": top(by_class["inbound_tail"]),
+        # App packets the guest sent to start something: the real leaks.
+        "app_started": app_started,
+        "strict_verdict": "pass" if leaked == 0 else "fail",
+        "verdict": "pass" if classes["app"] == 0 else "fail",
     }
 
 
@@ -489,11 +700,15 @@ def main(argv=None):
     parser.add_argument("--guest", action="append", help="guest IPv4 address (repeatable)")
     parser.add_argument("--control", action="store_true",
                         help="positive control: exit 0 only if IPv4 HTTPS and DNS were SEEN outside")
+    parser.add_argument("--resolver", action="append",
+                        help="resolver the underlying network handed out (repeatable, default 10.0.2.3 and fec0::3)")
+    parser.add_argument("--private-dns", help="Private DNS provider hostname configured in Android, if any")
     parser.add_argument("--require-tunnel", action="store_true", help="fail when no tunnel packet is in the slice")
     args = parser.parse_args(argv)
     address, _, port = args.gateway.rpartition(":")
     result = judge(args.capture, (address, int(port)), args.start, args.end,
-                   tuple(args.guest) if args.guest else ("10.0.2.15", "10.0.2.16"))
+                   tuple(args.guest) if args.guest else ("10.0.2.15", "10.0.2.16"),
+                   resolvers=tuple(args.resolver) if args.resolver else RESOLVERS, private_dns=args.private_dns)
     if args.control:
         result["control"] = control(result)
         ok = result["control"]["ipv4_https"] and result["control"]["dns"]

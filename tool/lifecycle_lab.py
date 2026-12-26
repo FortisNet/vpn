@@ -17,6 +17,9 @@ SERIAL = "emulator-5584"
 APP = "io.fortisnet.vpn"
 PROBE = "io.fortisnet.probe"
 GATEWAY = ("10.0.2.2", 41202)
+# What the emulated networks hand out: DHCP on both, and the router
+# advertisement of each documentation prefix the launcher sets.
+RESOLVERS = ("10.0.2.3", "fec0::3", "2001:db8:5584::3", "2001:db8:5585::3")
 
 # Status lines from lib/tunnel_status.dart, mapped to the native state.
 STATUS = {
@@ -39,6 +42,8 @@ STATUS = {
 # Foreground notice from FortisService.onStartCommand.
 NOTICE = {
     "Tunnel connected · Open to check protection": "active",
+    "Tunnel connected · Other traffic blocked": "active",
+    "Protection interrupted · Open to reconnect": "interrupted",
     "Access needs attention · Traffic paused": "rejected",
     "Gateway unavailable · Traffic paused": "blocked",
     "Reconnecting · Traffic paused": "reconnecting",
@@ -48,7 +53,7 @@ NOTICE = {
 
 
 class Lab:
-    def __init__(self, state, out, captures):
+    def __init__(self, state, out, captures, lag=0.0):
         self.state = state
         self.out = out
         self.captures = captures
@@ -56,7 +61,7 @@ class Lab:
         self.client = open(os.path.join(state, "client")).read().strip()
         self.command = open(os.path.join(state, "gateway-command")).read().strip()
         self.skew = 0.0
-        self.lag = 0.0
+        self.lag = lag
         self.journal = open(os.path.join(out, "run.log"), "a")
 
     def log(self, text):
@@ -141,6 +146,15 @@ class Lab:
             return "other"
         return None
 
+    def notice_text(self):
+        """The notification's own text, or None when there is none."""
+        text = self.sh("dumpsys notification --noredact", 20)
+        for block in text.split("NotificationRecord(")[1:]:
+            if f"pkg={APP} " in block or f"pkg={APP}\n" in block:
+                found = re.search(r"android\.text=\w+ \((.*?)\)\n", block)
+                return found.group(1) if found else "?"
+        return None
+
     def networks(self):
         """dumpsys connectivity as {transport: {id, validated, iface}} plus the default id."""
         text = self.sh("dumpsys connectivity", 25)
@@ -172,6 +186,14 @@ class Lab:
                 return round(time.time() - start, 1)
             time.sleep(1)
         return None
+
+    def sticky(self):
+        """Whether Android will restart the VPN service after a kill:
+        the service's last onStartCommand returned START_STICKY. None
+        when there is no service record."""
+        text = self.sh(f"dumpsys activity services {APP}", 20)
+        found = re.search(r"stopIfKilled=(true|false)", text)
+        return None if not found else found.group(1) == "false"
 
     def pid(self):
         return self.sh(f"pidof {APP}").strip()
@@ -319,11 +341,12 @@ class Lab:
         self.lag = found[len(found) // 2]
         return round(self.lag, 3)
 
-    def verdict(self, start, end):
+    def verdict(self, start, end, private_dns=None):
         """Judge host-clock times [start, end). Times in the result stay on
         the capture clock: add `lag` to compare them with host time."""
         time.sleep(max(0.0, end + 1.5 - time.time()))
-        return pcap_verdict.judge(self.captures, GATEWAY, start - self.lag, end - self.lag)
+        return pcap_verdict.judge(self.captures, GATEWAY, start - self.lag, end - self.lag,
+                                  resolvers=RESOLVERS, private_dns=private_dns)
 
 
 class Watch(threading.Thread):

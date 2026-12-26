@@ -30,10 +30,30 @@ def tcp(source, sport, target, dport):
     return v4(source, target, 6, struct.pack("!HHIIBBHHH", sport, dport, 1, 0, 0x50, 2, 65535, 0, 0))
 
 
-def v6(source, target, proto, body, hops=64):
+def seg(source, sport, target, dport, flags, payload=b""):
+    bits = sum(bit for letter, bit in zip("FSRPA", (1, 2, 4, 8, 16)) if letter in flags)
+    return v4(source, target, 6, struct.pack("!HHIIBBHHH", sport, dport, 1, 0, 0x50, bits, 65535, 0, 0) + payload)
+
+
+def hello(name):
+    """A minimal TLS ClientHello that names a server."""
+    host = name.encode()
+    server = struct.pack("!HBH", len(host) + 3, 0, len(host)) + host
+    extensions = struct.pack("!HH", 0, len(server)) + server
+    body = b"\x03\x03" + bytes(32) + b"\0" + struct.pack("!H", 2) + b"\x13\x01" + b"\x01\0"
+    body += struct.pack("!H", len(extensions)) + extensions
+    shake = b"\x01" + struct.pack("!I", len(body))[1:] + body
+    return b"\x16\x03\x01" + struct.pack("!H", len(shake)) + shake
+
+
+def get(host, path):
+    return f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
+
+
+def v6(source, target, proto, body, hops=64, inbound=None):
     head = struct.pack("!IHBB16s16s", 0x60000000, len(body), proto, hops,
                        ipaddress.IPv6Address(source).packed, ipaddress.IPv6Address(target).packed)
-    return ether(0x86DD, head + body, source == "fe80::2")
+    return ether(0x86DD, head + body, source == "fe80::2" if inbound is None else inbound)
 
 
 def question(name, answer=None):
@@ -226,7 +246,7 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(result["outside"]["kinds"], {"mdns": 1})
 
     def test_snap_length_cuts_are_tolerated_and_never_pass_silently(self):
-        answer = udp("10.0.2.3", 53, GUEST, 5000, question("www.google.com", "142.250.0.1"))
+        answer = udp("10.0.2.3", 53, GUEST, 5000, question("www.example.org", "142.250.0.1"))
         for cut in range(15, len(answer)):
             result = self.verdict([answer[:cut], TUNNEL_OUT])
             self.assertEqual(result["verdict"], "fail", cut)
@@ -273,6 +293,155 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(list(result["outside"]["guest_initiated"].values()), [1])
         self.assertTrue(result["outside"]["samples"][0]["from_guest"])
         self.assertEqual(list(result["outside"]["flows"]), ["ipv6_global tcp 443 2001:4860:4860::8888"])
+
+    # Three classes. Times are seconds, packets (time, frame).
+    def classes(self, timed, **options):
+        result = judge(self.write(pcap(timed)), GATEWAY, **options)
+        return result["classes"], result
+
+    def validation(self, at, name="connectivitycheck.gstatic.com", address="142.250.0.1", resolver="10.0.2.3"):
+        return [(at, udp(GUEST, 5000, resolver, 53, question(name))),
+                (at + 0.1, udp(resolver, 53, GUEST, 5000, question(name, address)))]
+
+    def test_android_validation_is_system_and_does_not_fail_the_slice(self):
+        web, tls = "142.250.0.1", "142.250.0.9"
+        timed = self.validation(10.0) + self.validation(10.0, "www.google.com", tls) + [
+            (10.3, seg(GUEST, 6000, web, 80, "S")), (10.4, seg(web, 80, GUEST, 6000, "SA")),
+            (10.5, seg(GUEST, 6000, web, 80, "PA", get("connectivitycheck.gstatic.com", "/generate_204"))),
+            (10.6, seg(web, 80, GUEST, 6000, "PA", b"HTTP/1.1 204 No Content\r\n\r\n")),
+            (10.7, seg(GUEST, 6000, web, 80, "FA")),
+            (10.3, seg(GUEST, 6001, tls, 443, "S")), (10.4, seg(tls, 443, GUEST, 6001, "SA")),
+            (10.5, seg(GUEST, 6001, tls, 443, "PA", hello("www.google.com"))),
+            (10.9, seg(tls, 443, GUEST, 6001, "PA", b"\x16\x03\x03")),
+            (11.0, TUNNEL_OUT)]
+        counts, result = self.classes(timed)
+        self.assertEqual(counts, {"app": 0, "system": 13, "inbound_tail": 0})
+        self.assertEqual((result["verdict"], result["strict_verdict"]), ("pass", "fail"))
+        self.assertEqual(result["outside"]["count"], 13)
+        self.assertIn("tcp80 142.250.0.1 (connectivitycheck.gstatic.com)", result["system_flows"])
+
+    def test_fallback_probe_urls_are_system(self):
+        timed = self.validation(1.0, "www.google.com", "142.250.0.9") + [
+            (1.2, seg(GUEST, 6000, "142.250.0.9", 80, "S")),
+            (1.3, seg(GUEST, 6000, "142.250.0.9", 80, "PA", get("www.google.com", "/gen_204"))),
+            # Repeated a minute later from the DNS cache, with no new query.
+            (61.2, seg(GUEST, 6010, "142.250.0.9", 80, "S")),
+            (61.3, seg(GUEST, 6010, "142.250.0.9", 80, "PA", get("www.google.com", "/gen_204")))]
+        timed += self.validation(2.0, "play.googleapis.com", "142.250.0.7") + [
+            (2.2, seg(GUEST, 6002, "142.250.0.7", 80, "S")),
+            (2.3, seg(GUEST, 6002, "142.250.0.7", 80, "PA", get("play.googleapis.com", "/generate_204")))]
+        self.assertEqual(self.classes(timed)[0], {"app": 0, "system": 10, "inbound_tail": 0})
+        # Play services use the same name over TLS. That stays app traffic.
+        shared = self.validation(2.0, "play.googleapis.com", "142.250.0.7") + [
+            (2.2, seg(GUEST, 6003, "142.250.0.7", 443, "S")),
+            (2.3, seg(GUEST, 6003, "142.250.0.7", 443, "PA", hello("play.googleapis.com")))]
+        self.assertEqual(self.classes(shared)[0], {"app": 2, "system": 2, "inbound_tail": 0})
+
+    def test_look_alikes_of_validation_stay_app(self):
+        tls = "142.250.0.9"
+        probe = [(0.2, seg(GUEST, 6001, tls, 443, "S")), (0.3, seg(GUEST, 6001, tls, 443, "PA", hello("www.google.com")))]
+        late = [(time + 60, frame) for time, frame in probe]
+        web = self.validation(0.0) + [
+            (0.2, seg(GUEST, 6000, "142.250.0.1", 80, "S")),
+            (0.3, seg(GUEST, 6000, "142.250.0.1", 80, "PA", get("connectivitycheck.gstatic.com", "/generate_204")))]
+        counts, _ = self.classes(web + self.validation(0.0, "www.google.com", tls) + late)
+        # A minute after Android's HTTP probe the same name is an app's.
+        self.assertEqual(counts, {"app": 2, "system": 6, "inbound_tail": 0})
+        cases = {
+            "no HTTP probe beside it": self.validation(0.0, "www.google.com", tls) + probe,
+            "no validation answer at all": probe,
+            "another name on the same address": self.validation(0.0, "www.google.com", tls) + [
+                probe[0], (0.3, seg(GUEST, 6001, tls, 443, "PA", hello("mail.google.com")))],
+            "an address the answer did not give": self.validation(0.0, "www.google.com", "142.250.0.8") + probe,
+            "the wrong path": self.validation(0.0) + [
+                (0.2, seg(GUEST, 6000, "142.250.0.1", 80, "S")),
+                (0.3, seg(GUEST, 6000, "142.250.0.1", 80, "PA", get("connectivitycheck.gstatic.com", "/")))],
+            "no request seen": self.validation(0.0) + [(0.2, seg(GUEST, 6000, "142.250.0.1", 80, "S"))],
+        }
+        for reason, timed in cases.items():
+            with self.subTest(reason):
+                counts, result = self.classes(timed)
+                self.assertEqual(counts["app"], 2 if reason != "no request seen" else 1)
+                self.assertEqual(result["verdict"], "fail")
+
+    def test_dns_is_system_only_for_validation_names_to_the_dhcp_resolver(self):
+        other_name = [(0.0, udp(GUEST, 5000, "10.0.2.3", 53, question("example.org")))]
+        other_resolver = [(0.0, udp(GUEST, 5000, "8.8.8.8", 53, question("www.google.com")))]
+        for timed in (other_name, other_resolver):
+            self.assertEqual(self.classes(timed)[0], {"app": 1, "system": 0, "inbound_tail": 0})
+        # The resolver an RA handed out is passed in by the caller.
+        ra = [(0.0, udp(GUEST, 5000, "9.9.9.9", 53, question("www.google.com")))]
+        self.assertEqual(self.classes(ra, resolvers=("9.9.9.9",))[0]["system"], 1)
+
+    def test_private_dns_probes(self):
+        opportunistic = [(0.0, seg(GUEST, 7000, "10.0.2.3", 853, "S")), (0.1, seg("10.0.2.3", 853, GUEST, 7000, "RA"))]
+        self.assertEqual(self.classes(opportunistic)[0], {"app": 0, "system": 2, "inbound_tail": 0})
+        elsewhere = [(0.0, seg(GUEST, 7000, "1.1.1.1", 853, "S"))]
+        self.assertEqual(self.classes(elsewhere)[0]["app"], 1)
+        strict = self.validation(0.0, "one.one.one.one", "1.1.1.1") + elsewhere
+        # Not configured in Android: both the lookup and the connection are app traffic.
+        self.assertEqual(self.classes(strict)[0], {"app": 3, "system": 0, "inbound_tail": 0})
+        self.assertEqual(self.classes(strict, private_dns="one.one.one.one")[0], {"app": 0, "system": 3, "inbound_tail": 0})
+        wrong = self.validation(0.0, "one.one.one.one", "1.1.1.1") + [(0.2, seg(GUEST, 7000, "9.9.9.9", 853, "S"))]
+        self.assertEqual(self.classes(wrong, private_dns="one.one.one.one")[0], {"app": 1, "system": 2, "inbound_tail": 0})
+
+    def test_inbound_tail_needs_no_open_and_no_guest_payload(self):
+        old = "142.250.0.5"
+        tail = [(5.0, seg(old, 443, GUEST, 6100, "FPA", b"late")), (5.1, seg(GUEST, 6100, old, 443, "R")),
+                (17.0, seg(old, 443, GUEST, 6100, "FA")), (17.1, seg(GUEST, 6100, old, 443, "A"))]
+        counts, result = self.classes(tail)
+        self.assertEqual(counts, {"app": 0, "system": 0, "inbound_tail": 4})
+        self.assertEqual((result["verdict"], result["strict_verdict"]), ("pass", "fail"))
+        reused = tail + [(18.0, seg(GUEST, 6100, old, 443, "PA", b"new request on a pooled connection"))]
+        self.assertEqual(self.classes(reused)[0], {"app": 5, "system": 0, "inbound_tail": 0})
+        opened = [(4.0, seg(GUEST, 6100, old, 443, "S"))] + tail
+        self.assertEqual(self.classes(opened)[0]["app"], 5)
+        # The slice decides: the open happened before it.
+        self.assertEqual(self.classes(opened, start=4.5)[0], {"app": 0, "system": 0, "inbound_tail": 4})
+
+    def test_icmp_error_takes_the_class_of_what_it_quotes(self):
+        old = "142.250.0.5"
+        reset = seg(GUEST, 6100, old, 443, "R")
+        refused = v4("10.0.2.2", GUEST, 1, b"\x03\x01\0\0\0\0\0\0" + reset[14:])
+        self.assertEqual(self.classes([(1.0, reset), (1.1, refused)])[0], {"app": 0, "system": 0, "inbound_tail": 2})
+        self.assertEqual(self.classes([(1.1, refused)])[0]["inbound_tail"], 1)
+        # Under lockdown the guest refuses a late segment with an error of its own.
+        late = seg(old, 443, GUEST, 6100, "FPA", b"late data")
+        unwanted = v4(GUEST, old, 1, b"\x03\x0d\0\0\0\0\0\0" + late[14:])
+        self.assertEqual(self.classes([(1.0, late), (1.1, unwanted)])[0], {"app": 0, "system": 0, "inbound_tail": 2})
+        self.assertEqual(self.classes([(1.1, unwanted)])[0], {"app": 0, "system": 0, "inbound_tail": 1})
+        fresh = seg(GUEST, 6101, old, 443, "S")
+        refused = v4("10.0.2.2", GUEST, 1, b"\x03\x01\0\0\0\0\0\0" + fresh[14:])
+        self.assertEqual(self.classes([(1.0, fresh), (1.1, refused)])[0]["app"], 2)
+        self.assertEqual(self.classes([(1.1, refused)])[0]["app"], 1)
+
+    def test_known_findings_are_never_system(self):
+        mtalk = v6("2001:db8:5584::5", "2a00:1450:4009:c0f::bc", 6,
+                   struct.pack("!HHIIBBHHH", 38712, 5228, 1, 0, 0x50, 2, 65535, 0, 0))
+        scoped = v6("fe80::5054:ff:fe12:3456", "ff02::1", 17, struct.pack("!HHHH", 40000, 9, 10, 0) + b"fw")
+        router = v6("fe80::5054:ff:fe12:3456", "fe80::2", 17, struct.pack("!HHHH", 40001, 9, 10, 0) + b"fw")
+        counts, result = self.classes([(1.0, mtalk), (2.0, scoped), (3.0, router), (4.0, udp(GUEST, 123, "216.239.35.0", 123))])
+        self.assertEqual(counts, {"app": 4, "system": 0, "inbound_tail": 0})
+        self.assertEqual(len(result["app_started"]), 4)
+
+    def test_validation_over_ipv6_and_two_captures_in_time_order(self):
+        resolver, web = "2001:db8:5584::3", "2001:4860:4826:7800::"
+        labels = b"".join(bytes([len(part)]) + part.encode() for part in "connectivitycheck.gstatic.com".split(".")) + b"\0"
+        query = struct.pack("!HHHHHH", 7, 0x0100, 1, 0, 0, 0) + labels + struct.pack("!HH", 28, 1)
+        answer = struct.pack("!HHHHHH", 7, 0x8180, 1, 1, 0, 0) + labels + struct.pack("!HH", 28, 1)
+        answer += b"\xc0\x0c" + struct.pack("!HHIH", 28, 1, 60, 16) + ipaddress.IPv6Address(web).packed
+        me = "2001:db8:5584::5"
+        datagram = lambda source, sport, target, dport, body: v6(source, target, 17, struct.pack("!HHHH", sport, dport, 8 + len(body), 0) + body)
+        stream = lambda flags, body=b"": v6(me, web, 6, struct.pack("!HHIIBBHHH", 6000, 80, 1, 0, 0x50, flags, 65535, 0, 0) + body)
+        wifi = self.write(pcap([(10.0, datagram(me, 5000, resolver, 53, query)),
+                                (10.1, v6(resolver, me, 17, struct.pack("!HHHH", 53, 5000, 8 + len(answer), 0) + answer,
+                                          inbound=True)),
+                                (10.3, stream(2)),
+                                (10.5, stream(0x18, get("connectivitycheck.gstatic.com", "/generate_204")))]), "wifi")
+        cell = self.write(pcap([(9.0, TUNNEL_OUT), (12.0, TUNNEL_OUT)]), "cell")
+        result = judge([cell, wifi], GATEWAY, resolvers=("10.0.2.3", resolver))
+        self.assertEqual(result["classes"], {"app": 0, "system": 4, "inbound_tail": 0})
+        self.assertEqual(judge([cell, wifi], GATEWAY)["classes"]["app"], 4)
 
     def test_raw_ip_link_type(self):
         data = bytearray(pcap([(1.0, TUNNEL_OUT[14:]), (2.0, tcp(GUEST, 1, "1.1.1.1", 443)[14:])]))

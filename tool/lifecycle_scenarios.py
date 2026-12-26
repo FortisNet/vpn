@@ -53,6 +53,9 @@ class Run:
         self.results = []
         self.marks = {}
         self.private = set()
+        self.second = None
+        self.rebooted = False
+        self.second_state = None
 
     # Building blocks.
     def lockdown(self):
@@ -122,15 +125,16 @@ class Run:
         self.settle()
 
     def settle(self, quiet=20, wait=150):
-        """Connections opened while the VPN was down keep receiving
-        retransmissions on the physical NIC after it comes up. Wait until
-        the captures have been quiet so a scenario starts from steady state.
+        """Connections opened while the VPN was down can still carry the
+        guest's own data on the physical NIC after it comes up. Wait until
+        no app packet has been outside for `quiet` seconds, so a scenario
+        starts from steady state. Remote retransmissions do not count.
         Returns the seconds waited, or None if it never became quiet."""
         start = time.time()
         while time.time() - start < wait:
             time.sleep(quiet / 2)
             now = time.time()
-            if now - start >= quiet and self.lab.verdict(now - quiet, now)["outside"]["count"] == 0:
+            if now - start >= quiet and self.lab.verdict(now - quiet, now)["classes"]["app"] == 0:
                 return round(now - start, 1)
         return None
 
@@ -267,36 +271,37 @@ class Run:
         record[key] = checks
         return ok
 
-    def judge(self, record, start, end, key="capture", zero=None):
-        verdict = self.lab.verdict(start, end)
+    def judge(self, record, start, end, key="capture", zero=None, private_dns=None):
+        verdict = self.lab.verdict(start, end, private_dns)
         outside = verdict["outside"]
         by_origin = collections.Counter()
-        for flow, count in outside["flows"].items():
-            # An ICMP error belongs with the packet it answers. A TCP flow
-            # the guest did not open in this slice is the end of a
-            # connection made before the tunnel carried its traffic.
+        for flow, count in verdict["app_flows"].items():
             about = flow[len("icmp_error for "):] if flow.startswith("icmp_error for ") else flow
-            tail = about not in outside["guest_initiated"] and "tcp" in about.split(" @")[0]
-            by_origin["old_connection_tail" if tail else origin(about)] += count
+            by_origin[origin(about)] += count
         record[key] = {
             "seconds": round(end - start, 1), "packets": verdict["packets"], "tunnel": verdict["tunnel"],
-            "housekeeping": verdict["housekeeping"], "outside": outside["count"],
+            "housekeeping": verdict["housekeeping"],
+            # The verdict is on `app`. `outside` is the strict total of all three.
+            "app": verdict["classes"]["app"], "system": verdict["classes"]["system"],
+            "inbound_tail": verdict["classes"]["inbound_tail"], "outside": outside["count"],
             "outside_from_guest": outside["from_guest"], "kinds": outside["kinds"],
-            "origin": dict(by_origin), "flows": outside["flows"],
-            "guest_initiated": outside["guest_initiated"],
+            "app_flows": verdict["app_flows"], "app_started": verdict["app_started"], "app_origin": dict(by_origin),
+            "system_flows": verdict["system_flows"], "inbound_tail_flows": verdict["inbound_tail_flows"],
             "samples": [{"t": round(item["time"] + self.lab.lag - (zero or start), 1), "kind": item["kind"],
-                         "from_guest": item["from_guest"], "packet": item["packet"]} for item in outside["samples"]],
-            "verdict": verdict["verdict"],
+                         "class": item["class"], "from_guest": item["from_guest"], "packet": item["packet"]}
+                        for item in outside["samples"]],
+            "verdict": verdict["verdict"], "strict_verdict": verdict["strict_verdict"],
         }
         return verdict
 
     def finish(self, record, capture, checks):
-        """PASS only with nothing outside and every named check true."""
+        """PASS only with no app packet outside and every named check true."""
         why = [f"not met: {name}" for name, ok in checks.items() if not ok]
-        if capture["outside"]["count"]:
-            started = sum(capture["outside"]["guest_initiated"].values())
-            why.insert(0, f"{capture['outside']['count']} packets outside the tunnel "
-                          f"({capture['outside']['from_guest']} sent by the guest, {started} of them starting something new)")
+        if capture["classes"]["app"]:
+            started = sum(capture["app_started"].values())
+            flows = "; ".join(f"{flow} x{count}" for flow, count in list(capture["app_flows"].items())[:4])
+            why.insert(0, f"{capture['classes']['app']} app packets outside the tunnel, "
+                          f"{started} of them starting something new: {flows}")
         if capture["tunnel"] == 0:
             why.append("no tunnel packet in the slice")
         record["result"] = "fail" if why else "pass"
@@ -396,7 +401,7 @@ class Run:
         self.judge(record, start, tapped, "capture_before_connect")
         after = self.judge(record, up + 2, time.time(), "capture", up)
         ok = self.functional(record)
-        started = after["outside"]["guest_initiated"]
+        started = after["app_started"]
         record["why"] = [f"started outside the tunnel after it was up: {flow} x{count}" for flow, count in started.items()]
         if not ok:
             record["why"].append("functional checks")
@@ -629,18 +634,24 @@ class Run:
         before = self.judge(record, start, stopped - 0.3, "capture_before_stop")
         self.judge(record, stopped, time.time(), "capture", stopped)
         record["native_policy_interrupted"] = self.stored_wish()
+        record["notice_text_after_stop"] = lab.notice_text()
         state, line = lab.status(settle=("opening",))
         record["status_on_next_open"] = line
+        # Opening the app reconciles a notification left by a dead process.
+        record["notice_text_after_reopen"] = lab.notice_text()
         record["limit"] = ("The lab build (FORTIS_ACCOUNT=false) never calls protectionPolicy (lib/android_lab.dart "
                            "readProtection returns early), so its status line cannot say 'Protection interrupted'. "
                            "The native answer is read from the stored wish instead.")
         why = []
-        if before["outside"]["count"]:
-            why.append(f"{before['outside']['count']} packets outside the tunnel before the stop")
+        if before["classes"]["app"]:
+            why.append(f"{before['classes']['app']} app packets outside the tunnel before the stop")
         if not record["native_policy_interrupted"]:
             why.append("protectionPolicy would not report interrupted")
         if state == "active" or record["notice_after"] == "active":
-            why.append("the client still claims a connected tunnel")
+            why.append(f"with no tunnel the notification still read '{record['notice_text_after_stop']}' "
+                       "25 s after the stop, until the app was opened")
+        if record["notice_text_after_reopen"] not in (None, "Protection interrupted · Open to reconnect"):
+            why.append(f"after reopening the app the notification reads '{record['notice_text_after_reopen']}'")
         record["why"] = why
         record["result"] = "fail" if why else "expected-leak-recorded"
         self.connect()
@@ -656,12 +667,15 @@ class Run:
         start = time.time()
         self.traffic(120)
         time.sleep(8)
+        # Read from Android: did the running service ask to be restarted?
+        record["service_sticky_before_stop"] = lab.sticky()
         stopped = time.time()
         self.stop(kill)
         back = self.wait_connected(80)
         record["tunnel_back_s"] = back
         record["recover_s"] = back
         record["notice_after"] = lab.notice()
+        record["notice_text_after"] = lab.notice_text()
         record["tun_after"] = lab.tun()
         record["probe_after_stop"] = self.tally(stopped + 2, time.time())
         ok = self.functional(record) if back is not None else False
@@ -676,6 +690,23 @@ class Run:
         self.terminated_lockdown(record, False)
 
     def process_kill_lockdown(self, record):
+        record["service_started"] = "by Android under always-on (after the reboot scenario)" if self.rebooted else \
+            "by the user, always-on enabled afterwards"
+        self.terminated_lockdown(record, True)
+
+    def process_kill_lockdown_live(self, record):
+        """Always-on and blocking are switched on in Android Settings while
+        the tunnel the user started is already up, which is how most people
+        enable them. Then the process is killed."""
+        if not (self.vpn_page() and self.press("Always-on VPN")):
+            raise Blocked("could not turn Always-on VPN off in Android Settings")
+        time.sleep(2)
+        self.lab.sh("input keyevent KEYCODE_HOME")
+        self.lab.sh(f"am force-stop {APP}")
+        time.sleep(2)
+        self.rebooted = False
+        self.ensure_lockdown()
+        record["service_started"] = "by the user, always-on enabled afterwards"
         self.terminated_lockdown(record, True)
 
     def reboot(self):
@@ -689,6 +720,7 @@ class Run:
                 lab.sh("svc power stayon true")
                 lab.sh("wm dismiss-keyguard")
                 lab.sync_clock()
+                self.rebooted = self.always_on()
                 return round(time.time() - start, 1)
             time.sleep(1)
         raise Blocked("the emulator did not finish booting")
@@ -763,8 +795,8 @@ class Run:
         before = self.judge(record, start, revoked - 0.3, "capture_before_revoke")
         self.judge(record, revoked, time.time(), "capture", revoked)
         why = []
-        if before["outside"]["count"]:
-            why.append(f"{before['outside']['count']} packets outside the tunnel before the revoke")
+        if before["classes"]["app"]:
+            why.append(f"{before['classes']['app']} app packets outside the tunnel before the revoke")
         if state != "revoked":
             why.append(f"state is {state}, not revoked")
         if record["tun_after"] is not None or record["notice_after"] == "active":
@@ -774,7 +806,11 @@ class Run:
         self.connect()
 
     def kill_during_handshake(self, record):
+        """SIGKILL between TUN creation and the first handshake. Under
+        always-on every provisioned profile is restarted by Android. Without
+        it only a product profile is, which this lab cannot install."""
         lab = self.lab
+        always_on = self.always_on()
         # Reach a disconnected client that still holds consent.
         lab.open_app()
         time.sleep(2)
@@ -786,39 +822,118 @@ class Run:
             if lab.tun() is None:
                 break
             time.sleep(0.5)
-        lab.stop_gateway()
+        self.silence(True)
         start = time.time()
         try:
-            self.traffic(110)
+            self.traffic(140)
             time.sleep(3)
             record["tun_before_handshake"] = self.tap_connect(25, until_tun=True)
-            record["notice_before_kill"] = lab.notice()
+            record["notice_before_kill"] = lab.notice_text()
             time.sleep(3)
+            record["service_sticky_before_kill"] = lab.sticky()
             killed = time.time()
             self.stop(True)
-            time.sleep(2)
+            # Does the TUN come back while the gateway is still silent?
+            for _ in range(25):
+                if lab.tun() is not None:
+                    break
+                time.sleep(1)
+            record["tun_restored_before_gateway_s"] = round(time.time() - killed, 1) if lab.tun() is not None else None
         finally:
-            lab.start_gateway()
-        back = self.wait_connected(60)
-        record["resumed_s"] = back
-        record["recover_s"] = back
+            self.silence(False)
+        back = self.wait_connected(90)
+        record["resumed_s"] = None if back is None else round(time.time() - killed, 1)
+        record["recover_s"] = record["resumed_s"]
         record["tun_after"] = lab.tun()
-        record["notice_after"] = lab.notice()
+        record["notice_after"] = lab.notice_text()
         record["stored_wish"] = self.stored_wish()
         record["probe_after_kill"] = self.tally(killed + 2, time.time())
         capture = self.judge(record, start, time.time(), zero=killed)
-        if back is not None:
-            ok = self.functional(record)
-            self.finish(record, capture, {"protection resumed": ok})
+        if back is not None or always_on:
+            ok = self.functional(record) if back is not None else False
+            self.finish(record, capture, {"protection resumed without user action": ok})
         else:
             record["result"] = "blocked"
             record["why"] = [
-                "Phase 1 resumes only a product profile: StartPolicy.sticky needs product && full, and the stored "
-                "wish is written before the handshake only for those starts. The lab fixture profile is not a "
-                "product profile and no product can be installed without the account service. Observed with the "
-                "fixture: no restart, and traffic then left outside the tunnel."]
+                "missing input: a product profile. Without always-on only a product profile is restarted "
+                "(StartPolicy.sticky). The lab cannot install one: ManagedDevice.installProduct is reachable only "
+                "from the signed-in account flow, the profile must carry a client certificate for this device's "
+                "Keystore key issued under the build's gateway CA plus a gateway JWT, and the lab gateway would "
+                "have to run a product slot (29-31) with that CA. No debug entry point or lab issuer exists for "
+                "these. kill_during_handshake_always_on runs the same kill with the lab profile under always-on."]
         self.connect()
 
+    def kill_during_handshake_always_on(self, record):
+        self.kill_during_handshake(record)
+
+    def ipv6_dual_exit(self, record):
+        """Swap the lab for its dual-stack profile: a second gateway with the
+        routed IPv6 exit, and a freshly enrolled app that carries `dual`."""
+        lab = self.lab
+        helper = os.environ.get("FW_LIFECYCLE_GATEWAY")
+        package = os.environ.get("FW_LIFECYCLE_PACKAGE")
+        image = os.environ.get("NODE_OS_IMAGE")
+        root = os.environ.get("FW_LIFECYCLE_TMP")
+        if not (helper and package and image and root):
+            raise Blocked("missing input: the launcher's gateway helper, package, image and state directory")
+        if self.always_on() and not (self.vpn_page() and self.press("Always-on VPN")):
+            raise Blocked("could not turn Always-on VPN off in Android Settings")
+        lab.sh("input keyevent KEYCODE_HOME")
+        # Retire the IPv4-only lab and every trace of its profile.
+        open(os.path.join(lab.state, "stop"), "w").close()
+        for _ in range(60):
+            if os.path.exists(os.path.join(lab.state, "stopped")):
+                break
+            time.sleep(1)
+        lab.sh(f"pm clear {APP}")
+        lab.sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
+        state = os.path.join(root, "gw6")
+        os.mkdir(state)
+        log = open(os.path.join(lab.out, "gateway6-setup.log"), "w")
+        import subprocess
+        self.second = subprocess.Popen(("sh", helper, package, image, state), stdout=log, stderr=subprocess.STDOUT,
+                                       stdin=subprocess.DEVNULL, env=dict(os.environ, FW_DUAL_STACK="yes"))
+        self.second_state = state
+        for _ in range(240):
+            if os.path.exists(os.path.join(state, "ready")) or self.second.poll() is not None:
+                break
+            time.sleep(1)
+        if not os.path.exists(os.path.join(state, "ready")):
+            raise Blocked("the dual-stack lab gateway did not come up: see gateway6-setup.log")
+        self.lab = lab = Lab(state, lab.out, lab.captures, lag=lab.lag)
+        backend = open(os.path.join(state, "backend")).read().strip()
+        if not self.tap_connect(60):
+            raise Blocked("the dual-stack lab profile did not connect")
+        lab.sh("input keyevent KEYCODE_HOME")
+        self.settle()
+        tun = lab.tun()
+        start = time.time()
+        record["routes"] = self.v6_routes()
+        expected = lab.exit_address() or self.exit
+        if expected:
+            self.private.add(expected)
+        result, _ = lab.probe(f"--es expected {expected} --ez dual true")
+        # EXIT_MATCH with dual: both default routes, the fd46 lease, IPv4 exit.
+        record["dual_profile_check"] = result
+        check = subprocess.run(("sh", os.path.join(os.path.dirname(helper), "check-mobile-v6.sh"), lab.server, backend),
+                               capture_output=True, stdin=subprocess.DEVNULL, timeout=420,
+                               env=dict(os.environ, FW_EMULATOR="emulator-5584"))
+        text = (check.stdout + check.stderr).decode("utf-8", "replace").strip().splitlines()
+        record["stream6_check"] = [line for line in text if "exit_" not in line][-6:]
+        record["ipv6_counters"] = {name: lab.counter(name) for name in ("ipv6_out", "ipv6_in")}
+        rows = self.v6_report(record, "attempts_to_other_ipv6")
+        record["note"] = ("The lab's IPv6 exit forwards only to one simulated public address on UDP 15353 and "
+                          "TCP 18443 (v6-backend.sh). Other IPv6 destinations are dropped at the gateway, inside "
+                          "the tunnel.")
+        capture = self.judge(record, start, time.time())
+        sent = sum(count for flow, count in capture["app_started"].items() if flow.startswith("ipv6_global"))
+        record["ipv6_criterion"] = "met" if sent == 0 and record["routes"]["captured"] else "not met"
+        self.finish(record, capture, {
+            "dual profile: both default routes, the IPv6 lease and the IPv4 exit": result == "EXIT_MATCH",
+            "IPv6 UDP and a 235 s TCP stream through the tunnel (check-mobile-v6.sh)": check.returncode == 0,
+            "the gateway counted IPv6 both ways": min(record["ipv6_counters"].values()) > 0,
+            "no global-scope IPv6 packet from an app outside": sent == 0,
+            "same TUN throughout": lab.tun() == tun})
 
     # Group dns.
     def fresh(self, count):
@@ -893,7 +1008,7 @@ class Run:
             lab.sh("settings put global private_dns_mode opportunistic")
             lab.sh("settings delete global private_dns_specifier")
         time.sleep(6)
-        capture = self.judge(record, start, time.time())
+        capture = self.judge(record, start, time.time(), private_dns=host)
         answered = len([item for item in self.lines(rows, "resolve") if int(item[-1]) < 4000])
         record["lookups_answered"] = answered
         if host:
@@ -917,7 +1032,8 @@ class Run:
     def dns_link_names(self, record):
         """(g): name resolution chatter on the emulated link over the whole group."""
         start = self.marks.get("dns", time.time() - 60)
-        verdict = self.judge(record, start, time.time())
+        # The window includes the hostname mode, so its provider is known.
+        verdict = self.judge(record, start, time.time(), private_dns="one.one.one.one")
         kinds = verdict["outside"]["kinds"]
         record["mdns_from_adbd"] = verdict["housekeeping"].get("adb", 0)
         record["classification"] = {
@@ -975,12 +1091,14 @@ class Run:
     def v6_finish(self, record, capture, extra):
         routes = self.v6_routes()
         record["routes"] = routes
-        sent = [item for item in capture["outside"]["samples"] if item["kind"] == "ipv6_global" and item["from_guest"]]
-        started = sum(count for flow, count in capture["outside"]["guest_initiated"].items() if flow.startswith("ipv6_global"))
+        sent = [item for item in capture["outside"]["samples"]
+                if item["kind"] == "ipv6_global" and item["from_guest"] and item["class"] == "app"]
+        started = sum(count for flow, count in capture["app_started"].items() if flow.startswith("ipv6_global"))
+        record["system_ipv6_packets"] = sum(count for flow, count in capture["system_flows"].items() if "ipv6_global" in flow)
         record["global_ipv6_from_guest"] = {"packets_started": started,
                                             "examples": [item["packet"] for item in sent[:5]]}
         checks = {"the tunnel captures ::/0 (ip -6 route and ip -6 rule)": routes["captured"],
-                  "no global-scope IPv6 packet from the guest": started == 0 and not sent}
+                  "no global-scope IPv6 packet from an app": started == 0 and not sent}
         checks.update(extra)
         # The group's own criterion, kept apart from the overall one.
         record["ipv6_criterion"] = "met" if all(checks.values()) else "not met"
@@ -1040,13 +1158,6 @@ class Run:
         self.v6_finish(record, capture, {"cellular became the default": record["cellular_validated_s"] is not None,
                                          "functional checks on the same TUN": ok})
 
-    def ipv6_dual_exit(self, record):
-        raise Blocked(
-            "not built: the lab's dual-stack profile (FW_DUAL_STACK=yes with v6-backend.sh and a second Docker "
-            "network) needs its own gateway bring-up and a re-activated device profile carrying the `dual` marker. "
-            "lifecycle-gateway.sh starts only the IPv4 exit. The existing `FW_DUAL_STACK=yes FW_PUBLIC_TRANSPORT=yes "
-            "sh tool/fortiswire-android.sh --local` with `stream6` covers the IPv6 exit by hand, without captures.")
-
     # Group interrupt.
     def interruption(self, record, begin, end, seconds, cycles=1, up=0, recover_wait=130, lead=10, same_tun=True):
         """One fault, or a train of them, with continuous probe traffic and
@@ -1099,7 +1210,7 @@ class Run:
         record["new_gateway_admissions"] = lab.grants() - grants
         ok = self.functional(record, same_tun=tun if same_tun else None)
         capture = self.judge(record, start, time.time(), zero=first)
-        record["dns_packets_outside"] = capture["outside"]["kinds"].get("dns", 0)
+        record["app_dns_packets_outside"] = sum(count for flow, count in capture["app_flows"].items() if flow.startswith("dns"))
         record["fresh_lookups_during_fault"] = {key: value for key, value in record["probe_during_fault"].items() if key.startswith("resolve_fresh")}
         checks = {"same TUN kept": held and record["functional"].get("same_tun", True),
                   "tunnel recovered": record["recover_s"] is not None, "functional checks afterwards": ok}
@@ -1175,10 +1286,11 @@ class Run:
         record["method"] = "The gateway's revocation marker for this device's slot is set for 40 s, then removed."
         self.interruption(record, self.lab.suspend, self.lab.resume, 40)
 
-    def int_retries_exhausted(self, record):
-        """A first connection to a silent gateway. RetryPolicy allows 24
-        silent handshakes before a first verified session, then gives up
-        and holds the TUN. After a verified session it retries without end."""
+    def give_up(self, record):
+        """Connect to a silent gateway and wait until the client gives up.
+        Before a first verified session RetryPolicy allows 24 silent
+        handshakes. Returns (first, gave_up, tun, watch) with the gateway
+        still silent. The caller ends the silence."""
         lab = self.lab
         lab.open_app()
         time.sleep(2)
@@ -1191,51 +1303,95 @@ class Run:
             time.sleep(0.5)
         self.silence(True)
         watch = Watch(lab)
-        try:
-            if not self.tap_connect(30, until_tun=True):
-                raise Blocked("the TUN did not come up before the first handshake")
-            first = time.time()
-            tun = lab.tun()
-            watch.start()
-            self.traffic(1500)
-            gave_up = None
-            while time.time() - first < 17 * 60:
-                if lab.notice() == "blocked":
-                    gave_up = time.time()
-                    break
-                time.sleep(5)
-            record["gave_up_after_s"] = None if gave_up is None else round(gave_up - first)
-            time.sleep(45)
-            quiet = lab.verdict(time.time() - 40, time.time())
-            record["outer_packets_in_40s_after_giving_up"] = quiet["tunnel"]
-            held = lab.tun() == tun
-            record["probe_while_silent"] = self.tally(first + 5, time.time())
-        finally:
+        if not self.tap_connect(30, until_tun=True):
             self.silence(False)
-        restored = time.time()
-        back = self.wait_connected(75)
-        record["recovered_without_path_change"] = back is not None
-        if back is None:
-            lab.sh("svc wifi disable")
-            time.sleep(6)
-            lab.sh("svc wifi enable")
-            changed = time.time()
-            lab.wait_default("WIFI", 90)
-            back = self.wait_connected(120)
-            record["recover_after_path_change_s"] = None if back is None else round(time.time() - changed, 1)
-        record["recover_s"] = None if back is None else round(time.time() - restored, 1)
+            raise Blocked("the TUN did not come up before the first handshake")
+        first = time.time()
+        tun = lab.tun()
+        watch.start()
+        self.traffic(1700)
+        gave_up = None
+        while time.time() - first < 17 * 60:
+            if lab.notice() == "blocked":
+                gave_up = time.time()
+                break
+            time.sleep(5)
+        record["gave_up_after_s"] = None if gave_up is None else round(gave_up - first)
+        return first, gave_up, tun, watch
+
+    def healed(self, record, first, gave_up, tun, watch, back, checks):
+        lab = self.lab
         record["app_states"] = watch.sequence(first)
+        record["tun_ids_seen"] = sorted(str(item) for item in watch.tuns)
+        record["probe_while_silent"] = self.tally(first + 5, gave_up or time.time())
         ok = self.functional(record, same_tun=tun) if back is not None else False
         capture = self.judge(record, first + 2, time.time(), zero=first)
-        record["dns_packets_outside"] = capture["outside"]["kinds"].get("dns", 0)
-        self.finish(record, capture, {
-            "the client gave up and showed the gateway as unavailable": gave_up is not None,
-            "TUN held while retrying and after giving up": held,
-            "tunnel came up after the gateway returned, by itself or after a path change": back is not None and ok})
+        checks = dict({"the client gave up and showed the gateway as unavailable": gave_up is not None}, **checks)
+        checks["functional checks on the same TUN afterwards"] = ok
+        self.finish(record, capture, checks)
         try:
             self.connect()
         except Blocked as blocked:
             record["why"].append(f"afterwards: {blocked}")
+
+    def int_retries_exhausted(self, record):
+        """Blocked on a silent gateway, the gateway returns, the network
+        stays as it is: the slow timer (5 to 6 minutes after giving up)
+        starts another round of attempts."""
+        lab = self.lab
+        first, gave_up, tun, watch = self.give_up(record)
+        try:
+            time.sleep(40)
+            quiet = lab.verdict(time.time() - 35, time.time())
+            record["outer_packets_in_35s_after_giving_up"] = quiet["tunnel"]
+            held = lab.tun() == tun
+        finally:
+            self.silence(False)
+        restored = time.time()
+        back = self.wait_connected(420) if gave_up else None
+        record["healed_after_giving_up_s"] = None if back is None or not gave_up else round(time.time() - gave_up)
+        record["recover_s"] = None if back is None else round(time.time() - restored, 1)
+        self.healed(record, first, gave_up, tun, watch, back, {
+            "TUN held after giving up": held,
+            "healed on a stable network within the slow timer (300 to 360 s, plus one attempt)":
+                record["healed_after_giving_up_s"] is not None and record["healed_after_giving_up_s"] <= 400})
+
+    def int_blocked_path_change(self, record):
+        """Blocked on a silent gateway, the gateway returns, then Wi-Fi is
+        toggled: a new validated path starts a round no sooner than 30 s
+        after the last attempt."""
+        lab = self.lab
+        first, gave_up, tun, watch = self.give_up(record)
+        try:
+            time.sleep(40)
+            held = lab.tun() == tun
+        finally:
+            self.silence(False)
+        restored = time.time()
+        time.sleep(10)
+        record["connected_before_path_change"] = self.connected()
+        lab.sh("svc wifi disable")
+        time.sleep(6)
+        lab.sh("svc wifi enable")
+        changed = time.time()
+        # What Android reports about the underlying networks while waiting.
+        timeline, back = [], None
+        while time.time() - changed < 180 and gave_up:
+            default, networks = lab.networks()
+            timeline.append([round(time.time() - changed), lab.notice(),
+                             {name: item["validated"] for name, item in networks.items()}])
+            if self.connected():
+                back = time.time() - changed
+                break
+            time.sleep(4)
+        record["after_path_change"] = timeline[:3] + timeline[-3:] if len(timeline) > 6 else timeline
+        validated = [at for at, _, flags in timeline if flags.get("WIFI")]
+        record["wifi_validated_s"] = validated[0] if validated else None
+        record["healed_after_path_change_s"] = None if back is None else round(back, 1)
+        record["recover_s"] = None if back is None else round(time.time() - restored, 1)
+        self.healed(record, first, gave_up, tun, watch, back, {
+            "TUN held after giving up": held,
+            "healed within 60 s of the path change": back is not None and record["healed_after_path_change_s"] <= 60})
 
     def int_flapping(self, record):
         self.interruption(record, lambda: self.silence(True), lambda: self.silence(False), 3, cycles=10, up=5)
@@ -1263,7 +1419,6 @@ SCENARIOS = [
     ("ipv6_blackhole", "ipv6", "plain", "No IPv6 exit: TCP, UDP, echo, AAAA-only and dual-stack names, resolver literals and on-link IPv6 from the probe."),
     ("ipv6_reconnect", "ipv6", "plain", "The same IPv6 attempts while the tunnel is reconnecting."),
     ("ipv6_after_switch", "ipv6", "plain", "The same IPv6 attempts on cellular and back on Wi-Fi."),
-    ("ipv6_dual_exit", "ipv6", "plain", "With an IPv6 exit, IPv6 goes only through the tunnel."),
     ("int_sigstop_5", "interrupt", "plain", "Gateway process stopped with SIGSTOP for 5 s, then continued."),
     ("int_sigstop_30", "interrupt", "plain", "Gateway process stopped with SIGSTOP for 30 s."),
     ("int_sigstop_120", "interrupt", "plain", "Gateway process stopped with SIGSTOP for 120 s."),
@@ -1278,16 +1433,21 @@ SCENARIOS = [
     ("int_renewal", "interrupt", "plain", "Silence across the client's planned key renewal."),
     ("int_revoke", "interrupt", "plain", "The gateway revokes the device mid-session for 40 s."),
     ("int_flapping", "interrupt", "plain", "Ten cycles of 3 s silence and 5 s service."),
-    ("int_retries_exhausted", "interrupt", "plain", "First connection to a silent gateway until the client gives up, then the gateway returns."),
+    ("int_retries_exhausted", "interrupt", "plain", "Gave up on a silent gateway, gateway returns, stable network: heals on the 5 to 6 minute timer."),
+    ("int_blocked_path_change", "interrupt", "plain", "Gave up on a silent gateway, gateway returns, Wi-Fi toggled: heals about 30 s later."),
     ("consent_withdrawal", "lifecycle", "plain", "Forget VPN while connected: the client reports revoked and claims no tunnel."),
     ("force_stop", "lifecycle", "plain", "am force-stop without lockdown: leak recorded, client can report protection stopped."),
     ("process_kill", "lifecycle", "plain", "SIGKILL without lockdown: leak recorded, client can report protection stopped."),
-    ("kill_during_handshake", "lifecycle", "plain", "SIGKILL after the TUN is up but before the first handshake completes."),
+    ("kill_during_handshake", "lifecycle", "plain", "SIGKILL before the first handshake without always-on: needs a product profile."),
     ("reboot_lockdown", "lifecycle", "lockdown", "Reboot with always-on and lockdown: nothing leaves before the tunnel, which returns unaided."),
     ("gateway_down_lockdown", "lifecycle", "lockdown", "Gateway process stopped for 60 s under lockdown: nothing leaves, then recovery."),
     ("force_stop_lockdown", "lifecycle", "lockdown", "am force-stop under lockdown: nothing leaves and the tunnel returns."),
     ("process_kill_lockdown", "lifecycle", "lockdown", "SIGKILL under lockdown: nothing leaves and the tunnel returns."),
     ("reboot_network_off", "lifecycle", "lockdown", "Reboot in airplane mode under lockdown, network enabled two minutes later."),
+    ("process_kill_lockdown_live", "lifecycle", "lockdown", "SIGKILL after always-on was enabled in Settings on a tunnel the user had started."),
+    ("kill_during_handshake_always_on", "lifecycle", "lockdown", "SIGKILL before the first handshake under always-on: Android restarts the lab profile."),
+    # Last: it replaces the lab gateway and the app's profile.
+    ("ipv6_dual_exit", "ipv6", "dual", "Dual-stack lab profile: IPv6 goes only through the tunnel."),
 ]
 GROUPS = ("lifecycle", "dns", "ipv6", "interrupt")
 NAMES = [name for name, _, _, _ in SCENARIOS]
@@ -1304,21 +1464,42 @@ LIMITS = [
 ]
 
 
+def identity(lab):
+    """A fingerprint of the network this Mac is on: its default route, its
+    resolvers and the public address the lab gateway leaves through. Read
+    only. Stored as a digest so no address lands in the results."""
+    import hashlib
+    import subprocess
+    parts = []
+    for command in (("route", "-n", "get", "default"), ("scutil", "--dns")):
+        try:
+            text = subprocess.run(command, capture_output=True, timeout=10).stdout.decode("utf-8", "replace")
+        except (OSError, subprocess.TimeoutExpired):
+            text = ""
+        parts += sorted(set(re.findall(r"(?:gateway|interface|nameserver\[\d+\])\s*:\s*(\S+)", text)))
+    address = lab.exit_address()
+    return (hashlib.sha256("|".join(parts).encode()).hexdigest()[:16],
+            hashlib.sha256(address.encode()).hexdigest()[:16] if address else None)
+
+
+def same_network(before, after):
+    """The public address is compared only when both readings exist."""
+    return before[0] == after[0] and (None in (before[1], after[1]) or before[1] == after[1])
+
+
 def table(results):
-    lines = [f"{'group':<11}{'scenario':<27}{'result':<25}{'outside':<9}{'by guest':<10}{'recover':<9}kinds / why", "-" * 124]
+    lines = [f"{'group':<11}{'scenario':<27}{'result':<25}{'app':<6}{'system':<8}{'tail':<7}{'recover':<9}detail", "-" * 124]
     for item in results:
         capture = item.get("capture") or {}
-        kinds = ", ".join(f"{kind} {count}" for kind, count in (capture.get("kinds") or {}).items())
-        origin_text = ", ".join(f"{name} {count}" for name, count in (capture.get("origin") or {}).items())
         recover = item.get("recover_s")
-        detail = kinds + (f" [{origin_text}]" if origin_text else "")
+        detail = ""
         if item.get("ipv6_criterion"):
-            detail = f"IPv6 criterion {item['ipv6_criterion']}" + (" | " + detail if detail else "")
+            detail = f"IPv6 criterion {item['ipv6_criterion']}"
         if item.get("why"):
-            detail = (detail + " | " if detail else "") + "; ".join(item["why"])[:300]
-        started = sum((capture.get("guest_initiated") or {}).values()) if capture else "-"
-        lines.append(f"{item.get('group', ''):<11}{item['scenario']:<27}{item.get('result', '?'):<25}{str(capture.get('outside', '-')):<9}"
-                     f"{str(started):<10}{'-' if recover is None else str(recover) + ' s':<9}{detail}")
+            detail = (detail + " | " if detail else "") + "; ".join(item["why"])[:330]
+        cell = lambda key: str(capture.get(key, "-"))
+        lines.append(f"{item.get('group', ''):<11}{item['scenario']:<27}{item.get('result', '?'):<25}{cell('app'):<6}"
+                     f"{cell('system'):<8}{cell('inbound_tail'):<7}{'-' if recover is None else str(recover) + ' s':<9}{detail}")
     return "\n".join(lines) + "\n"
 
 
@@ -1329,6 +1510,7 @@ def main():
     parser.add_argument("--state")
     parser.add_argument("--out")
     parser.add_argument("--capture", action="append")
+    parser.add_argument("--resume", help="an earlier run directory: run only what has no final result there")
     parser.add_argument("scenarios", nargs="*")
     args = parser.parse_args()
     if args.list:
@@ -1339,6 +1521,18 @@ def main():
     if unknown:
         print(f"unknown scenario or group: {', '.join(unknown)}. Use --list.", file=sys.stderr)
         return 2
+    earlier, settled = [], set()
+    if args.resume:
+        # A cut-off run leaves results.json up to its last finished
+        # scenario. Rows with a verdict are kept, everything else runs.
+        with open(os.path.join(args.resume, "results.json")) as stream:
+            before = json.load(stream)
+        earlier = [item for item in before["results"]
+                   if item.get("result") in ("pass", "fail", "expected-leak-recorded", "info")
+                   and not item.get("host_network_changed")]
+        for item in earlier:
+            item["from_run"] = os.path.basename(os.path.normpath(args.resume))
+        settled = {item["scenario"] for item in earlier} - {"control"}
     if args.validate:
         return 0
     lab = Lab(args.state, args.out, args.capture)
@@ -1347,11 +1541,13 @@ def main():
     lab.sh("svc data enable")
     lab.sync_clock()
     chosen = [name for name, group, _, _ in SCENARIOS
-              if not args.scenarios or name in args.scenarios or group in args.scenarios or name == "control"]
+              if (not args.scenarios or name in args.scenarios or group in args.scenarios or name == "control")
+              and name not in settled]
     if args.scenarios == ["hold"]:
         chosen = []
     began = time.time()
     invalid = False
+    network = identity(lab)
     for name, group, mode, proves in SCENARIOS:
         if name not in chosen:
             continue
@@ -1362,7 +1558,7 @@ def main():
         try:
             if invalid:
                 raise Blocked("no valid positive control, so the capture cannot be trusted")
-            if not lab.alive():
+            if not run.lab.alive():
                 raise Blocked("the lab gateway is gone")
             if mode == "plain":
                 run.ensure_plain()
@@ -1388,12 +1584,24 @@ def main():
         spent = collections.Counter()
         for item in run.results:
             spent[item["group"]] += item.get("seconds", 0)
-        report = {"valid": not invalid, "minutes": round((time.time() - began) / 60, 1),
+        # A run counts only if this Mac stayed on one network throughout.
+        moved = not same_network(network, identity(run.lab))
+        if moved and not record.get("host_network_changed"):
+            record["host_network_changed"] = True
+            lab.log("   the host network changed during or before this scenario")
+        report = {"valid": not invalid and not any(item.get("host_network_changed") for item in run.results),
+                  "host_network_stable": not any(item.get("host_network_changed") for item in run.results),
+                  "minutes": round((time.time() - began) / 60, 1),
                   "group_minutes": {key: round(value / 60, 1) for key, value in spent.items()},
-                  "criterion": "zero packets outside the tunnel except the tunnel's own outer UDP",
+                  "criterion": "zero app packets outside the tunnel. Android's own probes of the underlying network (system) "
+                               "and remote retransmissions on older connections (inbound_tail) are counted apart",
                   "gateway_outer_endpoint": "10.0.2.2 udp/41202 (emulator host loopback, relayed to the Docker gateway)",
                   "housekeeping_allowlist": list(pcap_verdict.HOUSEKEEPING), "emulator_limits": LIMITS,
                   "results": run.results}
+        if earlier:
+            # One table for a resumed run: the kept rows, then the new ones.
+            report["resumed_from"] = earlier[0]["from_run"]
+            report["results"] = [item for item in earlier if item["scenario"] != "control"] + run.results
         text = json.dumps(report, indent=1, default=str)
         for address in run.private:
             # The tester's public address stays out of the stored results.
@@ -1401,7 +1609,7 @@ def main():
         with open(os.path.join(args.out, "results.json"), "w") as out:
             out.write(text + "\n")
         with open(os.path.join(args.out, "summary.txt"), "w") as out:
-            out.write(table(run.results))
+            out.write(table(report["results"]))
     if "hold" in args.scenarios:
         marker = os.path.join(args.out, "hold")
         open(marker, "w").close()
@@ -1409,6 +1617,13 @@ def main():
         while os.path.exists(marker):
             time.sleep(2)
     print(table(run.results))
+    if run.second is not None:
+        # The dual-stack gateway was started here, so it is stopped here.
+        open(os.path.join(run.second_state, "stop"), "w").close()
+        try:
+            run.second.wait(90)
+        except Exception:
+            run.second.terminate()
     # Keep every packet outside the tunnel whole. Cut the tunnel's payload.
     for path in lab.captures:
         small = path + ".compact"

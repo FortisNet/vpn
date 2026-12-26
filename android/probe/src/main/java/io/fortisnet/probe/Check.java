@@ -84,7 +84,10 @@ public final class Check extends Activity {
         if (link.getDnsServers().size() != 1 ||
             !"1.1.1.1".equals(link.getDnsServers().get(0).getHostAddress())) return "WRONG_DNS";
         boolean dual = getIntent().getBooleanExtra("dual", false);
-        boolean capture6 = getIntent().getBooleanExtra("capture6", false);
+        // The app routes all IPv6 into the TUN on every profile, so a
+        // captured ::/0 is expected. strict6 restores the old expectation
+        // that an IPv4-only profile shows no IPv6 route at all.
+        boolean capture6 = !getIntent().getBooleanExtra("strict6", false);
         boolean defaultV4 = false, defaultV6 = false;
         for (RouteInfo route : link.getRoutes()) {
             if (route.getType() != RouteInfo.RTN_UNICAST) continue;
