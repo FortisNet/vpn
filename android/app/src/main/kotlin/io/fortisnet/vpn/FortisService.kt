@@ -29,6 +29,11 @@ class FortisService : VpnService() {
         fun policy(context: Context): String = Protection.report(protection?.invoke(), !idle,
             context.getSharedPreferences("protection", Context.MODE_PRIVATE).getBoolean("started", false))
 
+        /** Main thread. Whether an automatic request would leave outside the
+         * tunnel although protection is wanted. */
+        fun withholds(context: Context): Boolean = Protection.withholds(state == "active", !idle,
+            context.getSharedPreferences("protection", Context.MODE_PRIVATE).getBoolean("started", false))
+
         internal fun notice(context: Context, text: String, ongoing: Boolean): Notification {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))

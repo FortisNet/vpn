@@ -23,6 +23,17 @@ class ProtectionTest {
         }
     }
 
+    @Test fun automaticRequestsWaitOnlyWhileAWantedTunnelIsMissing() {
+        for (started in listOf(true, false)) {
+            assertFalse(Protection.withholds(active = true, engaged = true, started = started))
+            assertTrue(Protection.withholds(active = false, engaged = true, started = started))
+        }
+        // A cold start after a kill, before the service is back.
+        assertTrue(Protection.withholds(active = false, engaged = false, started = true))
+        // Disconnected on purpose: browsing is allowed.
+        assertFalse(Protection.withholds(active = false, engaged = false, started = false))
+    }
+
     @Test fun reportInEveryState() {
         // A held TUN reports the live system setting, whatever is stored.
         for (level in Protection.values()) for (started in listOf(true, false)) {

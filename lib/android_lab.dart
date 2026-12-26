@@ -336,6 +336,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     }
     if (action == 'disconnect' || action == 'connect') resetSwitch();
     if (action == 'connect') {
+      abortListings();
       setState(() {
         preparing = true;
         targetIP = gateway;

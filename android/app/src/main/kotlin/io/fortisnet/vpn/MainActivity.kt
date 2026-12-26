@@ -128,6 +128,10 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(FortisService.policy(this))
                         return@setMethodCallHandler
                     }
+                    "withholdRequests" -> {
+                        result.success(FortisService.withholds(this))
+                        return@setMethodCallHandler
+                    }
                     "vpnSettings" -> {
                         val opened = managed.present() && runCatching {
                             startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
