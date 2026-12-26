@@ -8,17 +8,20 @@ import 'package:fortis_vpn/traffic_chart.dart';
 import 'package:fortis_vpn/connection_progress.dart';
 
 import 'dart:async';
-import 'dart:io' show SocketException;
+import 'dart:io' show Platform, SocketException;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:fortis_vpn/Service/mac_tunnel.dart';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/Service/directory.dart';
 import 'package:fortis_vpn/Service/mac_session.dart';
 import 'package:fortis_vpn/Service/node_load.dart';
 import 'package:fortis_vpn/discovery_dashboard.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'direct_product.dart';
 
 class RecordingTray implements DesktopTray {
   late TraySnapshot snapshot;
@@ -595,7 +598,15 @@ void main() {
   testWidgets(
     'public browsing and Settings work before login, connect cannot start a tunnel',
     (t) async {
-      FlutterSecureStorage.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues(savedBinding('pub'));
+      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        // Signing in may use the device key. Nothing may start a tunnel.
+        expect(call.method, 'accountProof');
+        return {'device': 'pub', 'proof': 'signature'};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final worker = FakeWorker();
       await t.pumpWidget(
         AccountGate(

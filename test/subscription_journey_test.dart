@@ -1,12 +1,18 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:material_ui/material_ui.dart';
 
-class JourneyApi extends AccountClient {
+import 'automatic_access_test.dart' show identity;
+import 'direct_product.dart';
+
+class JourneyApi extends AccountClient with DirectGateway {
+  bool registered = false;
   String trial = 'expired';
   bool offline = false, restricted = false;
   bool stall = false;
@@ -36,8 +42,15 @@ class JourneyApi extends AccountClient {
     if (offline) throw const AccountFailure('offline');
     if (path == 'vpn/challenge') return {'challenge': 'challenge'};
     if (path == 'vpn/bind') {
-      expect(body?['trial'], true);
-      expect(body?['challenge'], 'challenge');
+      expectSync(body?['challenge'], 'challenge');
+      registered = true;
+      if (body?['product'] != null) {
+        // A credential follows coverage. It must never claim the trial.
+        expectSync(body?['trial'], isNull);
+        expectSync(trial, isIn(['setup', 'customer']));
+        return bound(body);
+      }
+      expectSync(body?['trial'], true);
       trial = 'setup';
       return {};
     }
@@ -74,8 +87,12 @@ class JourneyApi extends AccountClient {
       'portalOnly': true,
       'deviceActions': trial == 'setup',
       'devices': [
-        if (trial == 'setup')
-          {'digest': 'd' * 64, 'label': 'phone', 'thisDevice': true},
+        if (trial == 'setup' || registered)
+          {
+            'digest': sha256.convert(identity).toString(),
+            'label': 'phone',
+            'thisDevice': true,
+          },
       ],
       if (['active', 'setup', 'customer'].contains(trial))
         'expires': '2099-01-01T00:00:00Z',
@@ -345,6 +362,7 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({
         'fortis.vpn.session.v1': 'signed',
       });
+      final product = ProductStore();
       final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -352,10 +370,13 @@ void main() {
         channel,
         (call) async => switch (call.method) {
           'bundledIssuer' => 'testIssuer',
-          'accountProof' => {'device': 'device', 'proof': 'proof'},
+          'accountProof' => {
+            'device': base64Encode(identity),
+            'proof': 'proof',
+          },
           'activateAccount' => 'ok',
           'gateways' => ['192.0.2.9'],
-          _ => throw StateError(call.method),
+          _ => product.call(call),
         },
       );
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -384,6 +405,7 @@ void main() {
       await t.pumpAndSettle();
       expect(api.trial, 'setup');
       expect(resumed, 1);
+      expect(product.installs, directProduct ? 1 : 0);
       expect(api.confirmed, 0);
       AccountGate.verifiedExit(t.element(find.text('London')));
       await t.pumpAndSettle();
@@ -405,6 +427,22 @@ void main() {
         FlutterSecureStorage.setMockInitialValues({
           'fortis.vpn.session.v1': 'signed',
         });
+        final product = ProductStore();
+        final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => switch (call.method) {
+            'bundledIssuer' => 'testIssuer',
+            'accountProof' => {
+              'device': base64Encode(identity),
+              'proof': 'proof',
+            },
+            _ => product.call(call),
+          },
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         final api = JourneyApi()..hosted = hosted;
         Uri? opened;
         var connections = 0;
@@ -468,6 +506,7 @@ void main() {
           await t.pumpAndSettle();
         }
         expect(connections, cancel ? 0 : 1);
+        expect(product.installs, directProduct && !cancel ? 1 : 0);
       },
     );
   }

@@ -549,10 +549,10 @@ From the Flutter project root with dependencies installed, run the following loc
 ```sh
 flutter analyze --no-pub
 flutter test --no-pub
-flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture test/idle_renewal_test.dart
+flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture
 ```
 
-The fixture selects isolated renewal tests. Never ship a build using that value. Widget tests exercise state transitions with controlled replies. They cannot prove routing, DNS behavior, physical-device battery use or a store purchase. Follow the [development guide](DEVELOPMENT.md) for platform prerequisites and isolated tunnel tests. Keep the sibling repositories at compatible revisions when rebuilding native code.
+On a Mac, the second run repeats the suite in direct product mode, which releases use, and adds the isolated renewal tests. On Linux the app never uses this mode. Never ship a build using that value. Widget tests exercise state transitions with controlled replies. They cannot prove routing, DNS behavior, physical-device battery use or a store purchase. Follow the [development guide](DEVELOPMENT.md) for platform prerequisites and isolated tunnel tests. Keep the sibling repositories at compatible revisions when rebuilding native code.
 
 ### VS Code hot reload on macOS
 
