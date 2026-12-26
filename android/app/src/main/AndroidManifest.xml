@@ -22,6 +22,8 @@
                 android:value="User initiated encrypted FortisNet VPN tunnel"/>
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="${supportsAlwaysOn}"/>
         </service>
+        <!-- Restarts the VPN service after its process dies. See GuardService. -->
+        <service android:name=".GuardService" android:exported="false" android:process=":guard"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

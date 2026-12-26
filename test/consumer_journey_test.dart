@@ -94,7 +94,8 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byType(MaterialApp), findsOneWidget);
       expect(find.byTooltip('Account and logs'), findsOneWidget);
-      expect(calls, ['status']);
+      // A tunnel that is down is explained by a read-only protection query.
+      expect(calls, ['status', 'protection']);
       expect(find.text('Check iOS VPN status'), findsNothing);
       final id = find.text('Show device ID for revocation');
       expect(id, findsNothing);
@@ -106,7 +107,7 @@ void main() {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pumpAndSettle();
-      expect(calls, ['status', 'status']);
+      expect(calls, ['status', 'protection', 'status', 'protection']);
       expect(find.text('Protected'), findsNothing);
     },
   );

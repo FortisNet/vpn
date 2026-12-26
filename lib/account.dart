@@ -35,6 +35,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'enrollment.dart';
 import 'account_plan.dart';
 import 'store_purchases.dart';
+import 'Service/directory.dart' show listingWithheld;
 import 'product_directory.dart';
 import 'hybrid_identity.dart';
 import 'payment_history.dart';
@@ -59,8 +60,24 @@ class AccountFailure implements Exception {
   const AccountFailure(this.message, [this.code]);
 }
 
+/// An account read was cut off because the tunnel is starting. It runs again
+/// once the tunnel can carry it.
+class AccountWithheld implements Exception {}
+
 class AccountClient {
   String? session;
+
+  // Only reads the app repeats by itself. A purchase, a sign-in step or a
+  // device change is never cut off: its answer could be lost.
+  static const _repeatable = {'vpn', 'vpn/offer'};
+  static final _reads = <HttpClient>{};
+  static void cutReads() {
+    for (final client in _reads.toList()) {
+      _reads.remove(client);
+      client.close(force: true);
+    }
+  }
+
   Future<Object?> pins(String? preferred) => gatewayGroup(preferred);
   Future<void> activateTrial(String proof) => activateSetup(proof);
   Future<Map<String, dynamic>> request(
@@ -69,6 +86,8 @@ class AccountClient {
   ]) async {
     final trace = diagnostics.account(path, body != null);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    final read = body == null && _repeatable.contains(path);
+    if (read) _reads.add(client);
     try {
       final request = await client.openUrl(
         body == null ? 'GET' : 'POST',
@@ -178,8 +197,10 @@ class AccountClient {
       return decoded;
     } catch (error) {
       trace.failure(error);
+      if (read && !_reads.contains(client)) throw AccountWithheld();
       rethrow;
     } finally {
+      _reads.remove(client);
       client.close(force: true);
     }
   }
@@ -237,6 +258,7 @@ class AccountGate extends StatefulWidget {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (gate.mounted && gate.nextProtection == status) {
         gate.protection.value = context.mounted ? status : _Protection.disconnected;
+        if (gate._held && status != _Protection.unverified) gate.syncForeground();
       }
     });
   }
@@ -358,7 +380,11 @@ class AccountGate extends StatefulWidget {
     ),
     this.openExternal,
     this.confirmOwner,
+    this.withheld = listingWithheld,
   });
+
+  /// Whether requests the user did not make must wait for the tunnel.
+  final Future<bool> Function() withheld;
   final Future<bool> Function(String)? confirmOwner;
   final Future<bool> Function(Uri)? openExternal;
   final AccountClient? client;
@@ -539,6 +565,30 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   Timer? timer;
   int activationVersion = 0;
   bool stale = false;
+
+  // An automatic request waits for the tunnel.
+  bool _held = false;
+
+  /// Runs [action] unless it would leave outside a tunnel that is wanted.
+  /// Without a usable profile the account read is what makes connecting
+  /// possible again, so it is never held.
+  Future<void> _unlessHeld(Future<void> Function() action) async {
+    if (await widget.withheld()) {
+      if (api.session != null && productExpiry > 0) {
+        // The tunnel service may have renewed the profile since the last read.
+        productExpiry = await readProductExpiry();
+      }
+      if (api.session == null || cachedProduct) {
+        _held = true;
+        // An explicit action must read the account first.
+        if (api.session != null && plan == null) stale = true;
+        return;
+      }
+    }
+    if (!mounted) return;
+    _held = false;
+    await action();
+  }
   final navigator = GlobalKey<NavigatorState>();
   final shell = GlobalKey<ScaffoldState>();
   bool prompting = false, hidden = false;
@@ -1141,7 +1191,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       hidden = await storage.read(key: privacyKey) == 'true';
       if (api.session == null && widget.client == null && !welcomeDismissed) {
         welcomeDismissed = await storage.read(key: welcomeKey) != null;
-        unawaited(checkOffer());
+        unawaited(_unlessHeld(checkOffer));
       }
       if (api.session != null) {
         consent = true;
@@ -1152,7 +1202,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
             productExpiry = await readProductExpiry();
           }
         }
-        await refresh();
+        await _unlessHeld(refresh);
       }
     }, readingAccess: true);
   }
@@ -1176,6 +1226,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           devicePeriod = deviceSetupAvailable ? period : null;
         });
       }
+    } on AccountWithheld {
+      _held = true;
     } catch (_) {
       // Browsing and sign-in work when the offer endpoint is offline.
     }
@@ -1290,7 +1342,24 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void sync() {
-    if (mounted && !busy && api.session != null) run(loadPlan, automatic: true, readingAccess: true);
+    if (!mounted || busy || api.session == null) return;
+    // The user watches a payment. That is not a background read.
+    run(checkoutPlan != null ? loadPlan : () => _unlessHeld(loadPlan),
+        automatic: true, readingAccess: true);
+  }
+
+  /// The reads made whenever the app comes to the front, or the tunnel is
+  /// ready for the ones that waited.
+  void syncForeground() {
+    if (!mounted || !foreground || busy) return;
+    if (api.session == null) {
+      if (_held) unawaited(_unlessHeld(checkOffer));
+    } else if (Platform.isAndroid && store) {
+      queriedPlaySession = null;
+      run(() => _unlessHeld(refresh), automatic: true, readingAccess: true);
+    } else {
+      sync();
+    }
   }
 
   @override
@@ -1302,12 +1371,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (foreground) {
       refreshToken = true;
       schedule();
-      if (Platform.isAndroid && store && api.session != null && !busy) {
-        queriedPlaySession = null;
-        run(refresh, automatic: true, readingAccess: true);
-      } else {
-        sync();
-      }
+      syncForeground();
     }
   }
 
@@ -1343,6 +1407,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       await continueRequest(
         signedInNow: !signedInBefore && api.session != null,
       );
+    } on AccountWithheld {
+      _held = true;
     } on AccountFailure catch (e) {
       if (!automatic && pair == null) resumeConnection = null;
       message = e.message;
@@ -2161,6 +2227,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         await storage.write(key: _productMarker, value: 'withdrawn');
       }
       plan = next;
+      _held = false;
       if (refreshToken &&
           pushProvider != null &&
           next.pushChannel == pushProvider &&
@@ -2237,6 +2304,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           }
         }
       }
+    } on AccountWithheld {
+      if (plan == null) stale = true;
+      rethrow;
     } catch (error) {
       // A rejected identity does not invalidate the account read that preceded it.
       stale =

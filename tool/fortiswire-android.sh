@@ -87,9 +87,18 @@ if test "$release" = yes; then
   unset FW_TEST_PASS
 fi
 echo no | avdmanager create avd -n FortisLab -k 'system-images;android-35;google_apis_playstore;arm64-v8a' -d pixel_6
+# The London soak judges what left outside the tunnel. QEMU records each
+# emulated NIC itself: `mynet` is cellular, `virtio-wifi` is Wi-Fi. The
+# emulator's own capture (-tcpdump, `emu network capture`) sees only the
+# cellular NIC and is blind while Wi-Fi is the default network.
+capture=
+if test "$1" = --london-udp; then
+  capture="-qemu -object filter-dump,id=fwcell,netdev=mynet,file=$tmp/nic-cell.pcap,maxlen=65535 -object filter-dump,id=fwwifi,netdev=virtio-wifi,file=$tmp/nic-wifi.pcap,maxlen=65535"
+fi
 # Bound incidental update traffic from the stock Play Store image.
+# shellcheck disable=SC2086
 emulator -avd FortisLab -port 5584 -netspeed 3072,3072 -no-audio -no-snapshot -no-boot-anim \
-  -gpu swiftshader_indirect ${FORTIS_EMULATOR_HEADLESS:+-no-window} >"$tmp/boot.log" 2>&1 &
+  -gpu swiftshader_indirect ${FORTIS_EMULATOR_HEADLESS:+-no-window} $capture >"$tmp/boot.log" 2>&1 &
 pid=$!
 for _ in $(seq 1 120); do
   kill -0 "$pid" || { tail "$tmp/boot.log"; exit 1; }

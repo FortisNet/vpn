@@ -75,6 +75,7 @@ class MainActivity : FlutterFragmentActivity() {
             else result.notImplemented()
         }
         Provisioning.initialize(applicationContext)
+        FortisService.reconcile(applicationContext)
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "fortiswire/android")
         statusCallback = { channel.invokeMethod("statusChanged", null) }
         FortisService.changed = statusCallback
@@ -91,7 +92,7 @@ class MainActivity : FlutterFragmentActivity() {
                     "renewAccount", "recoverAccount", "productExpiry", "installProduct", "accountProof", "activateAccount", "enroll", "forget", "revocationID" -> {
                         val renewal = call.method == "productExpiry" || (managed.hasProduct() &&
                             call.method in setOf("installProduct", "accountProof"))
-                        if ((!renewal && (waiting || FortisService.state !in listOf("down", "denied", "failed"))) ||
+                        if ((!renewal && (waiting || !FortisService.idle)) ||
                             !updating.compareAndSet(false, true)) {
                             result.error("busy", "Disconnect first", null)
                             return@setMethodCallHandler
@@ -127,6 +128,10 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(FortisService.policy(this))
                         return@setMethodCallHandler
                     }
+                    "withholdRequests" -> {
+                        result.success(FortisService.withholds(this))
+                        return@setMethodCallHandler
+                    }
                     "vpnSettings" -> {
                         val opened = managed.present() && runCatching {
                             startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
@@ -159,7 +164,7 @@ class MainActivity : FlutterFragmentActivity() {
                         return@setMethodCallHandler
                     }
                     "status" -> Unit
-                    "connect" -> if (!updating.get() && !waiting && FortisService.state in listOf("down", "denied", "failed")) {
+                    "connect" -> if (!updating.get() && !waiting && FortisService.idle) {
                         if (!FortisService.provisioned(this)) {
                             result.error("missing_profile", "Enroll a device before connecting", null)
                             return@setMethodCallHandler
@@ -177,9 +182,9 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "disconnect" -> {
                         waiting = false
-                        if (FortisService.state in listOf("opening", "active", "blocked", "reconnecting", "accessRejected", "invalidCredentials", "networkRetry")) {
+                        if (!FortisService.idle) {
                             startService(Intent(this, FortisService::class.java).setAction("disconnect"))
-                        } else FortisService.state = "down"
+                        } else FortisService.advance(ConnectionEvent.DISCONNECT_REQUESTED)
                     }
                     else -> { result.notImplemented(); return@setMethodCallHandler }
                 }
@@ -200,11 +205,11 @@ class MainActivity : FlutterFragmentActivity() {
     }.getOrNull()
 
     private fun launch() {
-        FortisService.state = "opening"
+        FortisService.advance(ConnectionEvent.START_REQUESTED)
         try {
             startForegroundService(Intent(this, FortisService::class.java).putExtra("gateway", selectedGateway))
         } catch (_: Exception) {
-            FortisService.state = "failed"
+            FortisService.advance(ConnectionEvent.STARTUP_FAILED)
         }
     }
 
@@ -212,6 +217,6 @@ class MainActivity : FlutterFragmentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 718 || !waiting) return
         waiting = false
-        if (resultCode == RESULT_OK) launch() else FortisService.state = "denied"
+        if (resultCode == RESULT_OK) launch() else FortisService.advance(ConnectionEvent.CONSENT_DENIED)
     }
 }

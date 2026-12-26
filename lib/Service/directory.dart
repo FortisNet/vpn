@@ -214,6 +214,37 @@ class DirectorySnapshot {
 
 class DirectoryRestricted implements Exception {}
 
+/// The listing was not requested, or was cut off, to keep it from leaving
+/// outside a tunnel that is wanted. Never retried.
+class DirectoryWithheld implements Exception {}
+
+/// Whether an automatic listing must wait for the tunnel. Android's service
+/// knows this even before the client has read its first status.
+Future<bool> listingWithheld() async {
+  if (!Platform.isAndroid) return false;
+  try {
+    return await const VpnChannel('fortiswire/android')
+            .invokeMethod<bool>('withholdRequests')
+            .timeout(const Duration(seconds: 2)) ??
+        false;
+  } catch (_) {
+    return false;
+  }
+}
+
+final _listings = <HttpClient>{};
+int _aborts = 0;
+
+/// Cut off listings in flight. Their sockets were opened before the tunnel
+/// and would otherwise continue outside it.
+void abortListings() {
+  _aborts++;
+  for (final client in _listings.toList()) {
+    _listings.remove(client);
+    client.close(force: true);
+  }
+}
+
 enum ExitEvidence { matched, mismatch, unavailable }
 
 Future<ExitEvidence> verifyExit(
@@ -261,9 +292,12 @@ Future<DirectorySnapshot> fetchDirectory() async {
 }
 
 Future<DirectorySnapshot> fetchScope(String path) async {
-  final snapshot = await readDirectoryWithRetry(
-    (timeout) => _readDirectory(path, timeout),
-  );
+  final started = _aborts;
+  final snapshot = await readDirectoryWithRetry((timeout) {
+    // Also covers the pause before the retry.
+    if (started != _aborts) throw DirectoryWithheld();
+    return _readDirectory(path, timeout);
+  });
   final platform = Platform.operatingSystem;
   if (!const {'android', 'ios', 'macos'}.contains(platform)) return snapshot;
   try {
@@ -295,6 +329,7 @@ Future<DirectorySnapshot> _readDirectory(
   final ipOnly = path == '/api/ip';
   final trace = ipOnly ? diagnostics.exitIp() : diagnostics.directory(path);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  _listings.add(client);
   try {
     Future<DirectorySnapshot> read() async {
       final request = await client.getUrl(Uri.https('vpn.fortisnet.io', path));
@@ -354,8 +389,10 @@ Future<DirectorySnapshot> _readDirectory(
     return listing;
   } catch (error) {
     trace.failure(error);
+    if (!_listings.contains(client)) throw DirectoryWithheld();
     rethrow;
   } finally {
+    _listings.remove(client);
     client.close(force: true);
   }
 }

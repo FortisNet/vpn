@@ -7,6 +7,8 @@ internal class TransportGate<T> {
     @Volatile var offline = false
         private set
     private var observed = false
+    /** Main thread only. A validated network exists right now. */
+    val online get() = validated.isNotEmpty()
     private var pending: (() -> Unit)? = null
     private var closed = false
 
@@ -17,7 +19,9 @@ internal class TransportGate<T> {
             offline = observed && validated.isEmpty()
             return
         }
-        val restored = observed && validated.isEmpty()
+        // The first validated network also expedites a retry scheduled
+        // before any network was seen, as after a start without connectivity.
+        val restored = validated.isEmpty()
         observed = true
         validated.add(network)
         offline = false

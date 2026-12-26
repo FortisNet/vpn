@@ -7,6 +7,8 @@ import Darwin
 // including a URL, key, account identifier or underlying error description.
 enum TunnelStartFailure: Int, CustomNSError {
   case leaseFailed = 1, handshakeFailed, setupTimeout, networkSettingsFailed
+  // Terminal. Restarting on demand cannot succeed until the user acts.
+  case accessRejected, credentialsInvalid
   static var errorDomain: String { "io.fortisnet.vpn.start" }
   var errorCode: Int { rawValue }
 }

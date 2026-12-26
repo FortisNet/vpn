@@ -48,7 +48,9 @@ leak_check() {
   guard_tun
 }
 device shell svc data enable
-device emu network capture start "$tmp/switch.pcap" | grep -q OK
+# Both NICs are recorded by QEMU for the whole run (fortiswire-android.sh).
+test -s "$tmp/nic-cell.pcap" && test -s "$tmp/nic-wifi.pcap"
+capture_start=$(date +%s)
 wifi enable WIFI
 recover wifi
 leak_check DNS_OK
@@ -70,11 +72,40 @@ echo 'Blocked while isolated gateway unavailable'
 sleep 15
 recover outage-recovery
 leak_check DNS_OK
-device emu network capture stop | grep -q OK
-packets() { tcpdump -nn -r "$tmp/switch.pcap" "$1" >"$tmp/packets" && wc -l <"$tmp/packets"; }
-outer=$(packets "udp and dst host $peer and dst port 41212")
-bypass=$(packets '(dst host 1.1.1.1 and (dst port 53 or dst port 443)) or (ip6 and dst net 2000::/3)')
-echo "Switch and outage capture outer=$outer direct_probe_or_global_ipv6=$bypass"
+sleep 2
+# Sent by the guest on either NIC between the two marks: outer packets to
+# the gateway, and anything to the probe address on 53 or 443 or to global
+# IPv6. QEMU's packet clock can run a few seconds behind the host. With
+# -netspeed this emulator writes some delayed frames as garbage: they are
+# counted and shown, since such a frame cannot be judged.
+python3 -B - "$app/tool" "$tmp/nic-cell.pcap" "$tmp/nic-wifi.pcap" "$peer" "$capture_start" "$(date +%s)" >"$tmp/packets" <<'PY'
+import struct
+import sys
+sys.path.insert(0, sys.argv[1])
+import pcap_verdict
+peer, start, end = sys.argv[4], float(sys.argv[5]) - 3, float(sys.argv[6])
+outer = bypass = garbled = 0
+for path in sys.argv[2:4]:
+    for time, link, frame in pcap_verdict.read_packets(path):
+        if not start <= time <= end:
+            continue
+        try:
+            packet = pcap_verdict.classify(time, link, frame, (peer, 41212), set())
+        except (IndexError, ValueError, struct.error):
+            garbled += 1
+            continue
+        if packet.kind in ("l2_other", "ip_other"):
+            garbled += 1
+        elif not packet.outbound:
+            continue
+        elif packet.kind == "tunnel":
+            outer += 1
+        elif packet.kind == "ipv6_global" or (packet.conn and packet.conn[3] == "1.1.1.1" and packet.conn[4] in (53, 443)):
+            bypass += 1
+print(outer, bypass, garbled)
+PY
+read -r outer bypass garbled <"$tmp/packets"
+echo "Switch and outage capture on both NICs outer=$outer direct_probe_or_global_ipv6=$bypass unreadable_frames=$garbled"
 test "$outer" -gt 0 && test "$bypass" -eq 0 || exit 1
 before=$(grep -c 'Private point active' "$tmp/server.log")
 start=$(date +%s)

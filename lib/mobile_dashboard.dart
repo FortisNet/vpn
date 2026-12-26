@@ -122,6 +122,7 @@ class ServerAtlas extends StatefulWidget {
   const ServerAtlas({
     super.key,
     this.fetch = fetchDirectory,
+    this.withheld = listingWithheld,
     this.tablet,
     this.devicePanel,
     this.phone,
@@ -134,6 +135,9 @@ class ServerAtlas extends StatefulWidget {
   final Widget? devicePanel;
   final TabletVpn? phone;
   final Future<DirectorySnapshot> Function() fetch;
+
+  /// Asked before every load the user did not request.
+  final Future<bool> Function() withheld;
   @override
   State<ServerAtlas> createState() => _ServerAtlasState();
 }
@@ -299,11 +303,11 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     polling = Timer.periodic(directoryRefreshInterval, (_) {
       if (foreground && vpn?.active != true && vpn?.busy != true) {
-        unawaited(refresh(background: true));
+        unawaited(refresh(background: true, automatic: true));
       }
     });
     if (widget.fetch == fetchDirectory) unawaited(restore());
-    unawaited(refresh());
+    unawaited(refresh(automatic: true));
   }
 
   @override
@@ -314,7 +318,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (foreground &&
           vpn?.active == true &&
           gate.update(vpn?.degraded == true)) {
-        unawaited(refresh(background: true));
+        unawaited(refresh(background: true, automatic: true));
       }
       return;
     }
@@ -325,14 +329,14 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     loading = fresh = recheck = false;
     expiry?.cancel();
     clientIp = null;
-    if (foreground) unawaited(refresh());
+    if (foreground) unawaited(refresh(automatic: true));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = state == AppLifecycleState.resumed;
     if (foreground) {
-      unawaited(refresh());
+      unawaited(refresh(automatic: true));
     } else {
       epoch++;
       expiry?.cancel();
@@ -355,14 +359,22 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> refresh({bool background = false, String? country}) {
+  Future<void> refresh({
+    bool background = false,
+    String? country,
+    bool automatic = false,
+  }) {
     if (!foreground) return Future.value();
     if (loading) return inFlight!;
     _loadingCountry = country;
-    return inFlight = fetchView(background, country);
+    return inFlight = fetchView(background, country, automatic);
   }
 
-  Future<void> fetchView(bool background, String? country) async {
+  Future<void> fetchView(
+    bool background,
+    String? country,
+    bool automatic,
+  ) async {
     final request = ++epoch;
     statsRefresh.cancel();
     setState(() {
@@ -381,6 +393,12 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           widget.fetch == fetchDirectory) {
         return;
       }
+      if (automatic) {
+        final withheld = await widget.withheld();
+        if (!mounted || request != epoch) return;
+        // A tap that joined this load asked for the list.
+        if (withheld && !_waitingForList) throw DirectoryWithheld();
+      }
       final result = await directoryView(
         widget.fetch,
         servers,
@@ -392,7 +410,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       clientIp = result.clientIp;
       warmup.observe(result, () {
         if (mounted && foreground && request == epoch) {
-          unawaited(refresh(background: true, country: country));
+          unawaited(refresh(background: true, country: country, automatic: true));
         }
       });
       received = true;
@@ -406,7 +424,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             vpn?.active != true &&
             vpn?.busy != true &&
             !loading) {
-          unawaited(refresh(background: true, country: country));
+          unawaited(refresh(background: true, country: country, automatic: true));
         }
       });
       if (explicitChoice case final requested?) {
@@ -420,6 +438,14 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           ? 'No VPN servers are currently available.'
           : 'No current gateways in this group.';
       if (fresh) scheduleExpiry(0);
+    } on DirectoryWithheld {
+      if (request == epoch) {
+        // Old rows stay usable: Connect checks them again.
+        servers = [for (final n in servers) n.savedCopy];
+        note = servers.isEmpty
+            ? 'Not connected. Refresh to load servers.'
+            : 'Connect checks availability';
+      }
     } on DirectoryRestricted {
       if (request == epoch) note = 'Restricted directory';
     } on FormatException catch (error) {

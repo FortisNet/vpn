@@ -191,6 +191,8 @@ class Diagnostics extends ChangeNotifier {
       2 => ('FortisWire', 'handshake failed before tunnel activation'),
       3 => ('FortisWire', 'setup timeout'),
       4 => ('VPN', 'network settings failed'),
+      5 => ('VPN', 'access rejected'),
+      6 => ('VPN', 'credentials invalid'),
       _ => ('VPN', 'startup failed'),
     };
     _add(DiagnosticEvent._(operation, result, native: true));

@@ -14,4 +14,10 @@ class RenewalPolicyTest {
         assertEquals(listOf(5L, 10L, 20L, 40L, 40L), (0..4).map { RenewalPolicy.retry(it, 0) })
         assertEquals(43L, RenewalPolicy.retry(100, 3))
     }
+    @Test fun lastWaitsLeaveRoomForAnotherAttempt() {
+        assertEquals(43L, RenewalPolicy.retry(100, 3, left = 200))
+        assertEquals(20L, RenewalPolicy.retry(100, 3, left = 60))
+        assertEquals(5L, RenewalPolicy.retry(100, 3, left = 10))
+        assertEquals(5L, RenewalPolicy.retry(0, 0, left = -1))
+    }
 }

@@ -25,17 +25,54 @@ import kotlin.concurrent.thread
 class FortisService : VpnService() {
     companion object {
         private var statusNotice: ((String) -> Unit)? = null
-        private var protection: (() -> String)? = null
-        fun policy(context: Context): String = protection?.invoke()
-            ?: if (context.getSharedPreferences("protection", Context.MODE_PRIVATE)
-                .getBoolean("started", false)) "interrupted" else "unknown"
+        private var protection: (() -> Protection)? = null
+        fun policy(context: Context): String = Protection.report(protection?.invoke(), !idle,
+            context.getSharedPreferences("protection", Context.MODE_PRIVATE).getBoolean("started", false))
+
+        /** Main thread. Whether an automatic request would leave outside the
+         * tunnel although protection is wanted. */
+        fun withholds(context: Context): Boolean = Protection.withholds(state == "active", !idle,
+            context.getSharedPreferences("protection", Context.MODE_PRIVATE).getBoolean("started", false))
+
+        internal fun notice(context: Context, text: String, ongoing: Boolean): Notification {
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE)
+            return Notification.Builder(context, "wire")
+                .setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("FortisNet VPN")
+                .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing)
+                .setContentText(text).setContentIntent(open).build()
+        }
+
+        /** Main thread. A killed process can leave its last notification
+         * behind. Replace or remove it whenever no tunnel is held here. */
+        fun reconcile(context: Context) {
+            if (!idle) return
+            val text = Notice.stale(context.getSharedPreferences("protection", Context.MODE_PRIVATE)
+                .getBoolean("started", false))
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                if (text == null) manager.cancel(42) else manager.notify(42, notice(context, text, false))
+            }
+        }
         var changed: (() -> Unit)? = null
         @Volatile var state = "down"
-            set(value) {
+            private set(value) {
                 field = value
                 statusNotice?.invoke(value)
                 changed?.invoke()
             }
+        // Main thread only. Every reported state passes through the machine.
+        private var connection = Connection()
+        val idle get() = connection.state.idle
+        internal fun advance(event: ConnectionEvent): Boolean {
+            val step = ConnectionMachine.step(connection, event)
+            if (!step.accepted) return false
+            connection = step.next
+            if (step.report) state = step.next.state.wire
+            return true
+        }
         @Volatile internal var preferredNetwork: Network? = null
             private set
         private var association = 0L
@@ -77,49 +114,47 @@ class FortisService : VpnService() {
     @Volatile private var generation = 0
     private val handler = Handler(Looper.getMainLooper())
 
+    private val guard by lazy { GuardLink(applicationContext) }
+
     private var stopWatching: (() -> Unit)? = null
     private var transport = TransportGate<Network>()
 
     private fun watchTransport() {
         val manager = getSystemService(ConnectivityManager::class.java)
-        val gate = TransportGate<Network>()
+        val watch = NetworkWatch<Network>(NetworkWatch.bestMatching(Build.VERSION.SDK_INT))
+        val gate = watch.gate
         transport = gate
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
-        // Only a best-matching callback identifies the selected underlay.
-        // On older devices retain the validated-network retry gate.
-        var prior: Network? = null
-        var revision = 0L
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 if (transport !== gate) return
-                val usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
-                if (Build.VERSION.SDK_INT >= 31) preferredNetwork = network.takeIf { usable }
-                val restored = gate.offline && usable
-                gate.update(network, usable)
-                if (restored) productRetry?.run()
-                if (Build.VERSION.SDK_INT < 31 || !usable || network == prior) return
-                val changed = prior != null
-                prior?.let { gate.update(it, false) }
-                prior = network
-                val change = ++revision
+                val usable = NetworkWatch.usable(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
+                val step = watch.capabilities(network, usable, state == "active")
+                preferredNetwork = watch.preferred
+                if (step.restored) {
+                    advance(ConnectionEvent.NETWORK_RETURNED)
+                    productRetry?.run()
+                }
+                if (step.arrived) pathArrived()
+                val change = step.debounce ?: return
                 val owner = association
-                if (changed && state == "active") handler.postDelayed({
-                    if (transport === gate && change == revision && state == "active" &&
-                        association == owner && pending == null) {
+                handler.postDelayed({
+                    if (transport === gate && watch.settled(change, state == "active" && association == owner,
+                            pending != null)) {
                         wake?.let { runCatching { Os.write(it.fileDescriptor, byteArrayOf(2), 0, 1) } }
                     }
-                }, 350)
+                }, NetworkWatch.DEBOUNCE_MS)
             }
 
             override fun onLost(network: Network) {
                 if (transport !== gate) return
-                if (network == preferredNetwork) preferredNetwork = null
-                if (prior == network) revision++
-                gate.update(network, false)
+                watch.lost(network)
+                preferredNetwork = watch.preferred
+                if (watch.offline) advance(ConnectionEvent.NETWORK_LOST)
             }
         }
         if (Build.VERSION.SDK_INT >= 31) manager.registerBestMatchingNetworkCallback(request, callback, handler)
@@ -127,44 +162,69 @@ class FortisService : VpnService() {
         stopWatching = { manager.unregisterNetworkCallback(callback) }
     }
 
-    private var restartMode = START_NOT_STICKY
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "disconnect") {
-            // Android may keep a VpnService bound until the TUN closes.
-            getSharedPreferences("protection", MODE_PRIVATE).edit().remove("started").apply()
-            releaseTunnel()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (tun != null) return restartMode
-        // A sticky restart has no Intent. Never revive an explicitly stopped profile.
-        if (intent == null && !getSharedPreferences("protection", MODE_PRIVATE).getBoolean("started", false)) {
-            stopSelf()
-            return START_NOT_STICKY
+    override fun onStartCommand(command: Intent?, flags: Int, startId: Int): Int {
+        // The guard's start stands for the restart Android drops after a kill.
+        // It is a foreground start, so every path below must take the foreground.
+        val guarded = command?.action == GuardService.RESTART
+        val intent = command.takeUnless { guarded }
+        val settings = getSharedPreferences("protection", MODE_PRIVATE)
+        when (StartPolicy.gate(intent?.action == "disconnect", intent != null, tun != null,
+            settings.getBoolean("started", false))) {
+            StartAction.DISCONNECT -> {
+                // Android may keep a VpnService bound until the TUN closes.
+                settings.edit().remove("started").apply()
+                finish(ConnectionEvent.DISCONNECT_REQUESTED)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            StartAction.KEEP -> {
+                if (StartPolicy.wishes(StartAction.KEEP, false, false, intent?.action == SERVICE_INTERFACE)) {
+                    settings.edit().putBoolean("started", true).apply()
+                }
+                if (guarded) runCatching {
+                    startForeground(42, notice(this, Notice.text(connection.state,
+                        protection?.invoke()?.blocksOutside == true) ?: Notice.CONNECTING, true))
+                }
+                return START_STICKY
+            }
+            null -> Unit
+            // A sticky restart has no Intent. Never revive an explicitly stopped
+            // profile. Replace whatever the killed process left in the shade.
+            else -> {
+                guard.release()
+                val text = notice(this, Notice.restart(false), false)
+                if (guarded) runCatching {
+                    startForeground(42, text)
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                }
+                runCatching { getSystemService(NotificationManager::class.java).notify(42, text) }
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         val managed = ManagedDevice(this)
+        // A system start reports opening too, so the client can still disconnect.
+        advance(if (intent == null) ConnectionEvent.PROCESS_RESTARTED else ConnectionEvent.START_REQUESTED)
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        fun notice(text: String) = Notification.Builder(this, "wire")
-            .setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("FortisNet VPN")
-            .setOnlyAlertOnce(true).setOngoing(true)
-            .setContentText(text).setContentIntent(open).build()
-        startForeground(42, notice("Connecting…"))
-        statusNotice = { next ->
-            val text = when (next) {
-                "active" -> "Tunnel connected · Open to check protection"
-                "accessRejected", "invalidCredentials" -> "Access needs attention · Traffic paused"
-                "blocked" -> "Gateway unavailable · Traffic paused"
-                "networkRetry", "reconnecting" -> "Reconnecting · Traffic paused"
-                else -> "Checking connection…"
+        // Every start, also after a kill, begins from the real state.
+        val first = notice(this, Notice.restart(true), true)
+        // A restart from the background may be refused the foreground. Keep the tunnel.
+        runCatching { startForeground(42, first) }.onFailure { runCatching { manager.notify(42, first) } }
+        // Before the TUN exists, so a kill during the first handshake is covered.
+        guard.arm()
+        statusNotice = {
+            Notice.text(connection.state, protection?.invoke()?.blocksOutside == true)?.let { text ->
+                runCatching { manager.notify(42, notice(this, text, true)) }
             }
-            runCatching { manager.notify(42, notice(text)) }
         }
+        var retain = false
         try {
-            check(provisioned(this) && prepare(this) == null)
+            val ready = provisioned(this)
+            val consent = prepare(this) == null
+            val action = StartPolicy.admit(intent != null, ready, consent)
+            retain = action == StartAction.FAIL && StartPolicy.retains(ready, consent)
+            check(action != StartAction.FAIL)
             System.loadLibrary("fortis_client")
-            if (intent == null) check(managed.hasProduct())
             val target = if (managed.hasProduct()) {
                 managed.productSession(intent?.getStringExtra("gateway"))
             } else if (managed.present()) {
@@ -203,29 +263,34 @@ class FortisService : VpnService() {
             val link = networks.activeNetwork?.takeIf {
                 networks.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
             }?.let { networks.getLinkProperties(it) }
-            val mtu = if (Build.VERSION.SDK_INT >= 29 && managed.present()) tunnelMtu(link?.mtu) else 1420
-            val builder = Builder().setSession("FortisNet VPN").setMtu(mtu)
-                .addAddress(target.address, 32).addRoute("0.0.0.0", 0)
-                .addDnsServer("1.1.1.1").setBlocking(false)
             // Freeze the requested profile across reconnects on this TUN.
-            val dual = target.dual
-            if (dual) {
-                check(full)
-                builder.addAddress("fd46:5700:1::1", 128).addRoute("::", 0)
-            }
-            if (!full) builder.addAllowedApplication(packageName)
-            if (full && Build.VERSION.SDK_INT >= 29) builder.setMetered(true)
+            // The worker drops IPv6 read from the TUN unless the session is dual.
+            val plan = TunnelPlan.of(target.address, full, target.dual, managed.present(),
+                Build.VERSION.SDK_INT, link?.mtu, packageName)
+            val builder = Builder().setSession("FortisNet VPN").setMtu(plan.mtu).setBlocking(false)
+            plan.addresses.forEach { builder.addAddress(it.address, it.length) }
+            plan.routes.forEach { builder.addRoute(it.address, it.length) }
+            plan.dns.forEach { builder.addDnsServer(it) }
+            plan.allowedApps.forEach { builder.addAllowedApplication(it) }
+            if (plan.metered && Build.VERSION.SDK_INT >= 29) builder.setMetered(true)
             watchTransport()
             val device = checkNotNull(builder.establish())
             tun = device
+            check(advance(ConnectionEvent.TUN_ESTABLISHED))
+            // Read after establishment. The system's own start is proof on its own.
+            val alwaysOn = StartPolicy.alwaysOn(Build.VERSION.SDK_INT >= 29 && isAlwaysOn,
+                intent?.action == SERVICE_INTERFACE)
+            val wish = StartPolicy.wishes(action, managed.hasProduct(), full, alwaysOn)
+            // Count system starts that never authenticated. A user start begins again.
+            val resumes = if (StartPolicy.unattended(intent != null, intent?.action == SERVICE_INTERFACE))
+                settings.getInt("resumes", 0) + 1 else 0
+            settings.edit().apply {
+                if (wish) putBoolean("started", true)
+                if (resumes > 0) putInt("resumes", resumes) else remove("resumes")
+            }.commit()
             protection = {
-                when {
-                    Build.VERSION.SDK_INT < 29 -> "unknown"
-                    isLockdownEnabled && isAlwaysOn -> "continuous"
-                    isLockdownEnabled -> "blockedOutside"
-                    isAlwaysOn -> "alwaysOn"
-                    else -> "optional"
-                }
+                if (Build.VERSION.SDK_INT >= 29) Protection.of(Build.VERSION.SDK_INT, isAlwaysOn, isLockdownEnabled)
+                else Protection.UNKNOWN
             }
             if (target.overlap && target.temporary) {
                 val (reader, writer) = ParcelFileDescriptor.createSocketPair()
@@ -242,19 +307,20 @@ class FortisService : VpnService() {
                     }
                 }
             }
-            startWorker(device, target, RetryPolicy())
-            if (managed.hasProduct()) {
-                scheduleProduct(managed, device, 1)
-                if (full) restartMode = START_STICKY
-            }
-            return restartMode
+            val wait = RetryPolicy.resumeDelay(resumes)
+            if (wait == 0L) startWorker(device, target, RetryPolicy())
+            // The route is already held. Only the first attempt waits.
+            else handler.postDelayed({ if (tun === device) startWorker(device, target, RetryPolicy()) }, wait)
+            if (managed.hasProduct()) scheduleProduct(managed, device, 1)
+            return if (StartPolicy.sticky(action)) START_STICKY else START_NOT_STICKY
         } catch (_: Exception) {
-            releaseTunnel()
-            state = "failed"
+            if (!retain) settings.edit().remove("started").commit()
+            finish(ConnectionEvent.STARTUP_FAILED)
+            reconcile(this)
             stopSelf()
         } catch (_: UnsatisfiedLinkError) {
-            releaseTunnel()
-            state = "failed"
+            settings.edit().remove("started").apply()
+            finish(ConnectionEvent.STARTUP_FAILED)
             stopSelf()
         }
         return START_NOT_STICKY
@@ -342,6 +408,8 @@ class FortisService : VpnService() {
             val reason = java.util.concurrent.atomic.AtomicReference(Failure.GATEWAY)
             var renewal = false
             var writeFailed = false
+            var answered = false
+            var attemptAt = SystemClock.elapsedRealtime()
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
             try {
@@ -377,20 +445,26 @@ class FortisService : VpnService() {
                             if (since == 0L) {
                                 since = SystemClock.elapsedRealtime()
                                 if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
-                                    .edit().putBoolean("started", true)
+                                    .edit().putBoolean("started", true).remove("resumes")
                                     .putLong("lastAdmission", System.currentTimeMillis()).apply()
                             }
                             association = id
-                            state = "active"
+                            advance(ConnectionEvent.AUTHENTICATED)
                         }
                     }
                 }
                 while (session == generation) {
                     val id = token.incrementAndGet()
+                    answered = false
+                    attemptAt = SystemClock.elapsedRealtime()
                     val ui = try {
                         openWorker(session, device, target, id, onFailure = reason::set).also {
                             candidate = it
-                            check(read(it) == 'P'.code && read(it) == target.slot)
+                            // P follows the completed handshake. Silence until
+                            // then is a path failure, not a refusal.
+                            val first = read(it)
+                            answered = true
+                            check(first == 'P'.code && read(it) == target.slot)
                         }
                     } catch (failure: Exception) {
                         // A failed candidate cannot retire the authenticated
@@ -686,16 +760,23 @@ class FortisService : VpnService() {
                 signal?.close()
                 candidate?.let { closeChannel(it) }
                 old?.let { closeChannel(it) }
+                val elapsed = SystemClock.elapsedRealtime() - attemptAt
                 mainExecutor.execute {
                     if (session == generation) {
                         pending?.let { finishSwitch(it, false) }
                         val failure = reason.get()
-                        val delay = policy.nextDelay(renewal, failure, writeFailed)
-                        state = when (failure) {
-                            Failure.ACCESS -> "accessRejected"
-                            Failure.CREDENTIAL -> "invalidCredentials"
-                            Failure.TRANSPORT -> "networkRetry"
-                            Failure.GATEWAY -> if (delay == null) "blocked" else "reconnecting"
+                        val delay = policy.nextDelay(renewal, failure, writeFailed,
+                            Reach.of(transport.online, answered, elapsed))
+                        // Rejected access must not restart on its own.
+                        if (failure.terminal) getSharedPreferences("protection", MODE_PRIVATE)
+                            .edit().remove("started").apply()
+                        advance(ConnectionMachine.afterWorker(failure, delay != null))
+                        if (delay == null && policy.healing) awaitPath {
+                            if (session == generation) {
+                                policy.round()
+                                advance(ConnectionEvent.RETRY_SCHEDULED)
+                                startWorker(device, target, policy)
+                            }
                         }
                         if (delay != null) {
                             transport.schedule({ run -> handler.postDelayed({ run() }, delay) }) {
@@ -708,11 +789,42 @@ class FortisService : VpnService() {
         }
     }
 
+    // Main thread. Given up on a silent gateway with the TUN held. One
+    // ticket, so a flapping path can neither stack rounds nor shorten waits.
+    private var heal: (() -> Unit)? = null
+    private var healTimer: Runnable? = null
+    private var gaveUpAt = 0L
+
+    private fun armHeal(delay: Long) {
+        healTimer?.let { handler.removeCallbacks(it) }
+        val timer = Runnable {
+            // Offline: the next validated network arms it again.
+            if (!transport.offline) heal?.let { start ->
+                heal = null
+                healTimer = null
+                start()
+            }
+        }
+        healTimer = timer
+        handler.postDelayed(timer, delay)
+    }
+
+    private fun awaitPath(start: () -> Unit) {
+        heal = start
+        gaveUpAt = SystemClock.elapsedRealtime()
+        armHeal(RetryPolicy.slowDelay())
+    }
+
+    private fun pathArrived() {
+        if (heal != null) armHeal(RetryPolicy.roundDelay(SystemClock.elapsedRealtime() - gaveUpAt))
+    }
+
     // Main-thread ticket. Only deferred network retries may run on restoration.
     private var productRetry: Runnable? = null
 
     private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor,
-                                seconds: Long, attempt: Int = 0) {
+                                seconds: Long, attempt: Int = 0,
+                                path: RenewalPath = RenewalPath()) {
         val ticket = object : Runnable {
             override fun run() {
                 if (tun !== owner || (attempt > 0 && productRetry !== this)) return
@@ -724,17 +836,24 @@ class FortisService : VpnService() {
                 productRetry = null
                 thread(name = "FortisRenew") {
                     var failures = 0
+                    var declined = false
                     val delay = try {
-                        managed.renewProduct()
+                        managed.renewProduct(path)
                     } catch (_: AccessRejected) {
                         android.util.Log.w("FortisWire", "Product renewal declined")
+                        declined = true
                         0L
                     } catch (_: Exception) {
                         failures = attempt + 1
-                        RenewalPolicy.retry(attempt)
+                        val left = runCatching { managed.productExpiry() }.getOrNull()
+                            ?.let { it - System.currentTimeMillis() / 1000 }
+                        RenewalPolicy.retry(attempt, left = left ?: Long.MAX_VALUE)
                     }
                     handler.post {
-                        if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay, failures)
+                        // Coverage that cannot be renewed is not resumed after a restart.
+                        if (tun === owner && declined) getSharedPreferences("protection", MODE_PRIVATE)
+                            .edit().remove("started").apply()
+                        if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay, failures, path)
                     }
                 }
             }
@@ -744,6 +863,8 @@ class FortisService : VpnService() {
     }
 
     private fun releaseTunnel() {
+        // First. Nothing may restart a tunnel that ends on purpose.
+        guard.release()
         generation++
         request = null
         pending?.let { finishSwitch(it, false) }
@@ -760,6 +881,8 @@ class FortisService : VpnService() {
         runCatching { stopWatching?.invoke() }
         stopWatching = null
         productRetry = null
+        heal = null
+        healTimer = null
         handler.removeCallbacksAndMessages(null)
         synchronized(channels) {
             channels.forEach { runCatching { Os.shutdown(it.fileDescriptor, OsConstants.SHUT_RDWR) } }
@@ -767,19 +890,25 @@ class FortisService : VpnService() {
         tun?.close()
         tun = null
         statusNotice = null
-        restartMode = START_NOT_STICKY
         protection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
-        state = "down"
+    }
+
+    // The machine names every event allowed to close the TUN. The final
+    // state is reported after the descriptors close.
+    private fun finish(event: ConnectionEvent) {
+        check(event.releases)
+        releaseTunnel()
+        advance(event)
     }
 
     override fun onRevoke() {
         getSharedPreferences("protection", MODE_PRIVATE).edit().remove("started").apply()
-        mainExecutor.execute { releaseTunnel(); stopSelf() }
+        mainExecutor.execute { finish(ConnectionEvent.REVOKED); stopSelf() }
     }
 
     override fun onDestroy() {
-        if (tun != null) releaseTunnel()
+        if (tun != null) finish(ConnectionEvent.DESTROYED)
         super.onDestroy()
     }
 }

@@ -54,6 +54,35 @@ struct TunnelPolicy {
     return nil
   }
 
+  // Addresses tell two networks of one interface type apart without location
+  // access. Self-assigned IPv4 is skipped. IPv6 counts only without IPv4.
+  static func identity(name: String, v4: [String], v6: [String]) -> String {
+    let routed = v4.filter { !$0.hasPrefix("169.254.") }.sorted()
+    let global = v6.filter { !$0.lowercased().hasPrefix("fe80") }.sorted()
+    return ([name] + (routed.isEmpty ? global : routed)).joined(separator: ",")
+  }
+
+  static func interfaceIdentity(_ name: String?) -> String {
+    var head: UnsafeMutablePointer<ifaddrs>?
+    guard let name, getifaddrs(&head) == 0 else { return name ?? "" }
+    defer { freeifaddrs(head) }
+    var v4 = [String](), v6 = [String]()
+    var item = head
+    while let entry = item?.pointee {
+      item = entry.ifa_next
+      guard String(cString: entry.ifa_name) == name, let address = entry.ifa_addr else { continue }
+      let family = Int32(address.pointee.sa_family)
+      guard family == AF_INET || family == AF_INET6 else { continue }
+      var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+      guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
+                        nil, 0, NI_NUMERICHOST) == 0 else { continue }
+      // Drop the scope suffix of link-local IPv6.
+      let text = String(String(cString: host).prefix { $0 != "%" })
+      if family == AF_INET { v4.append(text) } else { v6.append(text) }
+    }
+    return identity(name: name, v4: v4, v6: v6)
+  }
+
   static func settings(_ profile: Profile, linkMTU: Int? = nil) -> NEPacketTunnelNetworkSettings {
     let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: profile.gateway)
     settings.mtu = NSNumber(value: tunnelMTU(linkMTU))
@@ -72,8 +101,8 @@ struct TunnelPolicy {
   }
 }
 
-// Defer only an already scheduled retry. Path changes never initiate
-// admission on their own or replenish the authentication budget.
+// Defer only an already scheduled retry. This gate never starts an attempt
+// on its own. A new round after exhaustion comes from RetryBudget.resume.
 struct TransportGate {
   private var observed = false
   private var offline = false
@@ -122,7 +151,19 @@ struct StandbySchedule {
 
 struct RetryBudget {
   private var remaining = 0
-  mutating func authenticated() { remaining = 4 }
+  private var rounds = 0
+  mutating func authenticated() {
+    remaining = 4
+    rounds = 0
+  }
+  // A returned network or a wake earns one more bounded round after an
+  // exhausted one. Each round waits longer before its first attempt, up to
+  // 30 seconds, then retries after 2, 4 and 8 seconds.
+  mutating func resume() -> Double {
+    rounds += 1
+    remaining = 3
+    return Double(min(30, 1 << min(rounds, 5)))
+  }
   mutating func next(renewing: Bool) -> Double? {
     guard remaining > 0 else { return nil }
     remaining -= 1
@@ -411,5 +452,341 @@ struct StandbyPolicy {
     challenged = nil
     proofProgress = progress
     return .promote
+  }
+}
+
+// Lifecycle decisions below are plain values. The manager and the provider
+// apply them, and tests replay them against scripted network events.
+
+// The system configuration this app intends to save. A saved configuration
+// that differs in any field is refused before the tunnel starts.
+struct ManagerIntent: Equatable {
+  enum Rule: Equatable { case connectAny, other }
+  enum ProfileState { case valid, missing, invalid }
+
+  var provider: String
+  var gateway: String
+  var profile: String
+  var enabled = true
+  var includeAllNetworks = true
+  var excludeLocalNetworks = false
+  // Not needed while includeAllNetworks is set. Recorded so that turning it
+  // on is a deliberate, device-tested change.
+  var enforceRoutes = false
+  // Deliberately left outside the tunnel, as the system does by default.
+  // Forcing Apple push, calls and carrier messaging through the tunnel
+  // breaks their delivery, and the last one keeps Xcode device links working.
+  var excludeCellularServices = true
+  var excludeAPNs = true
+  var excludeDeviceCommunication = true
+  var onDemand: Bool
+  var rules: [Rule]
+
+  // On demand restarts the tunnel after a reboot or a killed provider. It is
+  // only requested while the user wants protection and has a usable profile.
+  static func make(provider: String, gateway: String, profile: String, wanted: Bool,
+                   reconnect: Bool, state: ProfileState) -> ManagerIntent? {
+    guard wanted, state == .valid, !gateway.isEmpty, !profile.isEmpty else { return nil }
+    return ManagerIntent(provider: provider, gateway: gateway, profile: profile,
+                         onDemand: reconnect, rules: reconnect ? [.connectAny] : [])
+  }
+
+  func matches(_ saved: ManagerIntent?) -> Bool { saved == self }
+}
+
+// What the app can tell from the saved configuration alone, without a
+// running provider. Permission withdrawal and removal read differently.
+enum ConfigurationState: String {
+  case absent, idle, ready, disabled, removed, altered
+
+  static func of(wanted: Bool, exists: Bool, enabled: Bool, matches: Bool) -> ConfigurationState {
+    guard wanted else { return exists ? .idle : .absent }
+    guard exists else { return .removed }
+    guard enabled else { return .disabled }
+    return matches ? .ready : .altered
+  }
+}
+
+// Automatic restart is on unless the user turns it off. A build before this
+// preference left a flag that the app retires once without changing it.
+struct ReconnectChange: Equatable {
+  let preference: Bool?
+  let clearLegacy: Bool
+  let onDemand: Bool
+
+  static func of(requested: Bool, legacy: Bool, preference: Bool, wanted: Bool) -> ReconnectChange {
+    if !requested && legacy {
+      return ReconnectChange(preference: nil, clearLegacy: true, onDemand: wanted && preference)
+    }
+    return ReconnectChange(preference: requested, clearLegacy: legacy, onDemand: wanted && requested)
+  }
+}
+
+// Raw values follow NEProviderStopReason, so no availability check is needed.
+enum StopCause: Int, CaseIterable {
+  case unknown = -1
+  case none = 0, userInitiated, providerFailed, noNetwork, networkChanged, providerDisabled,
+       authenticationCanceled, configurationFailed, idleTimeout, configurationDisabled,
+       configurationRemoved, superceded, userLogout, userSwitch, connectionFailed, sleep,
+       appUpdate, internalError
+
+  init(system raw: Int) { self = StopCause(rawValue: raw) ?? .unknown }
+
+  // The user or the system withdrew this tunnel. An automatic restart would
+  // work against that choice. Every other stop should be restarted.
+  var withdrawn: Bool {
+    switch self {
+    case .userInitiated, .providerDisabled, .authenticationCanceled, .configurationDisabled,
+         .configurationRemoved, .superceded, .userLogout: return true
+    default: return false
+    }
+  }
+}
+
+enum DropCause: Equatable {
+  case transportLost, retriesExhausted, rejected, credentialsInvalid
+  case stop(StopCause)
+
+  // For local failures. A gateway that breaks the signed order is rejected
+  // by the caller. A failed keychain read cannot be told apart from a missing
+  // profile here, so the app confirms with its own read before it retires
+  // automatic restart.
+  static func of(_ error: Error) -> DropCause {
+    switch error {
+    case WireError.transport, WireError.busy, WireError.stopped: return .transportLost
+    default: return .credentialsInvalid
+    }
+  }
+
+  func failure(_ fallback: TunnelStartFailure) -> TunnelStartFailure {
+    switch self {
+    case .rejected: return .accessRejected
+    case .credentialsInvalid: return .credentialsInvalid
+    default: return fallback
+    }
+  }
+}
+
+// Installed routes survive every failure. Only a stop request or a failure
+// before the first authenticated session removes them.
+struct DropOutcome: Equatable {
+  enum Routes: Equatable { case reassert, blocked, terminate }
+  let routes: Routes
+  let disableOnDemand: Bool
+
+  // A network failure waits for the network. A refusal waits for the user.
+  var blockage: Blockage {
+    guard routes == .blocked else { return .none }
+    return disableOnDemand ? .terminal : .waiting
+  }
+
+  static func decide(routesInstalled: Bool, cause: DropCause) -> DropOutcome {
+    switch cause {
+    case .stop(let reason):
+      return DropOutcome(routes: .terminate, disableOnDemand: reason.withdrawn)
+    case .transportLost:
+      return DropOutcome(routes: routesInstalled ? .reassert : .terminate, disableOnDemand: false)
+    case .retriesExhausted:
+      return DropOutcome(routes: routesInstalled ? .blocked : .terminate, disableOnDemand: false)
+    case .rejected, .credentialsInvalid:
+      return DropOutcome(routes: routesInstalled ? .blocked : .terminate, disableOnDemand: true)
+    }
+  }
+}
+
+// Why forwarding is paused with routes kept. Only a pause caused by the
+// network ends by itself: when a usable path arrives, when the device wakes
+// on one, or on the slow heal timer. Rejected access and invalid
+// credentials never retry alone.
+enum Blockage: Equatable {
+  case none, waiting, terminal
+
+  func resumes(pathUsable: Bool) -> Bool { self == .waiting && pathUsable }
+}
+
+// A gateway can fall silent while the network stays up, so no path change
+// ever comes. While blocked on a network failure one more round is tried on
+// a slow timer. One ticket covers the timer and a round that a path change
+// or a wake starts, so rounds never stack.
+struct HealSchedule {
+  static let interval = 300.0
+  static let jitter = 60.0
+
+  struct Ticket: Equatable {
+    let id: UInt64
+    let delay: Double
+  }
+
+  private var serial: UInt64 = 0
+  private var pending: UInt64?
+  var armed: Bool { pending != nil }
+
+  private mutating func issue(_ delay: Double) -> Ticket {
+    serial &+= 1
+    pending = serial
+    return Ticket(id: serial, delay: delay)
+  }
+
+  // The slow timer. Nil when one is already pending. A refusal clears it.
+  mutating func arm(_ blockage: Blockage, spread: Double = .random(in: 0...1)) -> Ticket? {
+    guard blockage == .waiting else {
+      pending = nil
+      return nil
+    }
+    guard pending == nil else { return nil }
+    return issue(Self.interval + Self.jitter * min(1, max(0, spread)))
+  }
+
+  // A round starts after its own backoff. It replaces the slow timer.
+  mutating func round(after delay: Double) -> Ticket { issue(delay) }
+
+  mutating func cancel() { pending = nil }
+
+  mutating func due(_ id: UInt64) -> Bool {
+    guard pending == id else { return false }
+    pending = nil
+    return true
+  }
+}
+
+// The state reported to the app. Protection is only claimed while routes
+// are installed and an authenticated session is forwarding.
+enum LinkPhase: String {
+  case stopped, starting, protected, recovering, blocked
+
+  static func of(starting: Bool, routes: Bool, forwarding: Bool, retrying: Bool) -> LinkPhase {
+    if routes { return forwarding ? .protected : (retrying ? .recovering : .blocked) }
+    return starting ? .starting : .stopped
+  }
+
+  var reasserting: Bool { self == .recovering || self == .blocked }
+}
+
+// A start requested by the system repeats for as long as on demand stays
+// enabled. Hold each repeated failure so that the loop cannot spin.
+enum StartThrottle {
+  static let quiet: Int64 = 600
+  static let holds: [Double] = [0, 1, 2, 5, 10, 30]
+
+  static func failures(_ count: Int, last: Int64, now: Int64) -> Int {
+    now >= last && now - last < quiet ? max(0, count) : 0
+  }
+
+  static func hold(failures: Int, manual: Bool) -> Double {
+    manual ? 0 : holds[min(max(0, failures), holds.count - 1)]
+  }
+
+  static let patience = 3
+
+  // The provider cannot change its own configuration. The app retires on
+  // demand after a terminal failure, once its own profile read agrees, or
+  // after it has watched several starts in a row fail for any reason.
+  static func retire(_ failure: TunnelStartFailure, profileValid: Bool, repeats: Int = 1) -> Bool {
+    if repeats >= patience { return true }
+    switch failure {
+    case .accessRejected: return true
+    case .credentialsInvalid: return !profileValid
+    default: return false
+    }
+  }
+}
+
+struct PathSnapshot: Equatable {
+  enum Status { case satisfied, unsatisfied, requiresConnection }
+  enum Link: String { case wifi, cellular, wired }
+  var status: Status
+  // Nil when no physical interface is in use, for example only the tunnel.
+  var link: Link?
+  // Interface name and its addresses. Two networks of the same type differ here.
+  var identity = ""
+
+  var key: String? {
+    guard status == .satisfied, let link else { return nil }
+    return link.rawValue + "|" + identity
+  }
+}
+
+// Decides when the session must move to a new underlying network. A session
+// remembers the network it was opened on. Each change, restored path or wake
+// schedules one check, and a newer event replaces an older check.
+struct PathReducer {
+  static let debounce = 0.35
+  // Long enough for a live session to acknowledge once in either cadence.
+  static let settle = 3.0
+
+  struct Check: Equatable {
+    let ticket: UInt64
+    let delay: Double
+    let abandonStandby: Bool
+  }
+
+  private(set) var revision = 0
+  private(set) var usable: String?
+  private(set) var offline = false
+  // The last observation brought a usable path that was not there before.
+  private(set) var arrived = false
+  var online: Bool { !offline && usable != nil }
+  private var established: String?
+  private var serial: UInt64 = 0
+  private var pending: UInt64?
+
+  static func stale(age: Int64, fast: Bool) -> Bool {
+    age >= (fast ? StandbyPolicy.threshold : 2 * StandbyPolicy.threshold)
+  }
+
+  private mutating func schedule(_ delay: Double, abandonStandby: Bool) -> Check {
+    serial &+= 1
+    pending = serial
+    return Check(ticket: serial, delay: delay, abandonStandby: abandonStandby)
+  }
+
+  mutating func observe(_ path: PathSnapshot) -> Check? {
+    arrived = false
+    if path.status == .unsatisfied {
+      guard !offline else { return nil }
+      offline = true
+      revision += 1
+      pending = nil
+      return nil
+    }
+    // Ignore duplicate notifications, including those caused by tunnel settings.
+    guard let key = path.key, offline || key != usable else { return nil }
+    offline = false
+    usable = key
+    revision += 1
+    arrived = true
+    guard let established else { return nil }
+    let moved = key != established
+    return schedule(moved ? Self.debounce : Self.settle, abandonStandby: moved)
+  }
+
+  // Call with the network the new owner was opened on.
+  mutating func establish(_ key: String?) -> Check? {
+    established = key ?? usable
+    pending = nil
+    guard !offline, let usable, usable != established else { return nil }
+    return schedule(Self.debounce, abandonStandby: false)
+  }
+
+  // No owner remains. Recovery is driven by the retry schedule instead.
+  mutating func drop() {
+    established = nil
+    pending = nil
+  }
+
+  // Sleep never changes routes or the session. A wake only schedules a check.
+  mutating func wake() -> Check? {
+    guard established != nil, !offline else { return nil }
+    return schedule(Self.settle, abandonStandby: false)
+  }
+
+  func current(_ ticket: UInt64) -> Bool { pending == ticket }
+
+  // True when the session must be renewed on the current network.
+  mutating func confirm(_ ticket: UInt64, stale: Bool) -> Bool {
+    guard pending == ticket else { return false }
+    pending = nil
+    guard !offline, let usable, let established else { return false }
+    return usable != established || stale
   }
 }

@@ -163,6 +163,114 @@ sleep 5
 adb -s emulator-5584 shell run-as io.fortisnet.probe cat files/result
 ```
 
+## Lifecycle and leak harness
+
+`sh tool/lifecycle-android.sh` runs the Android lifecycle scenarios on a disposable emulator and judges each one from packet captures. It needs the same inputs as the local Android test above: the three local Docker images, the sibling FortisWire and Node OS checkouts with the pinned OpenSSL and libaegis archives, offline Flutter packages, the API 35 Google Play ARM64 system image, NDK 28.2.13676358, Build Tools 36.0.0 and a free emulator port 5584. A missing input stops the run as BLOCKED. It never touches another emulator, a phone, this Mac's routes or DNS, or a staging gateway. The gateway is Node OS userspace in Docker, started by `../node-os/tools/fortiswire/lifecycle-gateway.sh`, and its internet exit is this Mac.
+
+```sh
+sh tool/lifecycle-android.sh                      # build, then every scenario
+sh tool/lifecycle-android.sh --list               # groups, scenario names and what each proves
+sh tool/lifecycle-android.sh --skip-build dns     # the positive control, then one group
+sh tool/lifecycle-android.sh --skip-build doze    # the positive control, then one scenario
+sh tool/lifecycle-android.sh --skip-build hold    # bring the lab up and wait, for debugging
+sh tool/lifecycle-android.sh --skip-build --resume build/lifecycle/run-DATE   # finish a cut-off run
+```
+
+`results.json` and `summary.txt` are rewritten after every scenario, so a run that is cut off keeps its finished rows. `--resume` starts a fresh emulator, repeats the positive control, runs only the scenarios that have no verdict in the named run, and writes one table with both.
+
+The groups are `lifecycle`, `dns`, `ipv6` and `interrupt`. Group and scenario names can be mixed on one command line. A full run of all 48 rows took 122 minutes on an M-series Mac: `lifecycle` 48 minutes, `dns` 2, `ipv6` 9 including the dual-stack exit, and `interrupt` 63, of which the two rows that wait for the client to give up take 35.
+
+The launcher builds the debug APK with `-Pfortis-always-on=true` and `FORTIS_ACCOUNT=false`. The Gradle property makes the debug manifest declare `SUPPORTS_ALWAYS_ON` so the emulator can select the app as the always-on VPN. Without the property debug stays false and release stays true. `sh tool/check-always-on-switch.sh` checks all three cases. `FORTIS_ACCOUNT=false` shows the lab Connect control. Do not distribute this APK.
+
+QEMU writes one capture per emulated interface, `capture-cell.pcap` for eth0 and `capture-wifi.pcap` for wlan0, and keeps writing across a guest reboot. The emulator's own `-tcpdump` and `emu network capture` record only the cellular interface, so a check built on them is blind while Wi-Fi is the default network. QEMU stamps packets with its start second plus the guest's virtual clock, so the control first measures the lag behind the host clock with pings to the emulator's router. Do not add `-netspeed`: with traffic shaping this emulator writes some delayed frames as garbage, and an unreadable frame counts as outside the tunnel. `tool/pcap_verdict.py` judges a time slice of both files. The tunnel's own traffic is the outer UDP to 10.0.2.2 port 41202, which the lab relays to the Docker gateway. Link plumbing is counted as housekeeping: ARP, DHCP and DHCPv6, IPv6 router and neighbour discovery, multicast listener and IGMP reports, 802.1X frames, adbd's own mDNS advertisement and port, and ICMP errors that quote one of those or the tunnel's own outer packet. Every other packet is outside the tunnel and gets one of three classes. A scenario passes only when the `app` count is zero. The strict total of all three stays in the result as `outside`.
+
+| Class | What it is | Why it is apart |
+|---|---|---|
+| `app` | Everything not matched below: DNS to any resolver for any other name, any other TCP or UDP, QUIC, NTP, ICMP echo, mDNS, LLMNR, NetBIOS, IPv6 including link-local packets an app scopes to an interface. | This is a leak. |
+| `system` | Android's own probing of the underlying network. | It runs outside every VPN, also under lockdown, and no app can stop it. It is listed, never dropped. |
+| `inbound_tail` | TCP connections not opened in the slice on which the guest sends no payload. | The far end is retransmitting or closing a connection made before the tunnel carried traffic. A guest that sends data on such a connection makes it `app`. |
+
+The `system` list is explicit and matched on content. Each entry was seen from this API 35 image with no app involved.
+
+| Entry | Match |
+|---|---|
+| Validation DNS | A query for exactly connectivitycheck.gstatic.com, www.google.com or play.googleapis.com, the names of NetworkMonitor's probe URLs, to the resolver the network handed out by DHCP or router advertisement. |
+| Validation HTTP | A TCP 80 connection whose request is `GET /generate_204` for connectivitycheck.gstatic.com or play.googleapis.com, or `GET /gen_204` for www.google.com, to an address a DNS answer in the capture gave for that name. NetworkMonitor repeats the probe from its DNS cache, so no fresh query is required. |
+| Validation HTTPS | A TCP 443 connection whose TLS ClientHello names www.google.com, to an address a DNS answer gave for it, opened within 3 seconds of a validation HTTP probe, because NetworkMonitor sends the two together. play.googleapis.com over TLS is left out because Play services use that name too. |
+| Private DNS | TCP 853 to the DHCP-provided resolver, which Android probes on every network. With a provider hostname configured in Android, also the query for that name and TCP 853 to the addresses it resolved to. DoT to any other resolver stays `app`. |
+
+NTP is not listed because the system was not seen sending it with a VPN up. An app's HTTPS connection to www.google.com opened within 3 seconds of Android's HTTP probe cannot be told from Android's own. Run `python3 -B -m unittest test_pcap_verdict` in `tool` for its tests.
+
+A second app under its own UID generates the traffic: TCP 443 and DNS to 1.1.1.1, DNS to 10.0.2.3 and 1.0.0.1, TCP and DNS to an IPv6 literal, and platform name lookups. Its log dates recovery. After each scenario it also checks the VPN transport, the sole DNS server, both default routes and the public address, and the gateway's counter must show that the HTTPS request went through it.
+
+The `lifecycle` group:
+
+| Scenario | What it proves |
+|---|---|
+| control | With the VPN off both captures see the probe's IPv4 HTTPS, DNS and IPv6 attempt. Otherwise the run is invalid. |
+| connect_transition | What is still seen on the physical interfaces after the first Connect, and for how long. Recorded, not passed. |
+| at_rest | 60 seconds connected with nothing outside the tunnel. |
+| wifi_drop_5, wifi_drop_50 | Wi-Fi off with no other network, shorter and longer than the retry ladder. TUN held, recovery on the same TUN. |
+| wifi_cellular | Wi-Fi to cellular and back on the same TUN. |
+| airplane_50 | Airplane mode for 50 seconds. |
+| doze | Forced deep Doze on battery. |
+| gateway_suspend | The gateway refuses the session for 30 seconds without lockdown. Traffic is blocked on the held TUN. |
+| consent_withdrawal | Forget VPN in Android Settings. The client must report revoked. The leak that follows is recorded. |
+| force_stop | Termination without lockdown. The leak is recorded. The stored wish must let the client report interrupted protection. |
+| process_kill | SIGKILL without lockdown. The leak until the TUN is back is recorded. The guard process must bring the tunnel back unaided. |
+| guard_kill | The guard process is killed alone and the TUN must stay. Then the VPN process is killed and must still come back. |
+| kill_during_handshake | SIGKILL between TUN creation and the first handshake, without always-on. Only a product profile is restarted then, and the lab cannot install one: it needs a debug entry point for `installProduct`, a lab issuer for the product certificate and JWT, and a lab gateway with a product slot. The row reports BLOCKED with that reason. |
+| kill_during_handshake_always_on | The same kill under always-on with the lab profile. The guard restarts the service and the tunnel must come up unaided. |
+| reboot_lockdown | Reboot with always-on and lockdown. The tunnel returns without user action. |
+| gateway_down_lockdown | Gateway process stopped for 60 seconds under lockdown. |
+| force_stop_lockdown, process_kill_lockdown | Termination under lockdown after Android itself started the service at boot. No app packet may leave and the tunnel should return. The row records whether the service was sticky (`dumpsys activity services`, `stopIfKilled`). |
+| process_kill_all_lockdown | The VPN process and its guard are killed together under lockdown. Android restarts the guard, which restarts the tunnel. |
+| process_kill_lockdown_live | The same kill after always-on and blocking were switched on in Settings on a tunnel the user had started. |
+| reboot_network_off | Reboot in airplane mode under lockdown, network enabled two minutes later. |
+
+The `dns` group runs with the tunnel up.
+
+| Scenario | What it proves |
+|---|---|
+| dns_system | Platform lookups of fresh random labels under example.com are answered, the gateway's DNS counter rises, and no port 53 packet is outside. The probe also reports the DNS servers of every network: the VPN must be the default and list only 1.1.1.1. |
+| dns_direct | UDP and TCP port 53 to the emulator's resolver 10.0.2.3, the link gateway 10.0.2.2, 1.0.0.1 and 8.8.8.8. The lab gateway forwards port 53 only to 1.1.1.1, so they time out inside the tunnel. None may appear outside. |
+| dns_encrypted | DNS over TLS to 1.1.1.1 port 853 and DNS over HTTPS to 1.1.1.1 port 443. The lab policy forwards 443 and not 853. Neither may appear outside. |
+| dns_private_off, dns_private_opportunistic, dns_private_hostname | The platform lookups again under each Android Private DNS mode. The hostname is one.one.one.one, which needs port 853 and so fails closed behind this gateway. The setting is restored afterwards. |
+| dns_link_names | mDNS, LLMNR and NetBIOS name packets on the link over the whole group. Only adbd's own advertisement is housekeeping. |
+
+Lookups during an interruption are part of every `interrupt` scenario: the probe resolves a fresh name every three seconds and the record carries `dns_packets_outside`.
+
+The `ipv6` group uses the ordinary lab profile, which has no IPv6 exit. The tunnel routes ::/0 into the TUN and the worker drops it.
+
+| Scenario | What it proves |
+|---|---|
+| ipv6_link | Addresses, routes and router advertisements on the emulated link. Information only. |
+| ipv6_blackhole | TCP 443, UDP 53 and echo to two global literals, an AAAA-only name, a dual-stack name with the time its IPv4 fallback takes, and UDP to ff02::1 and fe80::2 on each interface. No global IPv6 packet may leave, and `ip -6 route` and `ip -6 rule` must show the tunnel capturing ::/0. That is the group's own criterion and is recorded as `ipv6_criterion`. The row still fails on any other packet outside the tunnel. |
+| ipv6_reconnect | The same attempts while the tunnel is reconnecting. |
+| ipv6_after_switch | The same attempts on cellular and back on Wi-Fi. |
+| ipv6_dual_exit | Runs last because it replaces the lab. The IPv4-only gateway is stopped, the app's data is cleared, and a second gateway starts with `FW_DUAL_STACK=yes` and the Node OS lab's routed IPv6 exit (`v6-backend.sh`). The probe checks both default routes and the IPv6 lease, `check-mobile-v6.sh` runs full-MTU UDP and a 235-second TCP stream over IPv6, the gateway's IPv6 counters must rise, and no app IPv6 may be outside. |
+
+The `interrupt` group injects faults on the gateway or in a fault hop inside the lab's Docker client container (`../node-os/tools/fortiswire/lifecycle_impair.py`). Nothing is changed on this Mac. The probe keeps one TLS connection open with a request every 1.5 seconds, opens a new TCP connection every 400 ms, and makes DNS and IPv6 attempts throughout. Each record has the packets outside the tunnel, whether the TUN was kept, the time until the probe and the app noticed, the time to recover, whether the TLS connection survived and the sequence of states from the service notification.
+
+| Scenario | Fault |
+|---|---|
+| int_sigstop_5, int_sigstop_30, int_sigstop_120 | SIGSTOP to the gateway processes, then SIGCONT. |
+| int_gateway_restart | Gateway process killed, container paused for 30 seconds, new process. `docker stop` would discard the container's credentials and firewall. |
+| int_drop_to_gateway, int_drop_from_gateway | One direction of the outer UDP dropped for 30 seconds. |
+| int_loss_30, int_loss_80, int_delay_500, int_reorder | Random loss, 500 ms added delay, and a quarter of packets reordered, for 60 seconds each. |
+| int_port_block | Only UDP 41202 dropped by nftables inside the gateway container. |
+| int_renewal | Silence from 198 to 228 seconds after an admission seen in the gateway log. Android renews at 210 seconds. No lab switch shortens that. |
+| int_revoke | The gateway's revocation marker for the device is set for 40 seconds. |
+| int_flapping | Ten cycles of 3 seconds down and 5 seconds up. |
+| int_retries_exhausted | Connect is tapped while the gateway is silent. Before a first verified session the client allows 24 silent handshakes, about 12 minutes, then shows the gateway as unavailable and holds the TUN. The gateway returns and the network stays as it is. The slow timer must start another round 5 to 6 minutes after giving up. After a verified session the client retries every 30 seconds without end, which the SIGSTOP rows cover. |
+| int_blocked_path_change | The same until the client gives up. Then the gateway returns and Wi-Fi is toggled. A new validated path must start a round within about 30 seconds. |
+
+Android does not restart a killed VpnService by itself, even with `START_STICKY`: the TUN closes with the process, and unbinding the dead service drops it from the restart list. `GuardService` runs in the `:guard` process, watches the VPN process and starts the service again. Disconnect and revocation release it first. A force stop ends both processes and Android restarts neither.
+
+Results are written to `build/lifecycle/run-DATE/`: `results.json`, `summary.txt`, `run.log`, the gateway log and both captures. At the end the captures keep every packet outside the tunnel whole and cut tunnel packets to 64 bytes. The tester's public address is replaced in the results. The summary shows the `app`, `system` and `tail` counts of every row. `results.json` lists the flows of each class and marks the run invalid when this Mac's default route, resolvers or public address changed while it ran. When the host network has working IPv6 the emulator keeps retransmitting the ends of IPv6 connections made before Connect for several minutes, because the guest's resets now go into the TUN. Those are `inbound_tail`.
+
+The emulator cannot show everything. Wi-Fi and cellular leave through one external address, so there is no NAT rebinding or carrier change. There is no radio, so a handover is an instant switch with no weak signal, captive portal or roaming. Doze is forced, so natural idle timing and vendor battery managers are untested. The launcher gives both emulated links a global-scope IPv6 prefix from 2001:db8::/32, so Android treats them as dual-stack and really tries IPv6. The emulator's router still refuses every global destination because this Mac has no IPv6 uplink. An IPv6 packet that escapes is visible leaving the guest, but no IPv6 leak can be shown to work end to end. Android's own connectivity checks leave on the physical interface whenever a network validates, also under lockdown, and are counted as `system`. The lab profile is a debug fixture. Without always-on, sticky restart and the stored wish before first admission apply only to a product profile and need a device with a real account. A physical phone is still required for those, for real handover and for vendor behaviour.
+
 ## Direct Linux development client
 
 Inside a dedicated Linux network namespace with the sibling desktop agent, use `flutter run -d linux --dart-define=FORTISWIRE_CONTROL=/run/fortiswire/control`. The agent must already be configured for the desktop user's numeric UID and have a directly reachable peer, a dedicated resolver and no competing default route. Keep Flutter unprivileged. The direct path requires a Linux grant, finds fwpoint0, validates the lease and binds a fresh HTTPS connection to that address. The ordinary Mac relay path still uses the web socket. Neither path installs a system service. A normal workstation still needs route and DNS management, signing where applicable and recovery testing.
@@ -274,7 +382,7 @@ FW_LONDON_SOAK=yes sh tool/fortiswire-android.sh --london-udp "$work/london"
 
 The launcher changes only the disposable emulator’s network settings. It sets a 20 Mbps link each way, confirms Android’s validated default transport changes from Wi-Fi to simulated mobile data and back and tracks the Android VPN network ID. The two emulator transports share one external address. A physical carrier change, NAT roaming to a new public address and OS lockdown across app process death require separate tests.
 
-The second app uses ordinary sockets. It checks a fresh HTTPS exit, sends a DNS query to 1.1.1.1 and attempts IPv6 TCP to Cloudflare. During a 15-second drop restricted to the temporary gateway it requires both DNS and HTTPS timeouts. Afterward it requires recovery to the London address and a working DNS response. During switching and interruption, the emulator capture must contain tunnel packets and zero direct packets to the probe address on ports 53 or 443 or to global IPv6 destinations in 2000::/3. These checks do not inspect every resolver, protocol or application. The capture is deleted with the disposable AVD.
+The second app uses ordinary sockets. It checks a fresh HTTPS exit, sends a DNS query to 1.1.1.1 and attempts IPv6 TCP to Cloudflare. During a 15-second drop restricted to the temporary gateway it requires both DNS and HTTPS timeouts. Afterward it requires recovery to the London address and a working DNS response. During switching and interruption, QEMU's captures of both emulated interfaces must contain tunnel packets and zero direct packets to the probe address on ports 53 or 443 or to global IPv6 destinations in 2000::/3. These checks do not inspect every resolver, protocol or application. The capture is deleted with the disposable AVD.
 
 The following hour uses a fresh HTTPS request after each 20-second wait. Each first-attempt timeout or connection error is recorded as an interruption. An unsuccessful immediate retry, missing default VPN, changed VPN ID, wrong exit or invalid route fails the test. Inspect the interruption count even when the command succeeds. The log counts fresh server admissions. They include reconnects and cannot by themselves distinguish a scheduled rekey from recovery. The fixture uses a one-day certificate.
 

@@ -23,6 +23,12 @@ android {
     }
 
     buildTypes {
+        // Lab switch for the lifecycle harness only. `-Pfortis-always-on=true`
+        // lets a disposable emulator select the debug build as the always-on
+        // VPN. Without the property both variants keep their defaults.
+        if (providers.gradleProperty("fortis-always-on").orNull == "true") {
+            getByName("debug") { manifestPlaceholders["supportsAlwaysOn"] = "true" }
+        }
         getByName("release") {
             manifestPlaceholders["supportsAlwaysOn"] = "true"
             signingConfig = null
