@@ -1,3 +1,5 @@
+import 'registration_advert.dart';
+
 import 'package:crypto/crypto.dart';
 
 import 'guest_recovery.dart';
@@ -914,9 +916,52 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool deviceSetupAvailable = false;
   bool get guest => plan?.deviceProfile != null;
   static const integrity = MethodChannel('io.fortisnet.vpn/integrity');
+  RegistrationAdvert? advert;
+  String? advertSession;
+  Timer? advertExpiry;
+  DateTime? advertDeadline;
+
+  void dismissAdvert() => setState(clearAdvert);
+  void clearAdvert() {
+    advertExpiry?.cancel();
+    advert = null;
+    advertSession = null;
+    advertDeadline = null;
+  }
+
+  Future<void> fetchAdvert(String session) async {
+    // A 401 on this optional request must never clear the main account client.
+    final client = AccountClient()..session = session;
+    try {
+      final locale = WidgetsBinding.instance.platformDispatcher.locale;
+      final response = await client
+          .request('vpn/device/advert', {
+            'language': locale.languageCode.toLowerCase(),
+            'region': locale.countryCode?.toUpperCase(),
+            'build': int.tryParse(_buildNumber),
+          })
+          .timeout(const Duration(seconds: 5));
+      final card = RegistrationAdvert.parse(response['advert']);
+      if (!mounted || api.session != session || card == null) return;
+      setState(() {
+        clearAdvert();
+        advert = card;
+        advertSession = session;
+        advertDeadline = DateTime.now().add(card.lifetime);
+        advertExpiry = Timer(card.lifetime, () {
+          if (mounted) setState(clearAdvert);
+        });
+      });
+    } catch (_) {
+      // Skip the card. Never retry or interrupt a connection for advertising.
+    }
+  }
+
   Future<void> startDevice() async {
     consent = true;
+    var invited = false;
     final session = await registerInstallation(
+      onAdvertAvailable: () => invited = true,
       platform: Platform.operatingSystem,
       request: (path, body) => api.request(path, body),
       sign: (value) =>
@@ -940,6 +985,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     await storage.write(key: _key, value: session);
     await storage.delete(key: _productMarker);
     api.session = session;
+    if (invited && mounted) unawaited(fetchAdvert(session));
     productExpiry = 0;
     needsReissue = false;
     pair = null;
@@ -1328,6 +1374,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     timer?.cancel();
     setState(() => foreground = state == AppLifecycleState.resumed);
+    if (advertDeadline?.isAfter(DateTime.now()) == false) clearAdvert();
     if (!foreground) _afterRead = null;
     if (foreground) _finishPermissionWait();
     pollApproval();
@@ -1341,6 +1388,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   @override
   void dispose() {
     _finishPermissionWait();
+    clearAdvert();
     protection.dispose();
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
@@ -2092,6 +2140,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void clearAccount() {
+    clearAdvert();
     _paymentsRequested = false;
     accountTab = _AccountTab.subscriptions;
     requestMissingProfile = false;

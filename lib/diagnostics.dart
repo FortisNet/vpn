@@ -122,6 +122,7 @@ class Diagnostics extends ChangeNotifier {
           'notifications/push',
           'vpn/payment-status',
           'vpn/purchase-check',
+          'vpn/device/advert',
           'vpn/device/backup',
           'vpn/device/backup-confirm',
           'vpn/device/history',

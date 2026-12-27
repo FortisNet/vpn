@@ -9,6 +9,7 @@ typedef DeviceRequest = Future<Map<String, dynamic>> Function(
 // Only public material crosses this boundary. Native accountProof can also
 // return an installed profile, which must never be forwarded to registration.
 Future<String> registerInstallation({
+  void Function()? onAdvertAvailable,
   required String platform,
   required DeviceRequest request,
   required Future<Map<String, String>?> Function(String) sign,
@@ -60,6 +61,7 @@ Future<String> registerInstallation({
       !RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(session)) {
     throw const FormatException('Invalid VPN session');
   }
+  if (result['advertAvailable'] == true) onAdvertAvailable?.call();
   return session;
 }
 

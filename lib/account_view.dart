@@ -188,6 +188,15 @@ extension _View on _AccountGateState {
     );
   }
 
+  Widget registrationCard() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    child: RegistrationCard(
+      advert: advert!,
+      dismiss: dismissAdvert,
+      openAccount: openAccount,
+    ),
+  );
+
   Widget accountApp() => MaterialApp(
     navigatorKey: navigator,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -382,6 +391,11 @@ extension _View on _AccountGateState {
                     ? () => openAccount()
                     : null,
               ),
+            if (advert != null &&
+                advertSession == api.session &&
+                MediaQuery.sizeOf(context).height >= 680 &&
+                MediaQuery.viewInsetsOf(context).bottom == 0)
+              registrationCard(),
             if (refreshDirectory == null && accountNotice != null)
               TextButton(
                 onPressed: openNotice,
@@ -582,6 +596,10 @@ extension _View on _AccountGateState {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 16),
+                    if (advert != null &&
+                        advertSession == api.session &&
+                        MediaQuery.sizeOf(context).height < 680)
+                      registrationCard(),
                     if (needsRecovery)
                       FilledButton(
                         onPressed: busy ? null : recoverAccess,

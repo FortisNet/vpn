@@ -335,3 +335,11 @@ The sidebar, phone and tablet use `AccountGate.primaryAction`. Disconnect takes 
 - My Account → Devices → Advanced · Registration details holds guest identifiers. Keep recovery codes, payment tokens and device identifiers out of logs.
 
 Use `flutter test --no-pub test/automatic_access_test.dart test/node_load_test.dart` on a Mac with the Flutter test runner. The macOS widget cases use a fake tunnel and method channel. Separately run `flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture`. The fixture flag repeats the suite in direct product mode, adds the renewal cases and must never be used in a distributed build.
+
+## After device registration
+
+The dashboard may show one optional FortisNet card after successful registration. Tap **×** to dismiss it. A card with an arrow opens **My VPN**. On screens shorter than 680 logical pixels, look in the scrollable account drawer instead. This keeps the dashboard controls available in landscape. The card expires automatically within ten minutes. Reopening the app or pressing Connect does not request another card.
+
+For example, a new iOS installation may receive a welcome message. If the app restores the same key later, it can receive only campaigns that include restores. The server chooses the audience. The app sends its locale language, region and numeric Flutter build only when invited. A missing build excludes campaigns that require a specific version. An image is part of the response, so displaying it never requires another server.
+
+Follow `registerInstallation` in `lib/device_registration.dart`, then `startDevice` and `fetchAdvert` in `lib/account.dart`. Rendering lives in `lib/registration_advert.dart` and `lib/account_view.dart`. The optional request uses its own client so a failed advert cannot sign the user out. Run `flutter test test/device_first_test.dart test/registration_advert_test.dart` to check the invitation and card behavior.

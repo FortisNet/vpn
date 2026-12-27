@@ -258,7 +258,9 @@ void main() {
     () async {
       final key = 'a' * 124;
       final calls = <String>[];
+      var invited = false;
       final session = await registerInstallation(
+        onAdvertAvailable: () => invited = true,
         platform: 'android',
         sign: (value) async => {
           'device': key,
@@ -275,9 +277,14 @@ void main() {
           }
           expect(body['evidence'], 'evidence-${'c' * 43}');
           expect(body['proof'], body['challenge']);
-          return {'session': 's' * 43, 'service': 'vpn'};
+          return {
+            'session': 's' * 43,
+            'service': 'vpn',
+            'advertAvailable': true,
+          };
         },
       );
+      expect(invited, isTrue);
       expect(session, 's' * 43);
       expect(calls, ['vpn/device/begin', 'vpn/device/finish']);
     },
