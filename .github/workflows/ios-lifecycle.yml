@@ -38,6 +38,8 @@ jobs:
           test "$(git -C ../flutter rev-parse HEAD)" = "$FLUTTER_REV"
           echo "$GITHUB_WORKSPACE/flutter/bin" >> "$GITHUB_PATH"
           ../flutter/bin/flutter pub get --enforce-lockfile
+      - name: Verify direct Connect with the fixture CA
+        run: sh tool/test-direct-windows.sh
       - name: Build native libraries and prepare Flutter plugins
         run: |
           sh tool/build-ios-wire.sh
