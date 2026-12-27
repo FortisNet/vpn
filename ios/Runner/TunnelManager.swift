@@ -333,7 +333,7 @@ final class TunnelManager {
         if status == .connected, defaults.bool(forKey: Self.temporaryKey),
            let saved = Self.snapshot(existing), saved.profile.hasPrefix("direct-"),
            let product = try? Identity.product(), product.freeUntil == nil,
-           product.expires > Int64(Date().timeIntervalSince1970),
+           product.remaining > 0,
            let quiet = ManagerIntent.make(provider: Self.providerID, gateway: saved.gateway,
               profile: saved.profile, wanted: true, reconnect: false, state: .valid),
            quiet.matches(saved) {

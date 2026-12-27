@@ -46,7 +46,11 @@ Map<String, dynamic> accountForDelivery(
   final adjusted = (end.millisecondsSinceEpoch - lower).clamp(0, left);
   return {
     ...reply,
-    'product': {...product, 'freeRemainingMs': adjusted},
+    'product': {
+      ...product,
+      'freeRemainingMs': adjusted,
+      if (product['serverEpoch'] is int) 'serverEpoch': lower ~/ 1000,
+    },
     'access': {
       ...access,
       'serverTime': DateTime.fromMillisecondsSinceEpoch(

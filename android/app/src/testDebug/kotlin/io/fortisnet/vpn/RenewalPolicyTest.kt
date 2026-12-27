@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RenewalPolicyTest {
+    @Test fun credentialAgeIncludesDeepSleepAndIgnoresPhoneSkew() {
+        for (skew in listOf(-300L, -120L, -30L, -5L, 0L, 5L, 30L, 120L, 300L)) {
+            for (age in listOf(0L, 3599L, 3600L, 3700L)) {
+                assertEquals(10000 + age, credentialTime(10000 + skew + age, 10000, 9000,
+                    9000 + age * 1000, 1, 1))
+            }
+        }
+        assertEquals(15000L, credentialTime(15000, 10000, 9000, 10, 2, 1))
+    }
+
     @Test fun wakeAndRenewalUseTheLatestReadableProfile() {
         val end = FreeEnd(1000, 9000)
         assertEquals(EndAction.WAIT, decideEnd(end, 8999, false) { error("early read") })

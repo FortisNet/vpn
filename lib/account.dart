@@ -183,6 +183,9 @@ class AccountClient {
           'already_linked' =>
             'This device belongs to a FortisNet account. Sign in to continue.',
           'attestation_required' => 'We could not verify this device. Sign in with a FortisNet account to check access.',
+          'gateway_busy' => 'The gateway is full. Try again shortly.',
+          'bind_rate' =>
+            'Too many connection requests. Wait a minute and try again.',
           'free_busy' => 'Free access is busy. Try again later. Your free time has not been used.',
           'free_waiting' => 'Your next free period is not ready yet.',
           'device_limit' => 'Another device is using your connection slot.',
@@ -566,8 +569,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   bool needsReissue = false;
-  int get remaining =>
-      productExpiry - DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  // Expiries identify specific credentials. Keep those in server time for
+  // replacement checks and adjust only the clock used for the countdown.
+  int get remaining {
+    final wall = DateTime.now();
+    final current = plan?.estimatedNow(wall) ?? wall;
+    return productExpiry - current.millisecondsSinceEpoch ~/ 1000;
+  }
+
   bool get cachedProduct =>
       directProduct &&
       remaining > 0 &&
@@ -913,6 +922,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   String? devicePeriod;
+  // No price has been confirmed while the public offer is loading or offline.
+  bool previewAvailable = false;
   bool deviceSetupAvailable = false;
   bool get guest => plan?.deviceProfile != null;
   static const integrity = MethodChannel('io.fortisnet.vpn/integrity');
@@ -1198,6 +1209,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       hidden = await storage.read(key: privacyKey) == 'true';
       if (api.session == null && widget.client == null && !welcomeDismissed) {
         welcomeDismissed = await storage.read(key: welcomeKey) != null;
+      }
+      if (api.session == null &&
+          (widget.client == null || (direct && purchasesEnabled))) {
         unawaited(_unlessHeld(checkOffer));
       }
       if (api.session != null) {
@@ -1216,10 +1230,13 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   Future<void> checkOffer() async {
     try {
-      final result = await AccountClient().request('vpn/offer');
+      final result = await api.request('vpn/offer');
       if (mounted && api.session == null) {
         final period = signupPeriod(result);
         setState(() {
+          previewAvailable =
+              result['freeOnly'] != true &&
+              WebTerm.parse(result['vpnPlans']).isNotEmpty;
           deviceSetupAvailable =
               directProduct &&
               hybridIdentity &&

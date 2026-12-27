@@ -16,6 +16,7 @@ class JourneyApi extends AccountClient with DirectGateway {
   bool paid = false;
   bool offline = false, restricted = false;
 
+  bool freeOnly = false;
   bool webCheckout = true;
   bool hosted = false;
   Map<String, dynamic>? order;
@@ -46,7 +47,9 @@ class JourneyApi extends AccountClient with DirectGateway {
     }
     if (path != 'vpn' && path != 'vpn/offer') throw StateError(path);
     return {
+      'freeOnly': freeOnly,
       'access': {
+        'freeOnly': freeOnly,
         'version': 1,
         if (!paid)
           'lastPeriod': {'kind': 'trial', 'end': '2020-01-01T00:00:00Z'},
@@ -79,6 +82,33 @@ class JourneyApi extends AccountClient with DirectGateway {
 }
 
 void main() {
+  for (final signedIn in [false, true]) {
+    testWidgets('free-only hides even stale prices (signed in $signedIn)', (
+      t,
+    ) async {
+      FlutterSecureStorage.setMockInitialValues(
+        signedIn ? {'fortis.vpn.session.v1': 'token'} : {},
+      );
+      final api = JourneyApi()
+        ..freeOnly = true
+        ..hosted = true;
+      await t.pumpWidget(
+        AccountGate(
+          client: api,
+          enablePurchases: true,
+          directDistribution: true,
+          child: const Text('Tunnel'),
+        ),
+      );
+      await t.pumpAndSettle();
+      AccountGate.showAccount(t.element(find.text('Tunnel')));
+      await t.pumpAndSettle();
+      expect(api.session != null, signedIn);
+      expect(find.textContaining('Buy'), findsNothing);
+      expect(find.textContaining('View plans'), findsNothing);
+      expect(find.textContaining('Subscribe for'), findsNothing);
+    });
+  }
   testWidgets(
     'signed-out direct app previews live terms before authentication',
     (t) async {

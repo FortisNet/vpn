@@ -30,6 +30,33 @@ void main() {
         }),
       );
 
+  test('paired capacity supersedes generic slots without blocking an existing peer', () {
+    final entry = {
+      ...node,
+      'vpnReady': true,
+      'availableSlots': 28,
+      'appCapacity': {'fresh': true, 'paid': 2, 'free': 0},
+    };
+    expect(read([entry]).nodes.single.availableSlots, 2);
+    final stale = read([
+      {
+        ...entry,
+        'appCapacity': {'fresh': false, 'paid': 2, 'free': 0},
+      },
+    ]);
+    expect(stale.authorized(null).nodes, isEmpty);
+    expect(stale.authorized({'138.68.172.190'}).nodes, hasLength(1));
+    expect(
+      () => read([
+        {
+          ...entry,
+          'appCapacity': {'fresh': true, 'paid': 2, 'free': 3},
+        },
+      ]),
+      throwsFormatException,
+    );
+  });
+
   test('client counts expire, are never cached and differ from free slots', () {
     final entry = {
       ...node,
