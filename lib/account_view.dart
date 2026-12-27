@@ -830,7 +830,10 @@ extension _View on _AccountGateState {
     final terms = <WebTerm>[];
     await run(() async {
       final offer = await api.request('vpn/offer');
-      terms.addAll(WebTerm.parse(offer['vpnPlans']));
+      if (offer['freeOnly'] != true) {
+        terms.addAll(WebTerm.parse(offer['vpnPlans']));
+      }
+      previewAvailable = terms.isNotEmpty;
       if (terms.isEmpty) {
         throw const AccountFailure('No plans are available right now.');
       }
@@ -897,7 +900,7 @@ extension _View on _AccountGateState {
         devicePeriod != null
             ? 'No sign-in needed. Eligible new devices get $devicePeriod free. Time runs from the accepted request, even after disconnecting. No card or automatic renewal.'
             : deviceSetupAvailable
-            ? 'Set up this device to view plans or recover an existing purchase. No personal account required.'
+            ? 'Set up this device to check access or recover an existing purchase. No personal account required.'
             : 'Create your account or sign in to use your existing plan.',
       ),
       const SizedBox(height: 12),
@@ -911,7 +914,7 @@ extension _View on _AccountGateState {
           requested && devicePeriod != null ? 'Connect' : 'Set up this device',
           startDevice,
         ),
-      if (direct && purchasesEnabled)
+      if (direct && purchasesEnabled && previewAvailable)
         OutlinedButton.icon(
           onPressed: busy ? null : previewSubscriptions,
           icon: const Icon(Icons.shopping_bag_outlined),

@@ -196,6 +196,17 @@ struct ProductProfile: Codable {
   var freeUntil: Int64? = nil
   var freeRemainingMs: Int64? = nil
   var installedAt: Double? = nil
+  var serverEpoch: Int64? = nil
+
+  // The monotonic clock includes sleep. A new installation always replaces
+  // the anchor, while reopening a saved profile keeps its original age.
+  func credentialTime(wall: Int64, elapsed: Double = FreeEnd.now) -> Int64 {
+    guard let serverEpoch, (1...9_999_999_999).contains(serverEpoch),
+          let installedAt, installedAt >= 0, elapsed >= installedAt else { return wall }
+    return serverEpoch + Int64(elapsed - installedAt)
+  }
+
+  var remaining: Int64 { expires - credentialTime(wall: Int64(Date().timeIntervalSince1970)) }
 
   var freeEnd: FreeEnd? {
     deadline(now: FreeEnd.now, wall: Date().timeIntervalSince1970)
@@ -211,6 +222,7 @@ struct ProductProfile: Codable {
   }
 
   func profile(_ device: Data, now: Int64) throws -> Profile {
+    let now = credentialTime(wall: now)
     guard expires > now, expires <= now + 3605, (29...31).contains(slot),
           id.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
           !jwt.isEmpty, jwt.utf8.count <= 768,
@@ -282,13 +294,13 @@ enum Identity {
 
   static func installProduct(_ item: ProductProfile) throws {
     guard SecItemCopyMatching(record("current") as CFDictionary, nil) == errSecItemNotFound else { throw WireError.busy }
-    _ = try item.profile(point(key()), now: Int64(Date().timeIntervalSince1970))
     var anchored = item
+    anchored.installedAt = FreeEnd.now
+    _ = try anchored.profile(point(key()), now: Int64(Date().timeIntervalSince1970))
     if let until = item.freeUntil {
       guard until >= item.expires, (0...86_400_000).contains(item.freeRemainingMs ?? 0) else {
         throw WireError.profile
       }
-      anchored.installedAt = FreeEnd.now
     }
     try save(anchored, as: "product")
   }
@@ -303,7 +315,7 @@ enum Identity {
   static func renewProducts(_ connectivity: RenewalConnectivity) async {
     struct Renewal: Decodable {
       let id, jwt, profile: String
-      let freeUntil, freeRemainingMs: Int64?
+      let freeUntil, freeRemainingMs, serverEpoch: Int64?
       let expires: Int64
       let client: Data
     }
@@ -313,7 +325,7 @@ enum Identity {
       var budget: UInt64 = 40
       do {
         guard let old = try product() else { return }
-        let remaining = old.expires - Int64(Date().timeIntervalSince1970)
+        let remaining = old.remaining
         guard remaining > 0 else { return }
         if remaining > 285 {
           try await Task.sleep(nanoseconds: ProductRenewal.delay(remaining) * 1_000_000_000)
@@ -330,7 +342,7 @@ enum Identity {
         guard proof.profile == "local-v1", old.slot == 29 else { return }
         let next = ProductProfile(id: proof.id, expires: proof.expires, jwt: proof.jwt,
           slot: old.slot, client: proof.client, ca: old.ca, servers: old.servers, freeUntil: proof.freeUntil,
-          freeRemainingMs: proof.freeRemainingMs)
+          freeRemainingMs: proof.freeRemainingMs, serverEpoch: proof.serverEpoch)
         try Task.checkCancellation()
         guard try product()?.id == old.id else { continue }
         guard next.slot == old.slot, next.servers == old.servers,

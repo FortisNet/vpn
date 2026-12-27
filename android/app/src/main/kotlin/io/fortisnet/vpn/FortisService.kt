@@ -924,8 +924,7 @@ class FortisService : VpnService() {
                         0L
                     } catch (_: Exception) {
                         failures = attempt + 1
-                        val left = runCatching { managed.productExpiry() }.getOrNull()
-                            ?.let { it - System.currentTimeMillis() / 1000 }
+                        val left = runCatching { managed.productRemaining() }.getOrNull()
                         RenewalPolicy.retry(attempt, left = left ?: Long.MAX_VALUE)
                     }
                     handler.post {

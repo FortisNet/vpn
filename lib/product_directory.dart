@@ -43,6 +43,7 @@ Map<String, dynamic> localProfile(
   }
   return {
     for (final key in ['id', 'jwt', 'expires', 'client']) key: product[key],
+    if (product['serverEpoch'] is int) 'serverEpoch': product['serverEpoch'],
     if (product['freeUntil'] is int) 'freeUntil': product['freeUntil'],
     if (product['freeUntil'] is int && product['freeRemainingMs'] is int)
       'freeRemainingMs': product['freeRemainingMs'],

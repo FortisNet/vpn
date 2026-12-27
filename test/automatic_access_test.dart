@@ -122,8 +122,20 @@ class WindowApi extends Access {
         );
       }
       final plan = await super.request('vpn');
+      // The fake phone and server deliberately disagree. A fresh free JWT
+      // expires on the same server timeline as the window. Mixing in the
+      // local date here would trigger a second bind after a successful tap.
+      final issuance = bound(body);
+      final start =
+          DateTime.parse('2030-01-01T10:00:00Z').millisecondsSinceEpoch ~/ 1000;
+      issuance['product'].addAll({
+        'serverEpoch': start,
+        'expires': start + 900,
+        'freeUntil': start + 900,
+        'freeRemainingMs': 900000,
+      });
       return {
-        ...bound(body),
+        ...issuance,
         'devices': plan['devices'],
         'sources': ['trial'],
         'access': {

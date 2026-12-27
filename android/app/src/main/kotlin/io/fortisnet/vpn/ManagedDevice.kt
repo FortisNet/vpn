@@ -34,14 +34,16 @@ internal class ManagedDevice(private val context: Context) {
         val bytes = productFile.readFully()
         val record = bytes.copyOfRange(32, bytes.size)
         check(MessageDigest.isEqual(bytes.copyOf(32), tag(record)))
-        ProductProfile(record.decodeToString(), pair())
+        ProductProfile(record.decodeToString(), pair(), boot())
     }
 
     private fun boot() = android.provider.Settings.Global.getInt(context.contentResolver,
         android.provider.Settings.Global.BOOT_COUNT, -1)
 
     fun freeEnd() = product().freeEnd(boot(), android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis())
+    // Flutter compares absolute signed expiries to detect a concurrent renewal.
     fun productExpiry() = if (hasProduct()) product().expires else null
+    fun productRemaining() = if (hasProduct()) product().remaining() else null
 
     // Retry only a not-yet-valid certificate. Release the store lock during
     // the wait so a disconnect or newer credential can supersede this one.
@@ -50,6 +52,12 @@ internal class ManagedDevice(private val context: Context) {
 
     private fun commitProduct(text: String, previous: ProductProfile?) = synchronized(lock) {
         val record = JsonParser.parseString(text).asJsonObject
+        record.remove("clockBoot")
+        record.remove("clockStart")
+        if (record.has("serverEpoch")) {
+            record.addProperty("clockBoot", boot())
+            record.addProperty("clockStart", android.os.SystemClock.elapsedRealtime())
+        }
         record.remove("freeBoot")
         record.remove("freeDue")
         if (record.has("freeUntil") && record.has("freeRemainingMs")) {
@@ -60,7 +68,7 @@ internal class ManagedDevice(private val context: Context) {
         }
         val bytes = record.toString().toByteArray()
         require(!file.baseFile.exists() && !Provisioning.hasFixture(context) && bytes.size in 1..131040)
-        val next = ProductProfile(text, pair())
+        val next = ProductProfile(record.toString(), pair(), boot())
         if (previous != null && (product().id != previous.id || next.expires <= previous.expires ||
             next.slot != previous.slot || next.servers.keys != previous.servers.keys)) return@synchronized
         next.checkTime()
@@ -92,7 +100,7 @@ internal class ManagedDevice(private val context: Context) {
     // No account bearer, passkey or Flutter engine is needed by the service.
     fun renewProduct(path: RenewalPath): Long {
         val old = product()
-        val left = old.expires - System.currentTimeMillis() / 1000
+        val left = old.remaining()
         if (left <= 0) return 0
         if (left > 285) return RenewalPolicy.next(left)
         val body = JsonObject().apply {
@@ -117,7 +125,7 @@ internal class ManagedDevice(private val context: Context) {
         val current = product()
         // The subscription can cap a successor at the same expiry.
         if (current.expires <= old.expires) return 0
-        return RenewalPolicy.next(current.expires - System.currentTimeMillis() / 1000)
+        return RenewalPolicy.next(current.remaining())
     }
 
     // Read only the existing public certificate, without creating a signing key.

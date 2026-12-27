@@ -150,7 +150,8 @@ class AccountPlan {
       access['capabilities'] is List &&
       (access['capabilities'] as List).contains(action);
   bool get pendingCheckout => access['checkoutState'] == 'pending';
-  bool get canSubscribe => access['canSubscribe'] != false;
+  bool get canSubscribe =>
+      access['freeOnly'] != true && access['canSubscribe'] != false;
   bool get storeCoverage => sources.any(
     (s) => const {'apple', 'apple_test', 'google', 'google_test'}.contains(s),
   );
@@ -277,12 +278,13 @@ class AccountPlan {
     if (storeCoverage && access['renewal'] != 'ending') return null;
     if (billing == 'renewing' || billing == 'scheduled') return null;
     if (free) {
+      final action = canSubscribe ? ' · View plans' : '';
       if (remaining <= const Duration(hours: 24)) {
-        return 'Under 24 hours free · View plans';
+        return 'Under 24 hours free$action';
       }
       final days = (remaining.inMicroseconds / Duration.microsecondsPerDay)
           .ceil();
-      return 'Free access · $days days left · View plans';
+      return 'Free access · $days days left$action';
     }
     if (remaining <= const Duration(hours: 24)) {
       return 'VPN access expires within 24 hours';

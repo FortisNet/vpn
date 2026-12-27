@@ -9,6 +9,17 @@ import Testing
 // No routes, sockets, credentials or system configuration are touched.
 
 struct LifecycleTests {
+  @Test func credentialTimeIncludesSleep() {
+    let item = ProductProfile(id: "", expires: 13600, jwt: "", slot: 29, client: Data(),
+      ca: Data(), servers: [:], installedAt: 9, serverEpoch: 10000)
+    for skew: Int64 in [-300,-120,-30,-5,0,5,30,120,300] {
+      for age: Int64 in [0,3599,3600,3700] {
+        #expect(item.credentialTime(wall: 10000 + skew + age, elapsed: 9 + Double(age)) == 10000 + age)
+      }
+    }
+    #expect(item.credentialTime(wall: 15000, elapsed: 1) == 15000)
+  }
+
   @Test func wakeAndRenewalUseTheLatestReadableProfile() {
     let end = FreeEnd(window: 1000, due: 90)
     let later = FreeEnd(window: 5000, due: 200)

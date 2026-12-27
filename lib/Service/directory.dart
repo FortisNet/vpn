@@ -145,7 +145,22 @@ class DirectorySnapshot {
       final id = entry['id'] as String;
       final label = entry['location'] as String;
       final ip = address(entry['ipv4']);
-      final slots = entry['availableSlots'];
+      // A standby shares its primary's app pool. The generic node count
+      // also includes dedicated slots and cannot predict app admission.
+      final pool = entry['appCapacity'];
+      if (pool != null &&
+          (pool is! Map ||
+              pool['fresh'] is! bool ||
+              pool['paid'] is! int ||
+              pool['free'] is! int ||
+              pool['free'] < 0 ||
+              pool['free'] > pool['paid'] ||
+              pool['paid'] > 28)) {
+        throw const FormatException('Invalid app capacity');
+      }
+      final slots = pool is Map
+          ? (pool['fresh'] == true ? pool['paid'] : 0)
+          : entry['availableSlots'];
       if (slots != null && (slots is! int || slots < 0 || slots > 32)) {
         throw const FormatException('Invalid available slots');
       }

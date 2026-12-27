@@ -8,7 +8,7 @@ import java.security.cert.X509Certificate
 import java.util.Base64
 
 /** Catalogue pins with a build-provisioned CA. Local checks never substitute for gateway JWT verification. */
-internal class ProductProfile(text: String, private val keys: KeyPair) {
+internal class ProductProfile(text: String, private val keys: KeyPair, private val boot: Int) {
     private val json = JsonParser.parseString(text).asJsonObject
     private fun cert(value: String) = CertificateFactory.getInstance("X.509")
         .generateCertificate(Base64.getDecoder().decode(value).inputStream()) as X509Certificate
@@ -47,23 +47,28 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
         // A paid renewal omits both fields. Never inherit the free timer.
         next.remove("freeDue")
         next.remove("freeBoot")
-        for (field in listOf("freeUntil", "freeRemainingMs")) {
+        for (field in listOf("freeUntil", "freeRemainingMs", "serverEpoch")) {
             next.remove(field)
             if (proof.has(field)) next.add(field, proof.get(field))
         }
         return next.toString()
     }
 
+    private fun now() = credentialTime(System.currentTimeMillis() / 1000,
+        json.get("serverEpoch")?.asLong, json.get("clockStart")?.asLong,
+        android.os.SystemClock.elapsedRealtime(), boot, json.get("clockBoot")?.asInt)
+    fun remaining() = expires - now()
+
     fun checkTime() {
-        val now = System.currentTimeMillis() / 1000
+        val now = now()
         require(expires > now && expires <= now + 3605)
-        client.checkValidity()
-        ca.checkValidity()
+        client.checkValidity(java.util.Date(now * 1000))
+        ca.checkValidity(java.util.Date(now * 1000))
     }
 
     fun material(cache: File, peer: String): Pair<File, SigningMaterial> {
         checkTime()
-        val server = servers.getValue(peer).apply { checkValidity() }
+        val server = servers.getValue(peer).apply { checkValidity(java.util.Date(now() * 1000)) }
         val dir = java.nio.file.Files.createTempDirectory(cache.toPath(), "fw-").toFile()
         try {
             for ((role, cert) in mapOf("ca" to ca, "client" to client, "server" to server)) {

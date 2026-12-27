@@ -68,3 +68,12 @@ internal fun cachedEnd(window: Long, boot: Int, savedBoot: Int?, savedDue: Long?
     val due = if (boot >= 0 && boot == savedBoot) savedDue else null
     return FreeEnd(window, due ?: (now + (window * 1000 - wall).coerceAtLeast(0)))
 }
+
+// The authenticated API supplies the time at delivery. Advance it with
+// elapsedRealtime (includes deep sleep). Never reuse a prior boot's anchor.
+internal fun credentialTime(wall: Long, server: Long?, start: Long?, elapsed: Long,
+                            boot: Int, savedBoot: Int?): Long {
+    if (server == null || start == null || start !in 0..elapsed || boot < 0 || boot != savedBoot) return wall
+    require(server in 1..9_999_999_999L)
+    return server + (elapsed - start) / 1000
+}
