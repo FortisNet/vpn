@@ -18,6 +18,22 @@ struct LifecycleTests {
     #expect(!end.expired(at: 3600, current: 5000))
   }
 
+  @Test func cachedWindowUsesInstallationTimeAndPaidReplacementCancelsExpiry() async throws {
+    // A quarter-second grant exercises the actual continuous clock. No
+    // keychain, system VPN or network is needed for this scheduling test.
+    var product = ProductProfile(id: "fixture", expires: 1, jwt: "", slot: 29,
+                                 client: Data(), ca: Data(), servers: [:],
+                                 freeUntil: 1000, freeRemainingMs: 250, installedAt: FreeEnd.now)
+    let original = try #require(product.freeEnd)
+    try await Task.sleep(nanoseconds: 300_000_000)
+    let cached = try #require(product.freeEnd)
+    #expect(cached.due == original.due)
+    #expect(cached.expired(at: FreeEnd.now, current: product.freeUntil))
+    product.freeUntil = nil
+    #expect(product.freeEnd == nil)
+    #expect(!cached.expired(at: FreeEnd.now, current: product.freeUntil))
+  }
+
   static let intent = ManagerIntent.make(provider: TunnelManager.providerID, gateway: "192.0.2.7",
                                          profile: "profile-1", wanted: true, reconnect: true, state: .valid)!
 

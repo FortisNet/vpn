@@ -1,0 +1,244 @@
+"""Short real VpnService tests. Only a fresh FortisLab API 35 emulator."""
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import socketserver
+import subprocess
+import tempfile
+import threading
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SDK = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
+APP = "io.fortisnet.vpn"
+PROBE = "io.fortisnet.probe"
+SERIAL = "emulator-5584"
+os.environ["PATH"] = os.pathsep.join(str(SDK / part) for part in
+    ("platform-tools", "emulator", "cmdline-tools/latest/bin")) + os.pathsep + os.environ["PATH"]
+os.environ.setdefault("JAVA_HOME", "/Applications/Android Studio.app/Contents/jbr/Contents/Home")
+
+
+def run(*args, **kwargs):
+    return subprocess.check_output(args, timeout=kwargs.pop("timeout", 30), **kwargs).decode().strip()
+
+
+def adb(*args, **kwargs):
+    return run("adb", "-s", SERIAL, *args, **kwargs)
+
+
+def shell(*args, **kwargs):
+    return adb("shell", *args, **kwargs)
+
+
+def wait_for(check, seconds=10):
+    limit = time.monotonic() + seconds
+    while not check():
+        if time.monotonic() > limit:
+            raise RuntimeError(f"Timed out waiting for {check.__name__}")
+        time.sleep(.15)
+
+
+def build(tmp):
+    # Never edit the installed app, build settings or production durations.
+    shutil.copytree(ROOT / "android", tmp / "android",
+                    ignore=shutil.ignore_patterns("build", ".gradle", ".kotlin", "*.jks", "key.properties"))
+    for name in ("pubspec.yaml", "pubspec.lock", ".flutter-plugins-dependencies"):
+        shutil.copy(ROOT / name, tmp)
+    (tmp / "lib").mkdir()
+    (tmp / "lib/main.dart").write_text("void main() {}\n")
+    shutil.copytree(ROOT / "assets", tmp / "assets")
+    run("flutter", "pub", "get", "--offline", cwd=tmp, timeout=120)
+    src = tmp / "android/app/src/main/kotlin/io/fortisnet/vpn"
+    shutil.copy(HERE / "MainActivity.kt", src)
+    shutil.copy(HERE / "Check.java", tmp / "android/probe/src/main/java/io/fortisnet/probe")
+    # Stub the account transport at the HTTP boundary. All credential reads,
+    # Keystore writes, worker retries, TUN handling and timers are real.
+    managed = src / "ManagedDevice.kt"
+    original = managed.read_text()
+    gate = "val url = when (path) {"
+    if original.count(gate) != 1:
+        raise RuntimeError("Unexpected HTTP implementation")
+    managed.write_text(original.replace(gate, 'if (path == "renew") throw AccessRejected()\n        ' + gate))
+    if not (tmp / "android/app/src/main/jniLibs/arm64-v8a/libfortis_client.so").exists():
+        raise RuntimeError("Run sh tool/build-android-wire.sh first")
+    subprocess.run(["./gradlew", "--offline", ":app:assembleDebug", ":probe:assembleDebug",
+                    "-x", "buildFortisWireNative", "-Ptarget-platform=android-arm64"],
+                   cwd=tmp / "android", check=True, timeout=480)
+
+
+class LocalEndpoint(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.sendall(b"*")
+
+
+def step(name):
+    shell("am", "start", "-W", "-n", APP + "/.MainActivity", "--es", "step", name)
+
+
+def probe(port, expected):
+    shell("run-as", PROBE, "rm", "-f", "files/result")
+    shell("am", "start", "-W", "-n", PROBE + "/.Check", "--ei", "port", str(port))
+    def result_ready():
+        return shell("run-as", PROBE, "sh", "-c", "'test -s files/result && echo yes || echo no'") == "yes"
+    wait_for(result_ready)
+    actual = shell("run-as", PROBE, "cat", "files/result")
+    if actual != expected:
+        raise RuntimeError(f"Independent app expected {expected}, got {actual}")
+
+
+def route():
+    return "tun0" in shell("ls", "/sys/class/net").splitlines()
+
+
+def profile(tmp):
+    step("key")
+    public = shell("run-as", APP, "cat", "files/public")
+    run("openssl", "pkey", "-pubin", "-inform", "DER", "-out", "device.pem",
+        input=base64.b64decode(public), cwd=tmp)
+    run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+        "-nodes", "-subj", "/CN=FortisLab", "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE",
+        "-keyout", "key.pem", "-out", "ca.pem", cwd=tmp)
+    for name in ("client", "server"):
+        run("openssl", "x509", "-new", "-force_pubkey", "device.pem", "-CA", "ca.pem",
+            "-CAkey", "key.pem", "-subj", "/CN=" + name, "-days", "1", "-out", name + ".pem", cwd=tmp)
+    def cert(name):
+        return "".join((tmp / (name + ".pem")).read_text().splitlines()[1:-1])
+    return dict(slot=29, jwt="fixture.local.only", ca=cert("ca"), client=cert("client"),
+                servers={"127.0.0.1": cert("server")})
+
+
+def exercise(tmp, port):
+    adb("install", str(tmp / "build/app/outputs/apk/debug/app-debug.apk"))
+    adb("install", str(tmp / "build/probe/outputs/apk/debug/probe-debug.apk"))
+    shell("appops", "set", APP, "ACTIVATE_VPN", "allow")
+    shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+    fixture = profile(tmp)
+    # Network validation on a cold Play image can lag boot completion.
+    for attempt in range(5):
+        try:
+            probe(port, "open")
+            break
+        except RuntimeError:
+            if attempt == 4:
+                raise
+            time.sleep(1)
+    print("PASS independent TCP before VPN start", flush=True)
+
+    def start(seconds, paid=False, credential=None):
+        now = int(shell("date", "+%s"))
+        data = dict(fixture, id=os.urandom(16).hex(), expires=now + (credential or seconds))
+        if not paid:
+            data.update(freeUntil=now + seconds, freeRemainingMs=seconds * 1000)
+        payload = json.dumps(data).encode()
+        shell("run-as", APP, "sh", "-c", "'cat > files/fixture'", input=payload)
+        if shell("run-as", APP, "cat", "files/fixture") != payload.decode():
+            raise RuntimeError("Fixture transfer failed")
+        start_at = time.monotonic()
+        step("paid" if paid else "start")
+        wait_for(route)
+        return start_at
+
+    # Denied renewal and a short credential cannot release a longer window.
+    t = start(12, credential=4)
+    time.sleep(5)
+    if not route():
+        raise RuntimeError("Route lost at early credential expiry")
+    probe(port, "blocked")
+    wait_for(lambda: not route(), 18)
+    elapsed = time.monotonic() - t
+    if not 11.8 <= elapsed <= 16:
+        raise RuntimeError(f"Unexpected expiry after {elapsed:.2f}s")
+    probe(port, "open")
+
+    def notified():
+        return f"|{APP}|43|" in shell("cmd", "notification", "list")
+
+    wait_for(notified, 4)
+    if 'name="started" value="true"' in shell("run-as", APP, "cat", "shared_prefs/protection.xml"):
+        raise RuntimeError("Restart is still armed after expiry")
+    print(f"PASS early denial blocked before expiry, route released after {elapsed:.2f}s, independent TCP restored", flush=True)
+    # Denying permission can kill the process, so do this between sessions.
+    shell("pm", "revoke", APP, "android.permission.POST_NOTIFICATIONS")
+    start(8)
+    shell("input", "keyevent", "KEYCODE_SLEEP")
+    time.sleep(10)
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    wait_for(lambda: not route(), 5)
+    probe(port, "open")
+    if notified():
+        raise RuntimeError("Unexpected expiry notification when permission was denied")
+    print("PASS screen off across expiry with notification permission denied", flush=True)
+    t = start(10)
+    step("stop")
+    wait_for(lambda: not route())
+    probe(port, "open")
+    time.sleep(max(0, t + 5 - time.monotonic()))
+    step("resume")
+    wait_for(route, 3)
+    probe(port, "blocked")
+    wait_for(lambda: not route(), 10)
+    elapsed = time.monotonic() - t
+    if not 9.8 <= elapsed <= 13:
+        raise RuntimeError("Cached reconnect restarted the clock")
+    probe(port, "open")
+    print(f"PASS manual disconnect and cached reconnect, expired after {elapsed:.2f}s total", flush=True)
+    t = start(9)
+    time.sleep(2)
+    start(900, paid=True)
+    time.sleep(max(0, t + 11 - time.monotonic()))
+    if not route():
+        raise RuntimeError("Stale timer tore down replacement")
+    probe(port, "blocked")
+    step("stop")
+    wait_for(lambda: not route())
+    probe(port, "open")
+    print("PASS paid replacement retained route through old expiry, manual disconnect restored TCP", flush=True)
+
+
+def main(tmp):
+    if SERIAL in run("adb", "devices"):
+        raise RuntimeError("Reserved emulator port is occupied")
+    os.environ["ANDROID_AVD_HOME"] = str(tmp / "avd")
+    (tmp / "avd").mkdir()
+    run("avdmanager", "create", "avd", "-n", "FortisLab", "-k",
+        "system-images;android-35;google_apis_playstore;arm64-v8a", "-d", "pixel_6", input=b"no\n")
+    emulator = subprocess.Popen(["emulator", "-avd", "FortisLab", "-port", "5584",
+        "-no-audio", "-no-snapshot", "-no-boot-anim", "-no-window", "-gpu", "swiftshader_indirect"],
+        stdout=subprocess.DEVNULL)
+    try:
+        build(tmp)
+        # Play images may restart adbd once during their first boot.
+        def booted():
+            if emulator.poll() is not None:
+                raise RuntimeError("Emulator exited during startup")
+            try:
+                return shell("getprop", "sys.boot_completed", stderr=subprocess.DEVNULL) == "1"
+            except subprocess.CalledProcessError:
+                return False
+        wait_for(booted, 150)
+        if emulator.poll() is not None or adb("emu", "avd", "name").splitlines()[0] != "FortisLab":
+            raise RuntimeError("Wrong emulator")
+        with socketserver.TCPServer(("127.0.0.1", 0), LocalEndpoint) as endpoint:
+            threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+            try:
+                exercise(tmp, endpoint.server_address[1])
+            except Exception:
+                print(shell("logcat", "-d", "AndroidRuntime:E", "FortisWire:W", "Vpn:I", "*:S")[-2800:])
+                raise
+    finally:
+        if emulator.poll() is None:
+            emulator.terminate()
+            try:
+                emulator.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                emulator.kill()
+                emulator.wait()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="fortis-free-") as folder:
+        main(Path(folder))

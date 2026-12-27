@@ -236,6 +236,29 @@ The tunnel checks the saved profile again at the deadline. A paid replacement ca
 
 Free connections leave automatic restart disarmed. On Apple the app restores a saved on-demand preference on a connected status check after the extension installs paid credentials. If the app is closed this can wait until it reopens. Test expiry during sleep, with the UI closed, with notifications denied and with system blocking both enabled and disabled on isolated phones.
 
+### Test expiry in seconds
+
+Run these commands from the VPN checkout. They leave the normal 60-minute introduction, 15-minute allowance and 180-minute interval unchanged.
+
+| Command | What it checks |
+|---|---|
+| `python3 -B tool/free-window-lab/run.py` | Real Android VPN interface, independent app traffic and the native expiry timer. |
+| `sh tool/test-ios-isolated.sh` | The iOS simulator compiles the extension and runs the shared deadline logic with a 250 ms fixture. |
+| `(cd ../account-page && FORTIS_FLUTTER_LOCAL=1 npm test)` | The account tests move disposable PostgreSQL timestamps across expiry, cooldown and three more windows. They also test concurrent starts, signed credentials, linking, purchases and rewards. |
+
+**Android setup.** Use an Apple Silicon development Mac with the API 35 ARM64 Google Play image, SDK command-line tools, OpenSSL, the offline Flutter and Gradle caches and a free emulator port 5584. Run `sh tool/build-android-wire.sh` first to build the JNI libraries. The test builds a disposable debug app, creates a fresh FortisLab emulator, grants test VPN permission there and removes the emulator afterward. The lab activities under `tool/free-window-lab` never ship in the app.
+
+**What happens on Android.** The lab generates a temporary certificate for an Android Keystore key. It uses an unreachable loopback gateway, a synthetic credential and a simulated renewal denial. The activity exits after each command. A separate app connects to a TCP listener on the Mac's loopback address through the emulator's special host address. When the VPN holds the route, that connection must fail. When the route is released, the same connection must succeed.
+
+| Accelerated case | Expected behaviour |
+|---|---|
+| Four-second credential in a 12-second window | At five seconds the failed tunnel still blocks traffic. At 12 seconds the service removes the interface and posts an expiry notice. |
+| Eight seconds, screen off and notifications denied | On wake the interface is gone and ordinary TCP works again. |
+| Ten seconds, disconnect and reconnect halfway | The second connection has about five seconds left. |
+| Nine seconds, replace with a paid profile | The old deadline leaves the interface intact. Manual Disconnect releases it. |
+
+Screen-off testing cannot guarantee deep sleep. These checks do not establish a successful gateway handshake, measure protected packets, test a real payment or run a routed iPhone VPN. Use isolated physical phones and a private gateway for those release checks.
+
 ## Hybrid enrollment and adaptive renewal
 
 Start with the direct product staging configuration above. Rebuild the native FortisWire worker from the matching source. After cleaning build outputs, run `sh tool/build-hybrid.sh android`, `ios` or `macos` for the desired target, with FortisAuth checked out next to this repository. The helper targets Android arm64, iOS arm64 including simulator, and universal macOS. The native build scripts invoke this helper automatically. A build with a configured gateway CA selects direct enrollment by default. SQIsign-V enrollment and adaptive renewal are both enabled. Use `--dart-define=FORTIS_HYBRID_IDENTITY=false` or `--dart-define=FORTIS_ADAPTIVE_SESSION=false` only for controlled compatibility tests.
