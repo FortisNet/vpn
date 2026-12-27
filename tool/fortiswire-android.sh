@@ -158,7 +158,12 @@ if test "$release" = yes; then
       echo 'Operator or simulation controls are exposed on first launch' >&2
       exit 1
     fi
-    if grep -Eq 'Quick Connect|Szybkie połączenie' "$tmp/screen" && grep -Eq 'FortisNet VPN' "$tmp/screen"; then
+    # The dashboard exposes its connection state rather than a title in
+    # accessibility. Require the correct app and both offline controls.
+    if grep -Fq 'package="io.fortisnet.vpn"' "$tmp/screen" &&
+       grep -Eq 'VPN disconnected|VPN rozłączony' "$tmp/screen" &&
+       grep -Eq 'Quick Connect|Szybkie połączenie' "$tmp/screen" &&
+       grep -Fq 'Account and logs' "$tmp/screen"; then
       echo 'Offline consumer dashboard is present. Device eligibility still needs an isolated online test.'
       exit 0
     fi

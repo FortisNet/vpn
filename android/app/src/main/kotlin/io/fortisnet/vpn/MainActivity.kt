@@ -51,6 +51,9 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    // Permission must precede a billable window. The ordinary connect still
+    // checks consent in case Android revoked it between these two steps.
+    private var permissionReply: MethodChannel.Result? = null
     private var waiting = false
     private var selectedGateway: String? = null
     private companion object { val updating = java.util.concurrent.atomic.AtomicBoolean() }
@@ -82,6 +85,23 @@ class MainActivity : FlutterFragmentActivity() {
         channel.setMethodCallHandler { call, result ->
                 val managed = ManagedDevice(applicationContext)
                 when (call.method) {
+                    "prepareVpn" -> {
+                        val prompt = VpnService.prepare(this)
+                        when {
+                            waiting || permissionReply != null -> result.success("busy")
+                            prompt == null -> result.success("ok")
+                            else -> {
+                                permissionReply = result
+                                startActivityForResult(prompt, 719)
+                            }
+                        }
+                        return@setMethodCallHandler
+                    }
+                    "coverageExtended" -> {
+                        FortisService.coverageExtended?.invoke()
+                        result.success("ok")
+                        return@setMethodCallHandler
+                    }
                     "devicePublicKey" -> {
                         kotlin.concurrent.thread {
                             val publicKey = runCatching { managed.devicePublicKey() }.getOrNull()
@@ -215,6 +235,12 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 719) {
+            val reply = permissionReply
+            permissionReply = null
+            reply?.success(if (resultCode == RESULT_OK) "ok" else "denied")
+            return
+        }
         if (requestCode != 718 || !waiting) return
         waiting = false
         if (resultCode == RESULT_OK) launch() else FortisService.advance(ConnectionEvent.CONSENT_DENIED)

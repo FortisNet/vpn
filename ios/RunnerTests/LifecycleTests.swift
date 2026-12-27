@@ -9,6 +9,59 @@ import Testing
 // No routes, sockets, credentials or system configuration are touched.
 
 struct LifecycleTests {
+  @Test func wakeAndRenewalUseTheLatestReadableProfile() {
+    let end = FreeEnd(window: 1000, due: 90)
+    let later = FreeEnd(window: 5000, due: 200)
+    let early = FreeEnd.decide(expected: end, at: 89) { fatalError("early read") }
+    #expect(early == .wait(1))
+    let failed = FreeEnd.decide(expected: end, at: 90) { throw CocoaError(.fileReadUnknown) }
+    #expect(failed == .retry)
+    let paid = FreeEnd.decide(expected: end, at: 95) { nil }
+    #expect(paid == .paid)
+    let replaced = FreeEnd.decide(expected: end, at: 95) { later }
+    #expect(replaced == .replace(later))
+    let stop = FreeEnd.decide(expected: end, at: 95) { end }
+    #expect(stop == .disconnect)
+    let duplicate = FreeEnd.decide(expected: nil, at: 95) { fatalError("consumed") }
+    #expect(duplicate == .ignore)
+  }
+
+  @Test func delayedInstallAndRebootUseTheCorrectClock() {
+    for delay in [0.0, 2.0, 10.0] {
+      let product = ProductProfile(id: "fixture", expires: 1000, jwt: "", slot: 29,
+        client: Data(), ca: Data(), servers: [:], freeUntil: 1000,
+        freeRemainingMs: 900000, installedAt: 100 + delay)
+      #expect(product.deadline(now: 200, wall: 200)?.due == 1000 + delay)
+      #expect(product.deadline(now: 2, wall: 990)?.due == 12)
+      #expect(product.deadline(now: 2, wall: 1100)?.due == 2)
+    }
+  }
+
+  @Test func plannedStopRequiresTheOriginalWindowAndElapsedTime() {
+    let end = FreeEnd(window: 1000, due: 90)
+    #expect(!end.expired(at: 89.999, current: 1000))
+    #expect(end.expired(at: 90, current: 1000))
+    #expect(end.expired(at: 3600, current: 1000))
+    #expect(!end.expired(at: 3600, current: nil))
+    #expect(!end.expired(at: 3600, current: 5000))
+  }
+
+  @Test func cachedWindowUsesInstallationTimeAndPaidReplacementCancelsExpiry() async throws {
+    // A quarter-second grant exercises the actual continuous clock. No
+    // keychain, system VPN or network is needed for this scheduling test.
+    var product = ProductProfile(id: "fixture", expires: 1, jwt: "", slot: 29,
+                                 client: Data(), ca: Data(), servers: [:],
+                                 freeUntil: 1000, freeRemainingMs: 250, installedAt: FreeEnd.now)
+    let original = try #require(product.freeEnd)
+    try await Task.sleep(nanoseconds: 300_000_000)
+    let cached = try #require(product.freeEnd)
+    #expect(cached.due == original.due)
+    #expect(cached.expired(at: FreeEnd.now, current: product.freeUntil))
+    product.freeUntil = nil
+    #expect(product.freeEnd == nil)
+    #expect(!cached.expired(at: FreeEnd.now, current: product.freeUntil))
+  }
+
   static let intent = ManagerIntent.make(provider: TunnelManager.providerID, gateway: "192.0.2.7",
                                          profile: "profile-1", wanted: true, reconnect: true, state: .valid)!
 

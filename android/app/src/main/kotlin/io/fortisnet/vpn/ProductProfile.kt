@@ -18,6 +18,13 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
     val id = json["id"].asString
     val slot = json["slot"].asInt
     val expires = json["expires"].asLong
+    // An expiry alarm is only a local stop signal. The gateway enforces exp.
+    val freeUntil = json.get("freeUntil")?.asLong
+    fun freeEnd(boot: Int, now: Long, wall: Long): FreeEnd? = freeUntil?.let {
+        // A cached profile can be opened hours after installation. Elapsed
+        // time survives sleep, but only within the same boot.
+        cachedEnd(it, boot, json.get("freeBoot")?.asInt, json.get("freeDue")?.asLong, now, wall)
+    }
     val servers = json["servers"].asJsonObject.entrySet().associate { (ip, value) ->
         require(ip.split('.').let { parts -> parts.size == 4 && parts.all {
             it.toInt() in 0..255 && it.toInt().toString() == it
@@ -37,6 +44,13 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
         require(proof["profile"].asString == "local-v1" && slot == 29)
         val next = json.deepCopy()
         for (field in listOf("id", "client", "expires", "jwt")) next.add(field, proof.get(field))
+        // A paid renewal omits both fields. Never inherit the free timer.
+        next.remove("freeDue")
+        next.remove("freeBoot")
+        for (field in listOf("freeUntil", "freeRemainingMs")) {
+            next.remove(field)
+            if (proof.has(field)) next.add(field, proof.get(field))
+        }
         return next.toString()
     }
 

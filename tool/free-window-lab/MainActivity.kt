@@ -1,0 +1,28 @@
+package io.fortisnet.vpn
+
+import android.app.Activity
+import android.content.Intent
+import android.net.VpnService
+import android.os.Bundle
+import java.io.File
+
+// Compiled only into a throwaway emulator copy. Finish the activity after
+// every command so the actual service runs without a foreground UI.
+class MainActivity : Activity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val device = ManagedDevice(this)
+        val service = Intent(this, FortisService::class.java)
+        when (intent.getStringExtra("step")) {
+            "key" -> File(filesDir, "public").writeText(device.accountProof("A".repeat(43)).getValue("device"))
+            "start", "paid" -> {
+                check(VpnService.prepare(this) == null)
+                device.installProduct(File(filesDir, "fixture").readText())
+                if (intent.getStringExtra("step") == "start") startForegroundService(service)
+            }
+            "resume" -> startForegroundService(service)
+            "stop" -> startService(service.setAction("disconnect"))
+        }
+        finish()
+    }
+}

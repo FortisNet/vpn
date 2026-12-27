@@ -20,19 +20,15 @@ class DeviceAccount extends AccountClient {
     if (path != 'vpn') throw StateError(path);
     return {
       'account': '304cd155-d8de-44ea-90d1-f097ad232b04',
-      'trial': 'active',
+      'sources': ['trial'],
       'expires': '2035-04-04T12:00:00Z',
       'devices': [
         {'digest': 'a' * 64, 'label': 'iPhone', 'thisDevice': true},
       ],
-      'deviceAccount': {
+      'deviceAccount': <String, dynamic>{
         'platform': 'ios',
         'assurance': 'local',
         'registeredAt': '2035-04-01T11:59:00Z',
-        'hours': 72,
-        'attempts': 1,
-        'startedAt': '2035-04-01T12:00:00Z',
-        'trialUntil': '2035-04-04T12:00:00Z',
       },
     };
   }
@@ -262,7 +258,9 @@ void main() {
     () async {
       final key = 'a' * 124;
       final calls = <String>[];
+      var invited = false;
       final session = await registerInstallation(
+        onAdvertAvailable: () => invited = true,
         platform: 'android',
         sign: (value) async => {
           'device': key,
@@ -279,9 +277,14 @@ void main() {
           }
           expect(body['evidence'], 'evidence-${'c' * 43}');
           expect(body['proof'], body['challenge']);
-          return {'session': 's' * 43, 'service': 'vpn'};
+          return {
+            'session': 's' * 43,
+            'service': 'vpn',
+            'advertAvailable': true,
+          };
         },
       );
+      expect(invited, isTrue);
       expect(session, 's' * 43);
       expect(calls, ['vpn/device/begin', 'vpn/device/finish']);
     },
@@ -306,22 +309,6 @@ void main() {
         throwsFormatException,
       );
     }
-  });
-  test('only a verified exit starts the duration, including while offline', () {
-    final data = {
-      'registeredAt': '2026-01-01T00:00:00Z',
-      'platform': 'android',
-      'hours': 72,
-      'assurance': 'attested',
-    };
-    final now = DateTime.utc(2026, 1, 2);
-    expect(DeviceProfile(data).timeLeft(now), 'Trial has not started');
-    final active = DeviceProfile({
-      ...data,
-      'trialUntil': '2026-01-05T00:00:00Z',
-    });
-    expect(active.timeLeft(now), '72h 0m left');
-    expect(active.timeLeft(now.add(const Duration(hours: 72))), 'Trial ended');
   });
   testWidgets(
     'small phone shows setup, privacy and recovery without a login wall',
@@ -352,8 +339,7 @@ void main() {
       await tester.tap(find.byTooltip('Account and logs'));
       await tester.pumpAndSettle();
       await tap('My VPN');
-      await tap('Trial timeline');
-      expect(find.text('First verified connection'), findsOneWidget);
+      expect(find.text('Trial timeline'), findsNothing);
       await tap('Devices');
       await tap('Advanced · Registration details');
       expect(find.textContaining('Local test'), findsOneWidget);

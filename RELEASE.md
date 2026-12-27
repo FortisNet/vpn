@@ -8,17 +8,16 @@ The script copies mobile sources to a fresh directory, scopes service URLs, cred
 
 ## Production build path — blocked pending qualification
 
-A raw build points at customer services but lacks the verified gateway CA and trial endpoint, and requests available payment options by default. Set `FORTIS_PAYMENTS=false` for a sales-disabled build. The tester profile always disables sales. The account service and providers control which products are actually offered. VS Code on macOS uses direct web checkout. Store builds must keep `FORTIS_DIRECT_DISTRIBUTION=false`. For a local production-targeted candidate use `FORTIS_ENV=production FORTIS_TRIAL_ACCOUNT_IP=<fleet IPv4> sh tool/build-consumer.sh appbundle <public CA PEM> <verified DER SHA-256>` (or use `ios` for the unsigned iOS candidate). The helper verifies the public CA, retains production hosts and selects native store billing. Omitting the tier still selects isolated tester builds for CI. Do not promote its rewritten tester or review output. The following describes the separate release process for a future approved build. It is not a deployment instruction.
+A raw build points at customer services but lacks the verified gateway CA, and requests available payment options by default. Set `FORTIS_PAYMENTS=false` for a sales-disabled build. The tester profile always disables sales. The account service and providers control which products are actually offered. VS Code on macOS uses direct web checkout. Store builds must keep `FORTIS_DIRECT_DISTRIBUTION=false`. For a local production-targeted candidate use `FORTIS_ENV=production sh tool/build-consumer.sh appbundle <public CA PEM> <verified DER SHA-256>` (or use `ios` for the unsigned iOS candidate). The helper verifies the public CA, retains production hosts and selects native store billing. Omitting the tier still selects isolated tester builds for CI. Do not promote its rewritten tester or review output. The following describes the separate release process for a future approved build. It is not a deployment instruction.
 
 1. Use the audited unmodified production source tree and matching native libraries. Verify the gateway CA public certificate chain, validity, CA constraints and DER SHA-256 fingerprint through an independent channel. Keep all private keys outside the app.
-2. Prepare an external JSON file containing only these public inputs. Replace both placeholders. The gateway's FW_TRIAL_ACCOUNT_IP must equal the app value. Verify directory DNS against FW_TRIAL_DIRECTORY_IP. Changes require a coordinated rebuild and gateway rollout.
+2. Prepare an external JSON file containing the following public inputs. Replace the certificate placeholder. Recurring access uses ordinary product credentials and requires no setup probe.
 
 ```json
 {
   "FORTIS_ACCOUNT": true,
   "FORTIS_DIRECT_PRODUCT": true,
   "FORTIS_GATEWAY_CA": "<base64 DER public gateway CA>",
-  "FORTIS_TRIAL_ACCOUNT_IP": "<dedicated account IPv4>",
   "FORTIS_HYBRID_IDENTITY": true,
   "FORTIS_ADAPTIVE_SESSION": true,
   "FORTIS_PAYMENTS": true,
@@ -64,7 +63,6 @@ flutter test
 sh tool/test-native.sh
 sh tool/test-ios-wire.sh
 sh tool/build-android-wire.sh
-export FORTIS_TRIAL_ACCOUNT_IP="${TESTER_ACCOUNT_IPV4:?Supply the isolated fleet address}"
 sh tool/build-consumer.sh appbundle "$FW_TEST_CA_PEM" "$FW_TEST_CA_SHA256"
 python3 -B tool/check-android-release.py
 sh tool/fortiswire-android.sh --release-smoke

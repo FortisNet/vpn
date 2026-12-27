@@ -105,7 +105,7 @@ extension _GuestAccess on _AccountGateState {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'This replaces your old installation and signs out its devices. Your paid deadline stays the same. Any free trial on this installation is discarded. Use the saved recovery code and an approval from the old device or a verified support review.',
+                'This replaces your old installation and signs out its devices. Your paid deadline stays the same. The later wait for free time is preserved. Use the saved recovery code and an approval from the old device or a verified support review.',
               ),
               field('Saved recovery code', (v) => code = v.trim()),
               field('One-time approval', (v) => approval = v.trim()),

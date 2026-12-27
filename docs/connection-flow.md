@@ -2,7 +2,7 @@
 
 [From first launch to renewal](subscription-journey.md)
 
-This guide follows a managed Flutter connection from the server list to real internet traffic. It describes the client at `4d8a66a`. Start with the diagram, then follow the platform path you are changing. The [measurement log](gateway-handoff.md) includes earlier experiments with different timers.
+This guide follows a managed Flutter connection from the server list to real internet traffic. Start with the diagram, then follow the platform path you are changing. The [measurement log](gateway-handoff.md) includes earlier experiments with different timers.
 
 **One OS tunnel has one packet owner.** The owner reads the device's outbound packets and returns decrypted traffic. A standby has an authenticated connection and a private test socket. Keeping it ready costs an extra association, but avoids starting authentication from scratch when the owner fails.
 
@@ -20,24 +20,22 @@ sequenceDiagram
     User->>UI: Browse saved locations
     UI->>D: Refresh public listings
     User->>UI: Connect to a country or node
-    opt Sign-in or activation required
-        UI->>A: Browser pairing and access check
-        N->>A: Device public key and signed challenge
-        A-->>N: Certificate and signed gateway profile
+    UI->>N: Check device identity and required OS permission
+    opt No reusable direct credential
+        UI->>A: Ask for a one-use challenge
+        UI->>N: Sign challenge with the registered key
+        UI->>A: Bind with signature and explicit free intent if applicable
+        A-->>UI: Certificate, device-bound JWT and access snapshot
     end
     UI->>D: Recheck requested group
     UI->>N: Request eligible gateway A
-    N->>A: Signed lease request for A
+    N->>G: Present credential inside authenticated channel
     N->>G: Authenticate and verify assignment
     N->>N: Activate OS tunnel and packet owner
     UI->>UI: Check internet reachability and observed exit
-    opt Legacy setup only, already reserved before the signup offer
-        UI->>A: Confirm trial through the active gateway
-        A-->>UI: Original trial terms after server verification
-    end
     opt Eligible two-gateway profile
         N->>D: Look up peers near A
-        N->>A: Sign lease request covering A and B
+        N->>N: Check credential and pins also cover B
         N->>B: Authenticate on isolated socket
         B-->>N: Prove expected exit through B
         N->>N: Park B and monitor A
@@ -229,6 +227,67 @@ a non-extending renewal or expiry stops repeated attempts. The previous
 proof ID, route, approved servers and expiry constrain replacement. Subsequent handshakes read the new proof. The next signed-in
 bind is required if the device was offline through expiry. The operating
 system may suspend timers and a stopped tunnel does not run this task.
+
+### Permission and the two account requests
+
+1. A tap records the current session and selected device. Android or iOS
+   may display a system permission sheet. If the sheet reports success
+   before the app resumes, wait at most two seconds for the resume event.
+   A frame alone does not count. Timeout or cancellation consumes no time.
+   Only a fresh tap can resume a timed-out attempt.
+2. The challenge response supplies a nonce and a database timestamp. The
+   app starts a stopwatch on receipt. The phone signs the nonce. A different
+   session, wrong local key or cancelled intent prevents binding.
+3. Bind sends the proof. Only a free Connect sets `connect`. The gateway
+   pins still come from the catalogue and the trust anchor comes from the
+   build. Before an idle paid replacement, check the installed expiry and
+   native connection status again. A running tunnel handles its own renewal.
+
+### When the free window ends
+
+The gateway checks the JWT. Separately, the service returns `freeUntil` (UTC seconds) and `freeRemainingMs` (time left when the API replied). Android and Apple anchor that duration when saving the credential. The tunnel measures elapsed time including sleep. Network delivery, scheduling and device suspension can delay the local stop. A late timer grants no extra gateway access.
+
+For example, at 10:00:00 the database creates a challenge. At 10:00:03
+the server returns a credential with 900 seconds left. The app receives
+it five seconds after receiving the challenge. At least two of those five
+seconds were spent after the credential sample. The client uses 898.05
+seconds, including a 50 ms rounding and drift margin. The API already
+deducted time spent reading the plan. The UI and native installation
+receive the same corrected duration. This never changes the signed JWT.
+
+If the challenge itself took two seconds to arrive, those two seconds
+remain uncertain. Never subtract an assumed network round trip. Missing,
+inconsistent or old clock samples leave the original duration in place.
+The method assumes a stable database clock. An expired reply cannot start
+a new tunnel. No device wall clock is needed for this calculation.
+
+The tunnel checks the saved profile again at the deadline. A paid replacement cancels the stop. An unreadable profile keeps the route while the tunnel retries. The same expired free window releases the route and sends a best-effort notification if allowed. A shorter credential expiring midway through a six-hour window still blocks traffic on failure. The phone’s own Always-on and lockdown rules stay in force.
+
+Free connections leave automatic restart disarmed. On Apple the app restores a saved on-demand preference on a connected status check after the extension installs paid credentials. If the app is closed this can wait until it reopens. Test expiry during sleep, with the UI closed, with notifications denied and with system blocking both enabled and disabled on isolated phones.
+
+### Test expiry in seconds
+
+Run these commands from the VPN checkout. They leave the normal 60-minute introduction, 15-minute allowance and 180-minute interval unchanged.
+
+| Command | What it checks |
+|---|---|
+| `python3 -B tool/free-window-lab/run.py` | Real Android VPN interface, independent app traffic and the native expiry timer. |
+| `sh tool/test-ios-isolated.sh` | The iOS simulator compiles the extension and runs the shared deadline logic with a 250 ms fixture. |
+| `(cd ../account-page && FORTIS_FLUTTER_LOCAL=1 npm test)` | The account tests move disposable PostgreSQL timestamps across expiry, cooldown and three more windows. They also test concurrent starts, signed credentials, linking, purchases and rewards. |
+
+**Android setup.** Use an Apple Silicon development Mac with the API 35 ARM64 Google Play image, SDK command-line tools, OpenSSL, the offline Flutter and Gradle caches and a free emulator port 5584. Run `sh tool/build-android-wire.sh` first to build the JNI libraries. The test builds a disposable debug app, creates a fresh FortisLab emulator, grants test VPN permission there and removes the emulator afterward. The lab activities under `tool/free-window-lab` never ship in the app.
+
+**What happens on Android.** The lab generates a temporary certificate for an Android Keystore key. It uses an unreachable loopback gateway, a synthetic credential and a simulated renewal denial. The activity exits after each command. A separate app connects to a TCP listener on the Mac's loopback address through the emulator's special host address. When the VPN holds the route, that connection must fail. When the route is released, the same connection must succeed.
+
+| Accelerated case | Expected behaviour |
+|---|---|
+| Four-second credential in a 12-second window | At five seconds the failed tunnel still blocks traffic. At 12 seconds the service removes the interface and posts an expiry notice. |
+| Eight seconds, screen off and notifications denied | On wake the interface is gone and ordinary TCP works again. |
+| Ten seconds, disconnect and reconnect halfway | The second connection has about five seconds left. |
+| Sixteen seconds, delay bind by 0, 2 or 10 seconds | The lab calls the production Dart timing function before installing the native fixture. Measure route removal and the first successful independent TCP probe separately. |
+| Nine seconds, replace with a paid profile | The old deadline leaves the interface intact. Manual Disconnect releases it. |
+
+Screen-off testing cannot guarantee deep sleep. These checks do not establish a successful gateway handshake, measure protected packets, test a real payment or run a routed iPhone VPN. Use isolated physical phones and a private gateway for those release checks.
 
 ## Hybrid enrollment and adaptive renewal
 

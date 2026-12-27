@@ -13,22 +13,13 @@ import 'direct_product.dart';
 
 class JourneyApi extends AccountClient with DirectGateway {
   bool registered = false;
-  String trial = 'expired';
+  bool paid = false;
   bool offline = false, restricted = false;
-  bool stall = false;
+
   bool webCheckout = true;
   bool hosted = false;
   Map<String, dynamic>? order;
   int logouts = 0;
-  int confirmed = 0;
-  int activations = 0;
-  @override
-  Future<void> activateTrial(String proof) async {
-    expect(proof, 'fixture-proof');
-    activations++;
-    if (stall) throw const AccountFailure('No acknowledgement');
-  }
-
   @override
   Future<Map<String, dynamic>> request(
     String path, [
@@ -44,33 +35,21 @@ class JourneyApi extends AccountClient with DirectGateway {
     if (path == 'vpn/bind') {
       expectSync(body?['challenge'], 'challenge');
       registered = true;
-      if (body?['product'] != null) {
-        // A credential follows coverage. It must never claim the trial.
-        expectSync(body?['trial'], isNull);
-        expectSync(trial, isIn(['setup', 'customer']));
-        return bound(body);
-      }
-      expectSync(body?['trial'], true);
-      trial = 'setup';
-      return {};
+      // A paid rebind cannot start a new free window.
+      expectSync(body?['connect'], isNull);
+      expectSync(paid, isTrue);
+      return bound(body);
     }
     if (path == 'vpn/checkout') {
       order = body;
       return {'ticket': 'a' * 43};
     }
-    if (path == 'vpn/trial/confirm') {
-      confirmed++;
-      if (stall) restricted = true;
-      trial = 'active';
-      return {};
-    }
     if (path != 'vpn' && path != 'vpn/offer') throw StateError(path);
     return {
-      'trial': trial,
-      'setupRestricted': restricted,
-      if (restricted && confirmed > 0) 'setupActivations': ['fixture-proof'],
       'access': {
-        if (hosted) 'version': 1,
+        'version': 1,
+        if (!paid)
+          'lastPeriod': {'kind': 'trial', 'end': '2020-01-01T00:00:00Z'},
         'capabilities': ['checkoutActions', if (hosted) 'hostedCheckout'],
         if (restricted) 'checkoutState': 'pending',
       },
@@ -85,17 +64,16 @@ class JourneyApi extends AccountClient with DirectGateway {
           },
       ],
       'portalOnly': true,
-      'deviceActions': trial == 'setup',
+      'deviceActions': false,
       'devices': [
-        if (trial == 'setup' || registered)
+        if (registered)
           {
             'digest': sha256.convert(identity).toString(),
             'label': 'phone',
             'thisDevice': true,
           },
       ],
-      if (['active', 'setup', 'customer'].contains(trial))
-        'expires': '2099-01-01T00:00:00Z',
+      if (paid) 'expires': '2099-01-01T00:00:00Z',
     };
   }
 }
@@ -270,41 +248,6 @@ void main() {
     });
   }
 
-  testWidgets(
-    'N39 activation stall explains clock and retries without reconfirming',
-    (t) async {
-      FlutterSecureStorage.setMockInitialValues({
-        'fortis.vpn.session.v1': 'signed',
-      });
-      final api = JourneyApi()
-        ..trial = 'setup'
-        ..stall = true;
-      await t.pumpWidget(AccountGate(client: api, child: const Text('Tunnel')));
-      await t.pumpAndSettle();
-      final context = t.element(find.text('Tunnel'));
-      var rechecks = 0;
-      expect(
-        await AccountGate.verifiedExit(
-          context,
-          recheck: () async {
-            rechecks++;
-            expect(await AccountGate.verifiedExit(context), true);
-          },
-        ),
-        false,
-      );
-      await t.pumpAndSettle();
-      expect(find.textContaining('trial clock is running'), findsOneWidget);
-      expect(api.activations, 1);
-      api.stall = false;
-      await t.tap(find.text('Retry activation'));
-      await t.pumpAndSettle();
-      expect(find.text('Retry activation'), findsNothing);
-      expect(api.confirmed, 1);
-      expect(rechecks, 1);
-      expect(api.activations, 2);
-    },
-  );
   testWidgets('N37 purchases off hides even advertised billing actions', (
     t,
   ) async {
@@ -342,80 +285,16 @@ void main() {
         'fortis.vpn.session.v1': 'signed',
       });
       final api = JourneyApi()
-        ..trial = 'customer'
+        ..paid = true
         ..restricted = restricted
         ..offline = !restricted;
       await t.pumpWidget(AccountGate(client: api, child: const Text('Tunnel')));
       await t.pumpAndSettle();
       expect(api.session, 'signed');
       api.offline = true;
-      final allowed = await AccountGate.verifiedExit(
-        t.element(find.text('Tunnel')),
-      );
-      expect(allowed, !restricted);
-      await t.pumpAndSettle();
+      expect(api.session, 'signed');
     });
   }
-  testWidgets(
-    'free setup enrolls after consent and resumes once before confirmation',
-    (t) async {
-      FlutterSecureStorage.setMockInitialValues({
-        'fortis.vpn.session.v1': 'signed',
-      });
-      final product = ProductStore();
-      final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
-        channel,
-        (call) async => switch (call.method) {
-          'bundledIssuer' => 'testIssuer',
-          'accountProof' => {
-            'device': base64Encode(identity),
-            'proof': 'proof',
-          },
-          'activateAccount' => 'ok',
-          'gateways' => ['192.0.2.9'],
-          _ => product.call(call),
-        },
-      );
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final api = JourneyApi()..trial = 'eligible';
-      int resumed = 0;
-      await t.pumpWidget(
-        AccountGate(
-          client: api,
-          child: Builder(
-            builder: (c) => TextButton(
-              onPressed: () =>
-                  AccountGate.allowConnection(c, resume: () => resumed++),
-              child: const Text('London'),
-            ),
-          ),
-        ),
-      );
-      await t.pumpAndSettle();
-      await t.tap(find.text('London'));
-      await t.pumpAndSettle();
-      expect(resumed, 0);
-      expect(api.trial, 'eligible');
-      final start = find.text('Finish setup and connect');
-      await t.ensureVisible(start);
-      await t.tap(start);
-      await t.pumpAndSettle();
-      expect(api.trial, 'setup');
-      expect(resumed, 1);
-      expect(product.installs, directProduct ? 1 : 0);
-      expect(api.confirmed, 0);
-      AccountGate.verifiedExit(t.element(find.text('London')));
-      await t.pumpAndSettle();
-      expect(api.confirmed, 1);
-      expect(resumed, 1);
-    },
-    skip:
-        !Platform.isMacOS &&
-        const String.fromEnvironment('FORTISWIRE_ISSUER_SPKI').isEmpty,
-  );
   for (final (cancel, hosted) in [
     (false, false),
     (true, false),
@@ -501,7 +380,7 @@ void main() {
         }
         for (var i = 0; i < 2; i++) {
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-          api.trial = 'customer';
+          api.paid = true;
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
           await t.pumpAndSettle();
         }
@@ -510,21 +389,4 @@ void main() {
       },
     );
   }
-  testWidgets('setup waits for verified exit and duplicate reports coalesce', (
-    t,
-  ) async {
-    FlutterSecureStorage.setMockInitialValues({
-      'fortis.vpn.session.v1': 'signed',
-    });
-    final api = JourneyApi()..trial = 'setup';
-    await t.pumpWidget(AccountGate(client: api, child: const Text('Tunnel')));
-    await t.pumpAndSettle();
-    expect(api.confirmed, 0);
-    final context = t.element(find.text('Tunnel'));
-    AccountGate.verifiedExit(context);
-    AccountGate.verifiedExit(context);
-    await t.pumpAndSettle();
-    AccountGate.verifiedExit(context);
-    expect(api.confirmed, 1);
-  });
 }

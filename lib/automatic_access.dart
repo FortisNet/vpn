@@ -36,6 +36,10 @@ extension _AutomaticAccess on _AccountGateState {
     final version = activationVersion;
     preparationState(true);
     await run(() async {
+      if (directProduct && !stale && plan?.eligible == true) {
+        await startFreeWindow();
+        return;
+      }
       await loadPlan();
       if (!mounted ||
           !foreground ||

@@ -56,6 +56,7 @@ class FortisService : VpnService() {
                 if (text == null) manager.cancel(42) else manager.notify(42, notice(context, text, false))
             }
         }
+        internal var coverageExtended: (() -> Unit)? = null
         var changed: (() -> Unit)? = null
         @Volatile var state = "down"
             private set(value) {
@@ -130,7 +131,7 @@ class FortisService : VpnService() {
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                if (transport !== gate) return
+                if (transport !== gate || expireFree()) return
                 val usable = NetworkWatch.usable(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
                 val step = watch.capabilities(network, usable, state == "active")
@@ -178,7 +179,8 @@ class FortisService : VpnService() {
                 return START_NOT_STICKY
             }
             StartAction.KEEP -> {
-                if (StartPolicy.wishes(StartAction.KEEP, false, false, intent?.action == SERVICE_INTERFACE)) {
+                if (expireFree()) return START_NOT_STICKY
+                if (freeEnd == null && StartPolicy.wishes(StartAction.KEEP, false, false, intent?.action == SERVICE_INTERFACE)) {
                     settings.edit().putBoolean("started", true).apply()
                 }
                 if (guarded) runCatching {
@@ -207,6 +209,7 @@ class FortisService : VpnService() {
         advance(if (intent == null) ConnectionEvent.PROCESS_RESTARTED else ConnectionEvent.START_REQUESTED)
         val manager = getSystemService(NotificationManager::class.java)
         // Every start, also after a kill, begins from the real state.
+        manager.cancel(43) // A previous free-session notice no longer describes this connection.
         val first = notice(this, Notice.restart(true), true)
         // A restart from the background may be refused the foreground. Keep the tunnel.
         runCatching { startForeground(42, first) }.onFailure { runCatching { manager.notify(42, first) } }
@@ -280,12 +283,13 @@ class FortisService : VpnService() {
             // Read after establishment. The system's own start is proof on its own.
             val alwaysOn = StartPolicy.alwaysOn(Build.VERSION.SDK_INT >= 29 && isAlwaysOn,
                 intent?.action == SERVICE_INTERFACE)
+            freeEnd = if (managed.hasProduct()) managed.freeEnd() else null
             val wish = StartPolicy.wishes(action, managed.hasProduct(), full, alwaysOn)
             // Count system starts that never authenticated. A user start begins again.
             val resumes = if (StartPolicy.unattended(intent != null, intent?.action == SERVICE_INTERFACE))
                 settings.getInt("resumes", 0) + 1 else 0
             settings.edit().apply {
-                if (wish) putBoolean("started", true)
+                if (freeEnd != null) remove("started") else if (wish) putBoolean("started", true)
                 if (resumes > 0) putInt("resumes", resumes) else remove("resumes")
             }.commit()
             protection = {
@@ -311,7 +315,15 @@ class FortisService : VpnService() {
             if (wait == 0L) startWorker(device, target, RetryPolicy())
             // The route is already held. Only the first attempt waits.
             else handler.postDelayed({ if (tun === device) startWorker(device, target, RetryPolicy()) }, wait)
-            if (managed.hasProduct()) scheduleProduct(managed, device, 1)
+            if (managed.hasProduct()) {
+                scheduleProduct(managed, device, 1)
+                // If payment wins the race with a denied renewal, retry once.
+                // An already scheduled regular renewal needs no second worker.
+                coverageExtended = {
+                    if (tun === device && renewalGate.paid()) scheduleProduct(managed, device, 0)
+                }
+                freeEnd?.let { scheduleFreeEnd(it) }
+            }
             return if (StartPolicy.sticky(action)) START_STICKY else START_NOT_STICKY
         } catch (_: Exception) {
             if (!retain) settings.edit().remove("started").commit()
@@ -445,7 +457,7 @@ class FortisService : VpnService() {
                             if (since == 0L) {
                                 since = SystemClock.elapsedRealtime()
                                 if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
-                                    .edit().putBoolean("started", true).remove("resumes")
+                                    .edit().putBoolean("started", freeEnd == null).remove("resumes")
                                     .putLong("lastAdmission", System.currentTimeMillis()).apply()
                             }
                             association = id
@@ -762,7 +774,7 @@ class FortisService : VpnService() {
                 old?.let { closeChannel(it) }
                 val elapsed = SystemClock.elapsedRealtime() - attemptAt
                 mainExecutor.execute {
-                    if (session == generation) {
+                    if (session == generation && !expireFree()) {
                         pending?.let { finishSwitch(it, false) }
                         val failure = reason.get()
                         val delay = policy.nextDelay(renewal, failure, writeFailed,
@@ -821,6 +833,72 @@ class FortisService : VpnService() {
 
     // Main-thread ticket. Only deferred network retries may run on restoration.
     private var productRetry: Runnable? = null
+    private var renewalGate = RenewalGate()
+
+    // Main thread only. Handler delays pause in deep sleep. The elapsed
+    // alarm and screen broadcast recheck the same deadline after sleep.
+    private var freeEnd: FreeEnd? = null
+    private var cancelFreeTimer: (() -> Unit)? = null
+
+    private fun scheduleFreeEnd(end: FreeEnd) {
+        val timer = object : Runnable {
+            override fun run() {
+                if (freeEnd !== end) return
+                handler.removeCallbacks(this)
+                // Waking five seconds before expiry must leave only five
+                // seconds on the Handler, even after an hour asleep.
+                val left = end.remaining(SystemClock.elapsedRealtime())
+                if (left > 0) handler.postDelayed(this, left) else expireFree()
+            }
+        }
+        val alarm = AlarmManager.OnAlarmListener { timer.run() }
+        val alarms = getSystemService(AlarmManager::class.java)
+        val screen = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = timer.run()
+        }
+        registerReceiver(screen, android.content.IntentFilter(Intent.ACTION_SCREEN_ON))
+        cancelFreeTimer = {
+            handler.removeCallbacks(timer)
+            runCatching { alarms.cancel(alarm) }
+            runCatching { unregisterReceiver(screen) }
+        }
+        runCatching { alarms.set(AlarmManager.ELAPSED_REALTIME, end.due, "Free window", alarm, handler) }
+        handler.postDelayed(timer, end.remaining(SystemClock.elapsedRealtime()))
+    }
+
+    private fun expireFree(renewed: Boolean = false): Boolean {
+        val end = freeEnd ?: return false
+        var latest: FreeEnd? = null
+        val action = decideEnd(end, SystemClock.elapsedRealtime(), renewed) {
+            ManagedDevice(this).freeEnd().also { latest = it }
+        }
+        val settings = getSharedPreferences("protection", MODE_PRIVATE)
+        when (action) {
+            EndAction.WAIT, EndAction.IGNORE -> return false
+            EndAction.RETRY -> {
+                handler.postDelayed({ if (freeEnd === end) expireFree(true) }, 5000)
+                return false
+            }
+            EndAction.REPLACE, EndAction.PAID -> {
+                cancelFreeTimer?.invoke()
+                cancelFreeTimer = null
+                freeEnd = latest
+                if (action == EndAction.REPLACE) scheduleFreeEnd(checkNotNull(latest))
+                else settings.edit().putBoolean("started", true).apply()
+                return false
+            }
+            // Consume before stopping. A second alarm must not notify twice.
+            EndAction.DISCONNECT -> freeEnd = null
+        }
+        settings.edit().remove("started").commit()
+        finish(ConnectionEvent.DISCONNECT_REQUESTED)
+        stopSelf()
+        val manager = getSystemService(NotificationManager::class.java)
+        val text = if (java.util.Locale.getDefault().language == "pl")
+            "Bezpłatny czas minął. VPN jest wyłączony." else "Free time ended. VPN is off."
+        if (manager.areNotificationsEnabled()) runCatching { manager.notify(43, notice(this, text, false)) }
+        return true
+    }
 
     private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor,
                                 seconds: Long, attempt: Int = 0,
@@ -834,6 +912,7 @@ class FortisService : VpnService() {
                 }
                 handler.removeCallbacks(this)
                 productRetry = null
+                renewalGate.begin()
                 thread(name = "FortisRenew") {
                     var failures = 0
                     var declined = false
@@ -850,6 +929,11 @@ class FortisService : VpnService() {
                         RenewalPolicy.retry(attempt, left = left ?: Long.MAX_VALUE)
                     }
                     handler.post {
+                        if (tun !== owner || expireFree(renewed = true)) return@post
+                        if (renewalGate.finish(hasNext = delay > 0)) {
+                            scheduleProduct(managed, owner, 0)
+                            return@post
+                        }
                         // Coverage that cannot be renewed is not resumed after a restart.
                         if (tun === owner && declined) getSharedPreferences("protection", MODE_PRIVATE)
                             .edit().remove("started").apply()
@@ -881,6 +965,11 @@ class FortisService : VpnService() {
         runCatching { stopWatching?.invoke() }
         stopWatching = null
         productRetry = null
+        coverageExtended = null
+        cancelFreeTimer?.invoke()
+        cancelFreeTimer = null
+        freeEnd = null
+        renewalGate = RenewalGate()
         heal = null
         healTimer = null
         handler.removeCallbacksAndMessages(null)

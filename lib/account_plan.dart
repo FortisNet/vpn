@@ -1,3 +1,4 @@
+import 'free_window.dart';
 import 'device_registration.dart';
 
 // A reservation is an authorization at the gateway, not a live presence signal.
@@ -109,17 +110,11 @@ class AccountPlan {
     : access = data['access'] is Map && data['access']['version'] == 1
           ? Map<String, dynamic>.from(data['access'])
           : const {},
-      accountTrialHours = data['accountTrialHours'] as int?,
+      snapshot = data,
+      window = FreeWindow.parse(data['free']),
       id = data['account'] as String?,
       expires = DateTime.tryParse(data['expires'] as String? ?? ''),
       billing = data['billing'] as String?,
-      trial = data['trial'] as String?,
-      setupActivations = List<String>.from(
-        data['setupActivations'] ?? const [],
-      ),
-      setupRestricted = data['setupRestricted'] == true,
-      receiptRequired =
-          data['receiptRequired'] == true || data['deviceAccount'] != null,
       deviceProfile = data['deviceAccount'] == null
           ? null
           : DeviceProfile(data['deviceAccount']),
@@ -178,11 +173,19 @@ class AccountPlan {
     return null;
   }
 
-  final int? accountTrialHours;
-  final String? id, trial, billing;
+  final Map<String, dynamic> snapshot;
+  final FreeWindow? window;
+  final String? id, billing;
   final DeviceProfile? deviceProfile;
-  final List<String> setupActivations;
-  final bool receiptRequired, setupRestricted;
+  AccountPlan bound(Map<String, dynamic> reply) => AccountPlan.fromJson({
+    ...snapshot,
+    'free': reply['free'],
+    'access': reply['access'],
+    'expires': reply['access']['validUntil'],
+    if (reply['sources'] != null) 'sources': reply['sources'],
+    if (reply['devices'] != null) 'devices': reply['devices'],
+    if (reply['limit'] != null) 'limit': reply['limit'],
+  });
   bool get paymentIssue => billing == 'grace' || billing == 'past_due';
   String? get billingLabel => switch (billing) {
     'grace' => 'Payment failed. Update your card before access ends.',
@@ -201,8 +204,12 @@ class AccountPlan {
   final String? bitcoinOrigin, bitcoinUsd;
   final bool webCheckout;
   final List<WebTerm> webTerms;
-  bool get free => trial == 'active' || trial == 'setup';
-  bool get eligible => trial == 'eligible';
+  bool get free =>
+      window?.state == 'active' ||
+      (sources.contains('trial') && access['paidCoverage'] != true);
+  bool get eligible =>
+      window?.state == 'ready' &&
+      (window?.rewardUntil?.isAfter(estimatedNow(DateTime.now())) ?? true);
   bool get local => devices.any((d) => d.local);
   final DateTime? expires;
   final int limit, registrationLimit;
@@ -210,7 +217,16 @@ class AccountPlan {
   final List<String> sources;
   final List<AccountDevice> devices;
 
-  bool active(DateTime now) => expires?.isAfter(estimatedNow(now)) ?? false;
+  bool active(DateTime now) {
+    // Ignore an inconsistent free preview while the account is refreshing.
+    // A legacy trial or paid plan has its own authoritative expiry.
+    final offer = window;
+    if (offer != null && (offer.state != 'active' || offer.endsAt != expires)) {
+      return false;
+    }
+    return expires?.isAfter(estimatedNow(now)) ?? false;
+  }
+
   bool invalidatesProduct(AccountPlan? previous, DateTime now) =>
       !active(now) || !local || (previous != null && !previous.active(now));
 
@@ -218,9 +234,7 @@ class AccountPlan {
       devices.where((d) => d.reserved(estimatedNow(now))).length;
   ({String label, DateTime? end})? endedPeriod(DateTime now) {
     if (active(now) ||
-        eligible ||
-        trial == 'setup' ||
-        trial == 'exhausted' ||
+        window != null ||
         paymentIssue ||
         paymentNotice != null ||
         billing == 'scheduled') {
@@ -231,8 +245,7 @@ class AccountPlan {
         expires ??
         (history is Map && history['end'] is String
             ? DateTime.tryParse(history['end'])
-            : null) ??
-        (trial == 'expired' ? deviceProfile?.trialUntil : null);
+            : null);
     if (end != null && end.isAfter(estimatedNow(now))) return null;
     final kind = expires != null
         ? null
@@ -243,7 +256,7 @@ class AccountPlan {
       'trial' => 'Free trial ended',
       'subscription' => 'Subscription expired',
       'prepaid' => 'Prepaid VPN access ended',
-      _ when trial == 'expired' || trial == 'active' => 'Free trial ended',
+      _ when free => 'Free access ended',
       _ when storeCoverage => 'Subscription expired',
       _ when end != null => 'VPN access expired',
       _ => null,
@@ -256,23 +269,14 @@ class AccountPlan {
       return paymentNotice;
     }
     if (paymentIssue) return billingLabel;
-    if (eligible) return 'Finish free setup';
+    if (window != null) return null;
     if (endedPeriod(now) case final ended?) return ended.label;
-    if (trial == 'exhausted' && access['retryAt'] != null) {
-      return 'Setup paused · See My Account for retry time';
-    }
-    if (trial == 'exhausted') return 'Setup limit reached · Contact support';
-    if (trial == 'setup') {
-      return active(now)
-          ? 'Connect to finish free setup'
-          : 'Refresh to retry setup';
-    }
     final remaining = expires?.difference(estimatedNow(now));
     if (remaining == null || remaining > const Duration(days: 7)) return null;
     if (remaining <= Duration.zero) return 'VPN access expired';
     if (storeCoverage && access['renewal'] != 'ending') return null;
     if (billing == 'renewing' || billing == 'scheduled') return null;
-    if (trial == 'active') {
+    if (free) {
       if (remaining <= const Duration(hours: 24)) {
         return 'Under 24 hours free · View plans';
       }
@@ -288,15 +292,10 @@ class AccountPlan {
 }
 
 String? signupPeriod(Map<String, dynamic> offer) {
-  final h = offer['freeHours'];
-  if (!(offer['startsAt'] == 'account_creation' ||
-          (offer['startsAt'] == 'verified_exit' &&
-              offer['deviceFirst'] == true)) ||
-      h is! int ||
-      h < 1 ||
-      h > 8760) {
-    return null;
-  }
-  if (h % 24 != 0) return h == 1 ? '1 hour' : '$h hours';
-  return h == 24 ? '1 day' : '${h ~/ 24} days';
+  final free = offer['free'];
+  if (offer['deviceFirst'] != true || free is! Map) return null;
+  final minutes = free['firstMinutes'];
+  return minutes is int && minutes >= 5 && minutes <= 1440
+      ? freeDuration(minutes)
+      : null;
 }

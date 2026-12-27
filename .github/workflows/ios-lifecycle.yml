@@ -1,0 +1,55 @@
+name: iOS VPN lifecycle
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main, feature/recurring-free-windows]
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      FLUTTER_REV: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+    defaults:
+      run:
+        working-directory: vpn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: vpn
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FortisNet/fortisauth
+          ref: 4363fda9111f6f18add8c3e21890f8ea24a110ec
+          path: fortisauth
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FortisNet/fortiswire
+          ref: c76d946154cf6d3351420853894dfb73a579558e
+          path: fortiswire
+          persist-credentials: false
+      - name: Prepare Flutter and native dependencies
+        run: |
+          git clone -q --depth=1 -b 3.50.1 https://github.com/flutter/flutter.git ../flutter
+          test "$(git -C ../flutter rev-parse HEAD)" = "$FLUTTER_REV"
+          echo "$GITHUB_WORKSPACE/flutter/bin" >> "$GITHUB_PATH"
+          ../flutter/bin/flutter pub get --enforce-lockfile
+      - name: Verify direct Connect with the fixture CA
+        run: sh tool/test-direct-windows.sh
+      - name: Build native libraries and prepare Flutter plugins
+        run: |
+          sh tool/build-ios-wire.sh
+          flutter build ios --simulator --debug --config-only --no-pub
+      - name: Check renewal, planned expiry and paid replacement
+        run: |
+          # Use an installed iOS 26 runtime rather than assuming a patch level.
+          FORTIS_IOS_RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["runtimes"]
+          print(next(r["identifier"] for r in runtimes if r["isAvailable"] and r["name"].startswith("iOS 26.")))')
+          export FORTIS_IOS_RUNTIME
+          sh tool/test-ios-isolated.sh

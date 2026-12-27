@@ -25,8 +25,7 @@ extension _Renewals on _AccountGateState {
         !data.pendingCheckout &&
         data.paymentNotice == null &&
         !data.paymentIssue &&
-        !data.setupRestricted &&
-        data.trial != 'setup' &&
+        data.window == null &&
         data.billing != 'scheduled' &&
         data.reminder(now) != null &&
         (canOfferStore(data) ||

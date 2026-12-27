@@ -9,6 +9,7 @@ typedef DeviceRequest = Future<Map<String, dynamic>> Function(
 // Only public material crosses this boundary. Native accountProof can also
 // return an installed profile, which must never be forwarded to registration.
 Future<String> registerInstallation({
+  void Function()? onAdvertAvailable,
   required String platform,
   required DeviceRequest request,
   required Future<Map<String, String>?> Function(String) sign,
@@ -49,7 +50,6 @@ Future<String> registerInstallation({
   }
   final result = await request('vpn/device/finish', {
     'device': device,
-    if (begin['deferSetup'] == true) 'deferSetup': true,
     'proof': signed!['proof'],
     'challenge': challenge,
     'binding': binding,
@@ -61,6 +61,7 @@ Future<String> registerInstallation({
       !RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(session)) {
     throw const FormatException('Invalid VPN session');
   }
+  if (result['advertAvailable'] == true) onAdvertAvailable?.call();
   return session;
 }
 
@@ -69,23 +70,8 @@ class DeviceProfile {
     : recoveryReady = data['recoveryReady'] == true,
       platform = data['platform'] as String,
       assurance = data['assurance'] as String,
-      registered = DateTime.parse(data['registeredAt'] as String),
-      hours = data['hours'] as int?,
-      attempts = data['attempts'] as int?,
-      setupUntil = DateTime.tryParse(data['setupUntil'] ?? ''),
-      startedAt = DateTime.tryParse(data['startedAt'] ?? ''),
-      trialUntil = DateTime.tryParse(data['trialUntil'] ?? '');
+      registered = DateTime.parse(data['registeredAt'] as String);
   final bool recoveryReady;
   final String platform, assurance;
   final DateTime registered;
-  final DateTime? setupUntil, startedAt, trialUntil;
-  final int? hours, attempts;
-  String timeLeft(DateTime now) {
-    if (hours == null) return 'No device trial';
-    if (trialUntil == null) return 'Trial has not started';
-    final left = trialUntil!.difference(now);
-    if (left <= Duration.zero) return 'Trial ended';
-    if (left.inMinutes < 1) return 'Less than a minute left';
-    return '${left.inHours}h ${left.inMinutes % 60}m left';
-  }
 }

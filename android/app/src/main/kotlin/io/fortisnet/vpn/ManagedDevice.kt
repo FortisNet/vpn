@@ -37,6 +37,10 @@ internal class ManagedDevice(private val context: Context) {
         ProductProfile(record.decodeToString(), pair())
     }
 
+    private fun boot() = android.provider.Settings.Global.getInt(context.contentResolver,
+        android.provider.Settings.Global.BOOT_COUNT, -1)
+
+    fun freeEnd() = product().freeEnd(boot(), android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis())
     fun productExpiry() = if (hasProduct()) product().expires else null
 
     // Retry only a not-yet-valid certificate. Release the store lock during
@@ -45,7 +49,16 @@ internal class ManagedDevice(private val context: Context) {
         EnrollmentRecovery.validate { commitProduct(text, previous) }
 
     private fun commitProduct(text: String, previous: ProductProfile?) = synchronized(lock) {
-        val bytes = text.toByteArray()
+        val record = JsonParser.parseString(text).asJsonObject
+        record.remove("freeBoot")
+        record.remove("freeDue")
+        if (record.has("freeUntil") && record.has("freeRemainingMs")) {
+            val left = record["freeRemainingMs"].asLong
+            require(left in 0L..86_400_000L && record["freeUntil"].asLong >= record["expires"].asLong)
+            record.addProperty("freeBoot", boot())
+            record.addProperty("freeDue", android.os.SystemClock.elapsedRealtime() + left)
+        }
+        val bytes = record.toString().toByteArray()
         require(!file.baseFile.exists() && !Provisioning.hasFixture(context) && bytes.size in 1..131040)
         val next = ProductProfile(text, pair())
         if (previous != null && (product().id != previous.id || next.expires <= previous.expires ||
