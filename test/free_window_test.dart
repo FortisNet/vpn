@@ -41,6 +41,9 @@ void main() {
     );
     expect(pl.windowText(intro, 0), contains('15 min co 3 godz.'));
     expect(en.windowText(FreeWindow.parse(ready)!, 0), contains('disconnect'));
+    expect(en.windowText(intro, 0), contains('VPN protection stops'));
+    expect(pl.windowText(intro, 0), contains('ochrona VPN'));
+    expect(en.trialDetails('15 min'), contains('VPN protection stops'));
   });
   test(
     'reward expiration invalidates the offer but leaves a running window alone',

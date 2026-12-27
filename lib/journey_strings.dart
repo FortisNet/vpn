@@ -22,8 +22,8 @@ class JourneyStrings {
             .replaceAll(' hour', ' godz.')
       : period;
   String trialDetails(String period) => polish
-      ? 'Bez karty i logowania. Pierwszy okres dla nowych urządzeń: ${duration(period)}. Czas biegnie od przyjęcia żądania, także po rozłączeniu. Weryfikujemy klucz urządzenia, integralność i adres IP.'
-      : 'No card or sign-in. Eligible new devices get $period. Time starts when your request is accepted and keeps running after disconnect. We check your device key, integrity and IP.';
+      ? 'Bez karty i logowania. Pierwszy okres dla nowych urządzeń: ${duration(period)}. Czas biegnie od przyjęcia żądania, także po rozłączeniu. Po upływie czasu ochrona VPN się kończy. Weryfikujemy klucz urządzenia, integralność i adres IP.'
+      : 'No card or sign-in. Eligible new devices get $period. Time starts when your request is accepted and keeps running after disconnect. VPN protection stops when time runs out. We check your device key, integrity and IP.';
   String windowText(FreeWindow window, int left, {bool announce = false}) {
     final amount = duration(freeDuration(window.minutes));
     final interval = duration(freeDuration(window.everyMinutes));
@@ -37,19 +37,19 @@ class JourneyStrings {
           return polish ? 'Sprawdzanie dostępu…' : 'Checking access…';
         }
         return polish
-            ? 'Nagroda do $rewardDate · $amount co $interval. Czas biegnie także po rozłączeniu.'
-            : 'Reward until $rewardDate · $amount every $interval. Time keeps running after disconnect.';
+            ? 'Nagroda do $rewardDate · $amount co $interval. Czas biegnie także po rozłączeniu. Po upływie czasu ochrona VPN się kończy.'
+            : 'Reward until $rewardDate · $amount every $interval. Time keeps running after disconnect. VPN protection stops when time runs out.';
       }
       final standard = window.standardMinutes;
       if (standard != null && standard != window.minutes) {
         final recurring = duration(freeDuration(standard));
         return polish
-            ? 'Pierwszy okres: $amount, potem $recurring co $interval. Czas biegnie także po rozłączeniu.'
-            : 'First $amount free, then $recurring every $interval. Time keeps running after disconnect.';
+            ? 'Pierwszy okres: $amount, potem $recurring co $interval. Czas biegnie także po rozłączeniu. Po upływie czasu ochrona VPN się kończy.'
+            : 'First $amount free, then $recurring every $interval. Time keeps running after disconnect. VPN protection stops when time runs out.';
       }
       return polish
-          ? '$amount bezpłatnie co $interval. Czas biegnie także po rozłączeniu.'
-          : '$amount free every $interval. Time keeps running after disconnect.';
+          ? '$amount bezpłatnie co $interval. Czas biegnie także po rozłączeniu. Po upływie czasu ochrona VPN się kończy.'
+          : '$amount free every $interval. Time keeps running after disconnect. VPN protection stops when time runs out.';
     }
     if (left <= 0) return polish ? 'Sprawdzanie dostępu…' : 'Checking access…';
     final clock = freeClock(left);
