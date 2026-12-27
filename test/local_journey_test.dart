@@ -50,8 +50,8 @@ void main() {
           () async {
             Future<AccountPlan> plan() async =>
                 AccountPlan.fromJson(await api.request('vpn'));
-            expect((await plan()).trial, 'active');
-            expect((await plan()).trial, 'expired');
+            expect((await plan()).free, isTrue);
+            expect((await plan()).active(DateTime.now()), isFalse);
             final pending = await plan();
             expect(pending.pendingCheckout, isTrue);
             expect(pending.canSubscribe, isFalse);

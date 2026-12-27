@@ -2,6 +2,7 @@ import 'app_stats_footer.dart';
 import 'statistics_panel.dart';
 import 'diagnostics.dart';
 import 'account.dart';
+import 'journey_strings.dart';
 
 import 'dart:async';
 import 'dart:io' show HttpException, SocketException;
@@ -76,12 +77,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
   Future<void> checkExit() async {
     if (!mounted || busy || !active || stopping) return;
     final epoch = generation;
-    var evidence = await widget.verify(gateway);
-    if (!mounted || epoch != generation || snapshot == null || busy) return;
-    if (evidence == ExitEvidence.matched &&
-        !await AccountGate.verifiedExit(context, recheck: checkExit)) {
-      evidence = ExitEvidence.unavailable;
-    }
+    final evidence = await widget.verify(gateway);
     if (!mounted || epoch != generation || snapshot == null || busy) return;
     _update(
       () => snapshot = DirectorySnapshot(
@@ -634,21 +630,6 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
           'Could not reach the node directory. Check your network and refresh.';
     }
     if (!mounted || epoch != generation) return;
-    if (active &&
-        state == 'connected' &&
-        next?.clientIp == gateway &&
-        foreground) {
-      if (!await AccountGate.verifiedExit(context, recheck: checkExit) &&
-          next != null) {
-        next = DirectorySnapshot(
-          '',
-          next.nodes,
-          profileUnavailable: next.profileUnavailable,
-          pending: next.pending,
-        );
-      }
-      if (!mounted || epoch != generation) return;
-    }
     if (next != null) {
       warmup.observe(next, () {
         if (mounted && foreground && generation == epoch) {
@@ -828,6 +809,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         ? quickConnect
                         : null,
                   ),
+                  if (period != null)
+                    Text(JourneyStrings.of(context).trialDetails(period)),
                   if (context.findAncestorWidgetOfExactType<AccountGate>() ==
                       null)
                     Align(

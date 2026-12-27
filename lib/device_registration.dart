@@ -49,7 +49,6 @@ Future<String> registerInstallation({
   }
   final result = await request('vpn/device/finish', {
     'device': device,
-    if (begin['deferSetup'] == true) 'deferSetup': true,
     'proof': signed!['proof'],
     'challenge': challenge,
     'binding': binding,
@@ -69,23 +68,8 @@ class DeviceProfile {
     : recoveryReady = data['recoveryReady'] == true,
       platform = data['platform'] as String,
       assurance = data['assurance'] as String,
-      registered = DateTime.parse(data['registeredAt'] as String),
-      hours = data['hours'] as int?,
-      attempts = data['attempts'] as int?,
-      setupUntil = DateTime.tryParse(data['setupUntil'] ?? ''),
-      startedAt = DateTime.tryParse(data['startedAt'] ?? ''),
-      trialUntil = DateTime.tryParse(data['trialUntil'] ?? '');
+      registered = DateTime.parse(data['registeredAt'] as String);
   final bool recoveryReady;
   final String platform, assurance;
   final DateTime registered;
-  final DateTime? setupUntil, startedAt, trialUntil;
-  final int? hours, attempts;
-  String timeLeft(DateTime now) {
-    if (hours == null) return 'No device trial';
-    if (trialUntil == null) return 'Trial has not started';
-    final left = trialUntil!.difference(now);
-    if (left <= Duration.zero) return 'Trial ended';
-    if (left.inMinutes < 1) return 'Less than a minute left';
-    return '${left.inHours}h ${left.inMinutes % 60}m left';
-  }
 }

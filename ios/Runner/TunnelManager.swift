@@ -22,6 +22,9 @@ final class TunnelManager {
 
   static let providerID = "io.fortisnet.vpn.PacketTunnel"
   // Set by Connect and cleared by Disconnect. On demand follows it.
+  // A free session never stores a restart wish. This marker alone cannot
+  // start a tunnel. It lets a live paid upgrade restore the user's choice.
+  private static let temporaryKey = "temporaryConnection"
   private static let wantedKey = "protectionWanted"
   private static let reconnectKey = "automaticReconnect"
   private static let legacyKey = "reconnectAfterRestart"
@@ -256,7 +259,7 @@ final class TunnelManager {
       result(UserDefaults.standard.bool(forKey: "reconnectAfterRestart"))
       return
     }
-    guard ["protection", "renewAccount", "setReconnect", "switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
+    guard ["prepareVpn", "coverageExtended", "protection", "renewAccount", "setReconnect", "switch", "status", "enroll", "recoverAccount", "request", "install", "connect", "disconnect", "forget", "revocationID"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -299,13 +302,62 @@ final class TunnelManager {
       guard error == nil, own.count <= 1 else { finish("unknown"); return }
       let existing = own.first
       let status = existing?.connection.status ?? .invalid
-      if call.method == "status", let existing { self.reconcile(existing) }
+      if call.method == "prepareVpn" {
+        // Saving the first disabled configuration asks for system consent.
+        // It has no profile or on-demand rule and cannot start a tunnel.
+        if existing != nil { finish("ok"); return }
+        let manager = NETunnelProviderManager()
+        let config = NETunnelProviderProtocol()
+        config.providerBundleIdentifier = Self.providerID
+        config.serverAddress = "FortisNet VPN"
+        config.includeAllNetworks = true
+        manager.protocolConfiguration = config
+        manager.localizedDescription = "FortisNet VPN"
+        manager.isEnabled = false
+        manager.saveToPreferences { finish($0 == nil ? "ok" : "denied") }
+        return
+      }
+      if call.method == "coverageExtended" {
+        guard let session = existing?.connection as? NETunnelProviderSession,
+              status == .connected || status == .reasserting else { finish("idle"); return }
+        do { try session.sendProviderMessage(Data([5]), responseHandler: nil); finish("ok") }
+        catch { finish("busy") }
+        return
+      }
+      if call.method == "status", let existing {
+        self.reconcile(existing)
+        let defaults = UserDefaults.standard
+        if status == .disconnected { defaults.removeObject(forKey: Self.temporaryKey) }
+        // The extension cannot edit on-demand rules. Reconcile on the
+        // existing status poll, only after payment installed a usable JWT.
+        if status == .connected, defaults.bool(forKey: Self.temporaryKey),
+           let saved = Self.snapshot(existing), saved.profile.hasPrefix("direct-"),
+           let product = try? Identity.product(), product.freeUntil == nil,
+           product.expires > Int64(Date().timeIntervalSince1970),
+           let quiet = ManagerIntent.make(provider: Self.providerID, gateway: saved.gateway,
+              profile: saved.profile, wanted: true, reconnect: false, state: .valid),
+           quiet.matches(saved) {
+          let restored = {
+            defaults.removeObject(forKey: Self.temporaryKey)
+            defaults.set(true, forKey: Self.wantedKey)
+          }
+          if Self.reconnect {
+            Self.setOnDemand(true, existing)
+            existing.saveToPreferences { error in
+              if error == nil { restored() }
+              finish("connected")
+            }
+            return
+          }
+          restored()
+        }
+      }
       if call.method == "protection" {
         // Configuration state first: removed, disabled and altered differ here.
         let saved = existing.flatMap(Self.snapshot)
         let intent = saved.flatMap {
           ManagerIntent.make(provider: Self.providerID, gateway: $0.gateway, profile: $0.profile,
-                             wanted: true, reconnect: Self.reconnect, state: .valid)
+                             wanted: true, reconnect: Self.reconnect && !Self.temporary($0.profile), state: .valid)
         }
         let state = ConfigurationState.of(wanted: Self.wanted, exists: existing != nil,
                                           enabled: existing?.isEnabled == true,
@@ -387,8 +439,9 @@ final class TunnelManager {
           if change.clearLegacy { defaults.set(false, forKey: Self.legacyKey) }
           finish("ok")
         }
-        guard let manager = existing, manager.isOnDemandEnabled != change.onDemand else { record(); return }
-        Self.setOnDemand(change.onDemand, manager)
+        let demand = change.onDemand && !(existing.flatMap(Self.snapshot).map { Self.temporary($0.profile) } ?? false)
+        guard let manager = existing, manager.isOnDemandEnabled != demand else { record(); return }
+        Self.setOnDemand(demand, manager)
         manager.saveToPreferences { error in
           guard error == nil else { finish("denied"); return }
           record()
@@ -396,6 +449,7 @@ final class TunnelManager {
         return
       }
       if call.method == "disconnect" {
+        UserDefaults.standard.removeObject(forKey: Self.temporaryKey)
         UserDefaults.standard.set(false, forKey: Self.wantedKey)
         // On demand goes first. Otherwise the system restarts the tunnel at once.
         if let manager = existing, manager.isOnDemandEnabled {
@@ -513,10 +567,17 @@ final class TunnelManager {
     return (arguments as? [String: String])?["gateway"] == gateway
   }
 
+  private static func temporary(_ id: String) -> Bool {
+    id.hasPrefix("direct-") && (try? Identity.product()?.freeUntil) != nil
+  }
+
   private func connect(_ manager: NETunnelProviderManager, _ profile: Profile, _ id: String,
                        _ finish: @escaping (String) -> Void) {
+    // Do not arm a system restart after a temporary free grant expires.
+    // Leave the user's persisted preference intact for the next paid start.
+    let temporary = Self.temporary(id)
     guard let intent = ManagerIntent.make(provider: Self.providerID, gateway: profile.gateway, profile: id,
-                                          wanted: true, reconnect: Self.reconnect, state: .valid) else {
+                                          wanted: true, reconnect: Self.reconnect && !temporary, state: .valid) else {
       finish("invalid"); return
     }
     Self.apply(intent, to: manager)
@@ -524,7 +585,8 @@ final class TunnelManager {
       guard error == nil else { finish("denied"); return }
       manager.loadFromPreferences { error in
         guard error == nil, intent.matches(Self.snapshot(manager)) else { finish("unknown"); return }
-        UserDefaults.standard.set(true, forKey: Self.wantedKey)
+        UserDefaults.standard.set(temporary, forKey: Self.temporaryKey)
+        UserDefaults.standard.set(!temporary, forKey: Self.wantedKey)
         // With on demand saved the system may already have started the tunnel.
         if [.connecting, .connected, .reasserting].contains(manager.connection.status) {
           finish("connecting")

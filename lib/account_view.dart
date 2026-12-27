@@ -26,8 +26,12 @@ class _ProtectionLabel extends StatelessWidget {
             child: Text(
               switch (status) {
                 _Protection.verified => strings.protectedStatus,
-                _Protection.disconnected => strings.localize('VPN disconnected'),
-                _Protection.unverified => strings.localize('Checking protection…'),
+                _Protection.disconnected => strings.localize(
+                  'VPN disconnected',
+                ),
+                _Protection.unverified => strings.localize(
+                  'Checking protection…',
+                ),
               },
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -136,7 +140,10 @@ extension _View on _AccountGateState {
                 CopyableValue(
                   failed == website ? website.toString() : _helpEmail,
                   label: failed == website ? 'website link' : 'email address',
-                  style: const TextStyle(color: Palette.secondary, fontSize: 13),
+                  style: const TextStyle(
+                    color: Palette.secondary,
+                    fontSize: 13,
+                  ),
                 ),
               ],
             ),
@@ -157,7 +164,9 @@ extension _View on _AccountGateState {
       (api.session == null
           ? null
           : stale
-          ? (_held ? 'Account updates after you connect' : 'Account sync failed')
+          ? (_held
+                ? 'Account updates after you connect'
+                : 'Account sync failed')
           : renewalNotice ?? reminder);
 
   ClientDetails? get clientDetails {
@@ -227,13 +236,7 @@ extension _View on _AccountGateState {
                         child: ValueListenableBuilder<_Protection>(
                           valueListenable: protection,
                           builder: (context, status, _) {
-                            final restricted = verificationDelayed ||
-                                plan?.trial == 'setup' || plan?.setupRestricted == true;
-                            return _ProtectionLabel(
-                              restricted && status == _Protection.verified
-                                  ? _Protection.unverified
-                                  : status,
-                            );
+                            return _ProtectionLabel(status);
                           },
                         ),
                       ),
@@ -288,7 +291,8 @@ extension _View on _AccountGateState {
                                 Flexible(
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text('Help Desk'),
                                       Text(
@@ -330,17 +334,15 @@ extension _View on _AccountGateState {
             ),
             if (api.session == null &&
                 !welcomeDismissed &&
-                (offer != null || devicePeriod != null) &&
+                devicePeriod != null &&
                 !busy)
               Row(
                 children: [
                   Expanded(
                     child: TextButton(
                       onPressed: openAccount,
-                      child: Text(
-                        devicePeriod != null
-                            ? 'Already subscribed? Sign in or recover access'
-                            : 'New accounts · $offer free without a card',
+                      child: const Text(
+                        'Already subscribed? Sign in or recover access',
                       ),
                     ),
                   ),
@@ -348,7 +350,6 @@ extension _View on _AccountGateState {
                     tooltip: 'Dismiss welcome',
                     onPressed: () => run(() async {
                       welcomeDismissed = true;
-                      offer = null;
                       await _AccountGateState.storage.write(
                         key: _AccountGateState.welcomeKey,
                         value: 'done',
@@ -366,28 +367,20 @@ extension _View on _AccountGateState {
                   style: TextStyle(fontSize: 12),
                 ),
               ),
-            if (verificationDelayed)
-              Semantics(
-                liveRegion: true,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        trialConfirmed || plan?.trial == 'active'
-                            ? 'Your trial clock is running. Waiting for gateway activation. The setup tunnel blocks internet traffic. Reconnect if disconnected.'
-                            : 'Waiting for trial confirmation. The setup tunnel blocks internet traffic. Reconnect if disconnected.',
-                      ),
-                      TextButton(
-                        onPressed: busy || confirming
-                            ? null
-                            : () => run(retryTrial),
-                        child: const Text('Retry activation'),
-                      ),
-                    ],
-                  ),
-                ),
+            if (plan?.window != null && api.session != null)
+              FreeTimer(
+                plan: plan!,
+                visible: foreground,
+                refresh: sync,
+                plans:
+                    purchasesEnabled &&
+                        plan!.canSubscribe &&
+                        (canOfferStore(plan!) ||
+                            (direct &&
+                                plan!.webCheckout &&
+                                (!guest || plan!.supports('guestCheckout'))))
+                    ? () => openAccount()
+                    : null,
               ),
             if (refreshDirectory == null && accountNotice != null)
               TextButton(
@@ -404,7 +397,9 @@ extension _View on _AccountGateState {
                 child: _Privacy(
                   preparation: _afterRead != null
                       ? (ip: _waitingIP)
-                      : preparing ? (ip: preferred) : null,
+                      : preparing
+                      ? (ip: preferred)
+                      : null,
                   primary: primaryAction,
                   notice: refreshDirectory == null ? null : accountNotice,
                   activationVersion: activationVersion,
@@ -610,7 +605,7 @@ extension _View on _AccountGateState {
                       Semantics(
                         liveRegion: true,
                         child: Text(
-                          message,
+                          JourneyStrings.of(context).localize(message),
                           style: const TextStyle(color: Palette.muted),
                         ),
                       ),
@@ -882,11 +877,9 @@ extension _View on _AccountGateState {
       const SizedBox(height: 8),
       Text(
         devicePeriod != null
-            ? 'No sign-in needed. Eligible devices get $devicePeriod free after the first verified connection. Setup time does not count. No card or automatic renewal.'
+            ? 'No sign-in needed. Eligible new devices get $devicePeriod free. Time runs from the accepted request, even after disconnecting. No card or automatic renewal.'
             : deviceSetupAvailable
             ? 'Set up this device to view plans or recover an existing purchase. No personal account required.'
-            : offer != null
-            ? 'Free VPN for $offer from account creation. No card required. No automatic charge.'
             : 'Create your account or sign in to use your existing plan.',
       ),
       const SizedBox(height: 12),
@@ -897,9 +890,7 @@ extension _View on _AccountGateState {
     if (pair == null) ...[
       if (deviceSetupAvailable)
         button(
-          requested && devicePeriod != null
-              ? 'Start setup and connect'
-              : 'Set up this device',
+          requested && devicePeriod != null ? 'Connect' : 'Set up this device',
           startDevice,
         ),
       if (direct && purchasesEnabled)
@@ -1277,33 +1268,10 @@ extension _View on _AccountGateState {
       const Text('Automatic renewal is off.'),
     if (data.access['graceUntil'] case final String until)
       Text('Grace period ends ${date(context, DateTime.parse(until))}.'),
-    if (data.eligible && !active && !stale && guest)
-      button(
-        'Retry connection setup',
-        directProduct ? () => activateDevice(trial: true) : startDevice,
-      ),
-    if (directProduct &&
-        data.accountTrialHours != null &&
-        !active &&
-        !stale) ...[
-      Text(
-        'Your approved account can start a ${data.accountTrialHours}-hour trial after the first verified connection. No payment or automatic renewal.',
-      ),
-      button('Set up free access', () => activateDevice(trial: true)),
-    ] else if (data.eligible && !active && !stale && !guest) ...[
-      const Text(
-        'Try all locations on up to three devices. Allow VPN access when asked. Continue your previous setup.',
-      ),
-      button(
-        requested ? 'Finish setup and connect' : 'Finish free setup',
-        () => activateDevice(trial: true),
-      ),
-      const Text('No payment required. No automatic renewal.'),
-    ],
     if (active) ...[
       const SizedBox(height: 12),
-      if (!guest && data.trial == 'active' && data.billingLabel == null)
-        const Text('Your devices share one free trial. No automatic charge.'),
+      if (!guest && data.free && data.billingLabel == null)
+        const Text('Your devices share one free timer. No automatic charge.'),
       if (!stale && !data.local)
         button(
           requested ? 'Activate and connect' : 'Activate this device',
@@ -1366,11 +1334,8 @@ extension _View on _AccountGateState {
     DeviceProfile profile, {
     bool registrationOnly = false,
   }) {
-    final now = data.estimatedNow(DateTime.now());
     String timestamp(DateTime? t) => t == null ? 'Pending' : date(context, t);
     final identity = data.devices.where((d) => d.local).firstOrNull;
-    final started = profile.startedAt;
-    final until = profile.trialUntil;
     Widget row(String label, String value) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -1426,68 +1391,30 @@ extension _View on _AccountGateState {
     return [
       Text('This device', style: Theme.of(context).textTheme.titleLarge),
       panel([
-        if (profile.hours != null) ...[
-          Text(
-            '${profile.hours} hours free · ${profile.timeLeft(now)}',
-            style: const TextStyle(
-              color: Palette.accent,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 10),
-          if (started != null && until != null && until.isAfter(started))
-            LinearProgressIndicator(
-              value:
-                  (now.difference(started).inSeconds /
-                          until.difference(started).inSeconds)
-                      .clamp(0.0, 1.0),
-            ),
-          const SizedBox(height: 8),
-          if (data.trial == 'exhausted')
-            const Text(
-              'Setup is paused. Your trial has not started. Check the retry time above or contact support.',
-            )
-          else if (data.eligible)
-            const Text(
-              'Start setup to get 15 minutes to connect. Your free time has not started.',
-            )
-          else if (until != null && !until.isAfter(now))
-            const Text(
-              'Your free trial ended. You were not charged for the trial. Check your plan for any paid access.',
-            )
-          else
+        if (data.window case final window?) ...[
+          // The dashboard owns the live timer. Absolute dates stay
+          // accurate even if this drawer remains open for a long time.
+          if (window.state == 'ready')
             Text(
-              started == null
-                  ? 'Allow VPN setup, then connect. The timer starts when FortisNet verifies the VPN exit. A failed connection does not start the trial.'
-                  : 'The trial runs continuously, including while disconnected. It ends without a charge.',
+              JourneyStrings.of(context).windowText(
+                window,
+                window.rewardUntil
+                        ?.difference(data.estimatedNow(DateTime.now()))
+                        .inSeconds ??
+                    0,
+              ),
             ),
-        ] else
-          const Text(
-            'No free trial is available for this installation. Check available plans, restore a purchase or link a subscription.',
-          ),
-        details('Trial timeline', Icons.schedule_outlined, [
-          row('Device registered', timestamp(profile.registered)),
-          if (profile.attempts != null)
-            row(
-              'Setup windows used',
-              '${profile.attempts} of 3 · 15 minutes each',
+          if (window.state == 'active')
+            Text(
+              JourneyStrings.of(context).polish
+                  ? 'Czas biegnie także po rozłączeniu.'
+                  : 'Time continues to run while disconnected.',
             ),
-          if (started == null &&
-              profile.setupUntil != null &&
-              data.trial == 'setup')
-            row('Setup deadline', timestamp(profile.setupUntil)),
-          if (profile.hours != null) ...[
-            row('First verified connection', timestamp(started)),
-            row('Free access ends', timestamp(until)),
-          ],
-          const Text(
-            'Times use your device time zone. Pull down for the latest status. A paid plan can extend access beyond your trial.',
-          ),
-          if (data.trial == 'setup')
-            const Text(
-              'Only setup services are reachable until verification. The gateway signs a one-time challenge. FortisNet checks the signature, device permission and exit IP. Keep the app open until the first connection is verified. If no start time appears, pull down to refresh, then reconnect before the setup deadline. Changing servers never restarts the clock.',
-            ),
-        ]),
+          if (window.endsAt != null)
+            row('Free access until', timestamp(window.endsAt)),
+          if (window.nextAt != null)
+            row('Next opportunity', timestamp(window.nextAt)),
+        ],
         details('Purchases and recovery', Icons.shield_outlined, [
           if (profile.recoveryReady)
             button('Approve account recovery', showRecoveryApproval),
@@ -1501,7 +1428,7 @@ extension _View on _AccountGateState {
         ]),
         const SizedBox(height: 10),
         const Text(
-          'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Accounts with a trial history keep their original deadline. You can also create an account for recovery and sharing across up to three approved devices.',
+          'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Linking preserves the later wait for free time. You can also create an account for recovery and sharing across up to three approved devices.',
         ),
         if (pair == null &&
             !data.storeCoverage &&
@@ -1656,16 +1583,12 @@ extension _View on _AccountGateState {
     };
     return panel([
       Text(
-        guest && data.trial == 'setup'
-            ? 'Ready for your first connection'
-            : active
+        active
             ? (london
                   ? 'London test · 138.68.172.190'
                   : 'FortisNet VPN · Active')
             : data.eligible
-            ? 'Continue your free setup'
-            : data.trial == 'expired'
-            ? 'Your free VPN access has ended'
+            ? 'Free VPN access ready'
             : 'No active VPN access',
         style: TextStyle(
           color: active ? Palette.accent : Palette.muted,
@@ -1684,9 +1607,7 @@ extension _View on _AccountGateState {
         ),
       if (active)
         Text(
-          data.trial == 'setup'
-              ? 'Finish setup by ${date(context, data.expires!)}'
-              : '${data.trial == 'active' ? 'Free VPN until' : 'Access until'} ${date(context, data.expires!)}',
+          '${data.free ? 'Free VPN until' : 'Access until'} ${date(context, data.expires!)}',
         ),
       if ((active || data.paymentIssue) &&
           reminder != null &&

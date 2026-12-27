@@ -150,6 +150,23 @@ struct Installed: Codable {
   var configurationID: String { originalID ?? signed.id }
 }
 
+// Unlike DispatchTime uptime, this clock includes the time spent asleep.
+// The UTC end identifies a window even if its short JWT is renewed.
+struct FreeEnd {
+  let window: Int64
+  let due: Double
+
+  static var now: Double {
+    var scale = mach_timebase_info_data_t()
+    mach_timebase_info(&scale)
+    return Double(mach_continuous_time()) * Double(scale.numer) / Double(scale.denom) / 1e9
+  }
+
+  func expired(at instant: Double, current: Int64?) -> Bool {
+    instant >= due && current == window
+  }
+}
+
 struct ProductProfile: Codable {
   let id: String
   let expires: Int64
@@ -158,6 +175,19 @@ struct ProductProfile: Codable {
   let client: Data
   let ca: Data
   let servers: [String:Data]
+  var freeUntil: Int64? = nil
+  var freeRemainingMs: Int64? = nil
+  var installedAt: Double? = nil
+
+  var freeEnd: FreeEnd? {
+    guard let window = freeUntil else { return nil }
+    let now = FreeEnd.now
+    if let installedAt, installedAt <= now, let freeRemainingMs {
+      return FreeEnd(window: window, due: installedAt + Double(freeRemainingMs) / 1000)
+    }
+    // Reboot or an older cached credential without a continuous anchor.
+    return FreeEnd(window: window, due: now + max(0, Double(window) - Date().timeIntervalSince1970))
+  }
 
   func profile(_ device: Data, now: Int64) throws -> Profile {
     guard expires > now, expires <= now + 3605, (29...31).contains(slot),
@@ -232,7 +262,14 @@ enum Identity {
   static func installProduct(_ item: ProductProfile) throws {
     guard SecItemCopyMatching(record("current") as CFDictionary, nil) == errSecItemNotFound else { throw WireError.busy }
     _ = try item.profile(point(key()), now: Int64(Date().timeIntervalSince1970))
-    try save(item, as: "product")
+    var anchored = item
+    if let until = item.freeUntil {
+      guard until >= item.expires, (0...86_400_000).contains(item.freeRemainingMs ?? 0) else {
+        throw WireError.profile
+      }
+      anchored.installedAt = FreeEnd.now
+    }
+    try save(anchored, as: "product")
   }
 
   static func productTicket(_ key: SecKey, _ peer: Profile) throws -> String {
@@ -245,6 +282,7 @@ enum Identity {
   static func renewProducts(_ connectivity: RenewalConnectivity) async {
     struct Renewal: Decodable {
       let id, jwt, profile: String
+      let freeUntil, freeRemainingMs: Int64?
       let expires: Int64
       let client: Data
     }
@@ -270,7 +308,8 @@ enum Identity {
         let proof = try JSONDecoder().decode(Reply.self,from:data).product
         guard proof.profile == "local-v1", old.slot == 29 else { return }
         let next = ProductProfile(id: proof.id, expires: proof.expires, jwt: proof.jwt,
-          slot: old.slot, client: proof.client, ca: old.ca, servers: old.servers)
+          slot: old.slot, client: proof.client, ca: old.ca, servers: old.servers, freeUntil: proof.freeUntil,
+          freeRemainingMs: proof.freeRemainingMs)
         try Task.checkCancellation()
         guard try product()?.id == old.id else { continue }
         guard next.slot == old.slot, next.servers == old.servers,

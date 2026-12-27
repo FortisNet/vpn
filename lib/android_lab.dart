@@ -468,27 +468,12 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   Future<void> check(int current) async {
     if (managed) {
       final peer = gatewayIP;
-      var evidence = await verifyExit(peer);
+      final evidence = await verifyExit(peer);
       if (mounted &&
           current == generation &&
           peer == gatewayIP &&
           foreground &&
           !switching) {
-        if (evidence == ExitEvidence.matched &&
-            !await AccountGate.verifiedExit(context, recheck: () async {
-              if (mounted && foreground && state == RouteState.active && !switching) {
-                await check(++generation);
-              }
-            })) {
-          evidence = ExitEvidence.unavailable;
-        }
-        if (!mounted ||
-            current != generation ||
-            peer != gatewayIP ||
-            !foreground ||
-            switching) {
-          return;
-        }
         unawaited(readProtection());
         setState(() {
           proofAge

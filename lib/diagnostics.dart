@@ -129,8 +129,6 @@ class Diagnostics extends ChangeNotifier {
           'vpn/device/recovery-approval',
           'vpn/device/remove',
           'vpn/checkout',
-          'vpn/trial/challenge',
-          'vpn/trial/confirm',
           'auth/logout',
           'auth/delegate/request',
           'vpn/vouchers/claim',

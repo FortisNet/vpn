@@ -157,32 +157,11 @@ void main() {
     expect(plan(1, local: false).invalidatesProduct(plan(1), now), isTrue);
   });
 
-  test('signup duration comes from the current server offer', () {
-    String? label(int hours) =>
-        signupPeriod({'startsAt': 'account_creation', 'freeHours': hours});
-    expect(label(72), '3 days');
-    expect(label(1), '1 hour');
-    expect(label(37), '37 hours');
-    expect(label(24), '1 day');
-    expect(label(0), isNull);
-    expect(label(8761), isNull);
-    expect(signupPeriod({'freeDays': 7}), isNull);
-    expect(
-      signupPeriod({
-        'deviceFirst': true,
-        'startsAt': 'verified_exit',
-        'freeHours': 72,
-      }),
-      '3 days',
-    );
-    expect(
-      signupPeriod({
-        'deviceFirst': false,
-        'startsAt': 'verified_exit',
-        'freeHours': 72,
-      }),
-      isNull,
-    );
+  test('introduction comes from the current device offer',(){
+    expect(signupPeriod({'deviceFirst':true,'free':{'firstMinutes':60}}),'1 hour');
+    expect(signupPeriod({'deviceFirst':true,'free':{'firstMinutes':90}}),'90 min');
+    expect(signupPeriod({'deviceFirst':true,'free':{'firstMinutes':0}}),isNull);
+    expect(signupPeriod({'free':{'firstMinutes':60}}),isNull);
   });
   testWidgets(
     'account slides from right, resizes with the window and leaves globe mounted',
@@ -251,7 +230,7 @@ void main() {
   test('signup trial uses one server deadline and shows the final day', () {
     final now = DateTime.utc(2030);
     final plan = AccountPlan.fromJson({
-      'trial': 'active',
+      'sources':['trial'],
       'expires': now.add(const Duration(hours: 72)).toIso8601String(),
       'devices': [],
     });

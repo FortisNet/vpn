@@ -2,7 +2,7 @@
 
 [Local qualification and release gates](customer-journey-qualification.md)
 
-Browse servers without signing in. If **Try 3 days free** appears, choose it to register this installation. Your 72 hours start when FortisNet confirms the first working VPN exit. Device-first mode reserves the free offer for this path. Creating a web account does not issue another trial. No card is required and the trial does not renew automatically.
+Browse without signing in. A new verified installation can qualify for an introductory hour. After that, the default is 15 minutes every three hours. The app shows the actual offer before you connect. No card is required.
 
 ## Choose your next step
 
@@ -23,39 +23,52 @@ The diagrams describe supported configurations. Features depend on the build, th
 
 ## First connection without a personal account
 
-During setup the gateway permits only the account and catalogue connections needed to verify the exit. It blocks general forwarding until the issuer signs a separate activation for that grant. If confirmation succeeds but activation is delayed, the displayed trial clock can already be running. Choose **Retry activation** to reload the plan and check the connected gateway again. Reconnect if the tunnel is down. The Logs drawer measures an explicit free-start tap through verified gateway approval with a local monotonic timer. It includes time spent in permission prompts. A process exit can leave an unfinished sample.
+Your device has a private key. The service verifies that installation and creates a guest account. Only a deliberate Connect can spend a new window.
 
-On Android, **Protected** describes a verified active exit. Android can still stop the service. The system may restart an interrupted managed product connection. To block traffic during a gap, enable **Always-on VPN** and **Block connections without VPN** in Android settings. Blocking also applies after manual disconnect. A restart is never guaranteed.
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Open the app and browse locations] --> B[Choose free start or set up this device]
-    B --> C[Register the device key and check eligibility]
-    C --> D{Free setup granted?}
-    D -->|No| E[Use existing coverage or view plans]
-    D -->|Yes| F[Allow VPN setup and establish a restricted tunnel]
-    F --> G{Exit and gateway receipt verified?}
-    G -->|No| H[Check connectivity and retry within setup limits]
-    H --> F
-    G -->|Yes| I[Record the trial start and deadline once]
-    I --> J{Gateway accepts activation?}
-    J -->|Waiting| K[Trial clock running, general traffic blocked]
-    K -->|Retry activation| J
-    J -->|Yes| L[Verify forwarding before showing Protected]
-    L --> M[Use the trial until its deadline]
-    M -->|No purchase| N[Free access ends without charge]
-    M -->|Subscribe| O[Choose a plan in My VPN]
-    N --> O
-```
+    A[Tap Connect] --> B{Permission and device checks OK?}
+    B -->|No| C[Stop before spending new time]
+    B -->|Yes| D{Reusable credential?}
+    D -->|Yes| G[Authenticate to gateway]
+    D -->|No| E[Get challenge and sign with device key]
+    E --> F{Paid access or time remaining?}
+    F -->|Yes| H[Issue ordinary credential]
+    F -->|No| I{Eligible, explicit free request and capacity?}
+    I -->|Yes| J[Reserve one window and credential]
+    I -->|No| K[Show wait, busy or account options]
+    J --> H
+    H --> G
+    G --> L[Verify exit and show actual protection]
+    L --> M{Free window ended?}
+    M -->|Early failure| N[Keep route and block traffic]
+    N -->|Wake or deadline| M
+    M -->|Yes| O{Paid credential installed?}
+    O -->|Yes| P[Continue with paid access]
+    O -->|No, same free window| Q[Disconnect and release route]
+~~~
 
-If the service offers registration without a free trial, **Set up this device** still creates a guest profile. It does not open a setup tunnel or start a clock. A failed registration is different from an ineligible trial. Retry registration before attempting payment.
+| You see | What to do |
+|---|---|
+| First hour available | Allow the VPN prompt. Denial leaves the window unused. |
+| Preparing | Wait for the service to issue your credential. If signing fails for ten seconds, tap again. An issued credential keeps the original clock even if the reply was lost. |
+| Free time left | Check the tunnel indicator separately. The timer runs while disconnected. |
+| Two minutes left | Finish your work or view available plans. An approved payment prompts another renewal attempt. Reconnect if the old credential already expired. |
+| Next free time | Wait for the countdown and tap again. The app cannot open another period by itself. |
+| Free access busy | Retry later. No minutes were consumed by the refused request. |
+| Device limit | Release the other device or wait for its reservation to end. Switching uses only the time left. |
 
-1. Select **Start setup and connect** and allow the system VPN prompt. Keep the app open. New direct clients reserve eligibility at registration. The first signed connection request opens a 15-minute window. The server counts a window when it returns a signed credential. After three windows, an eligible device can retry after each 24-hour cooldown. A credential issued before a gateway failure still counts. An unsuccessful connection consumes setup time only. Retry from **⚙ → My Account** if the window expires.
-2. Open **⚙ → My VPN → Subscriptions → Trial timeline**. Check the registration date, windows used, first verified connection and deadline in your local time zone. The server decides the deadline. For example, a Monday 09:00 UTC start ends Thursday 09:00 UTC even if you disconnect overnight. Refresh after an interrupted confirmation.
-3. Expand **Registration details** for the platform, verification method and support identifiers. Keep those IDs private. FortisNet records a pseudonymous VPN profile. Your private signing key stays on the device.
-4. Under **Purchases and recovery**, review how to keep access. For an eligible guest, choose a plan directly in **My VPN**. After payment, use **Link account for recovery and sharing** whenever you are ready. Tester builds disable purchases and restores. Restore checks ownership. Direct guest checkout and limited sharing use the original device key. See [guest sharing](../README.md#use-another-device-without-signing-up).
-5. Before replacing your phone or reinstalling, choose **Link or create FortisNet account** or the recovery and sharing button after purchase. Compare the codes, approve the passkey request in your browser and confirm the destination in the app. Your registered device follows you. Check which deadline applies in the confirmation dialog. An account with trial history keeps its own deadline, including an expired one. Trials never stack. A new account created through linking keeps the original deadline.
-6. **Delete device profile** requires confirmation and a device signature. It removes access and history from the service. Local keys and a server-side trial claim hash remain. Cancel any recurring subscription separately in the store. Losing the device before linking may prevent recovery.
+**A morning example.** Your first request is accepted at 10:00. You leave at 10:10 and return at 10:50. You still have ten minutes. At 10:59:55 reconnecting gives you at most five seconds. At 11:00 the VPN switches off even if the app is closed. A sleeping phone checks again when it wakes. The phone’s own blocking settings may still prevent internet access. The next opportunity is 13:00. If you wait until 14:20, access lasts until 14:35 and you can start again at 17:20. Missed periods do not accumulate.
+
+If authentication fails at 10:55, the VPN still blocks traffic until you disconnect or the window ends. A paid credential installed by 11:00 cancels the free stop. Starting checkout alone does nothing.
+
+**A reinstall example.** A known key can recover its saved wait. A new key with a used or missing freshness signal waits one interval before ordinary access. A website account alone does not prove installation eligibility. Recover purchases before creating a new profile. Deleting a profile does not cancel a store subscription.
+
+## Temporary rewards
+
+A reward changes the minutes available on future eligible connections. The app shows the reward end in UTC. If you see 30 minutes every 3 hours until 15 March at 09:00 UTC, a start at 08:55 that morning still lasts until 09:25. The next opportunity is 11:55 under ordinary terms. If the offer expires while you wait, the app previews the terms available at your next opportunity.
+
+Your account still needs a verified device and an available place. A reward starts no connection or charge. A paid plan takes priority and the reward end stays fixed.
 
 ## Choose and pay
 
@@ -172,7 +185,7 @@ sequenceDiagram
     App-->>Web: User opens the sign-in link and compares codes
     Web->>API: Approve this key using the destination passkey
     App->>API: Request link preview
-    API-->>App: Destination ID, trial impact and challenge
+    API-->>App: Destination ID and challenge
     alt User cancels
         App->>App: Keep the guest profile and purchases
     else User confirms the intended destination
@@ -189,8 +202,8 @@ sequenceDiagram
 
 | Destination at confirmation | Result for free time |
 |---|---|
-| No trial or setup history | Keep the guest's original deadline or pending setup reservation. |
-| Prior trial, expired trial or setup reservation | Keep the destination history. The guest's remaining free time is discarded. |
+| One active window | Keep its end and the later known wait. |
+| Two active windows | Resolve the conflict before linking. No extra time is added. |
 | User cancels before transfer | The guest keeps its existing access. Check the portal for any key approval already recorded. |
 
 The paid subscription keeps its verified deadline. For example, a later store refund may still arrive with the old guest UUID. The service looks up the current owner through the purchase alias before updating coverage.
@@ -199,7 +212,7 @@ The paid subscription keeps its verified deadline. For example, a later store re
 
 1. On the phone, open **⚙ → My VPN → Subscriptions**. Choose **Link or create FortisNet account** or **Link account for recovery and sharing**.
 2. Open the link on the phone or scan the QR code on the laptop. Choose the laptop account's passkey and approve the matching code.
-3. Back on the phone, choose **Review account link**. Compare the destination ID and check the trial deadline. If all three places are occupied, review registered devices first.
+3. Back on the phone, choose **Review account link**. Compare the destination ID and review the wait rule. If all three places are occupied, review registered devices first.
 4. Choose **Link device** and verify with biometrics or the device lock. Refresh **Devices** to see both installations. The laptop stays signed in. The phone keeps its key and receives a new session.
 
 The browser approval records an authorized public key. The phone must still sign the transfer to move the guest profile and its eligible purchases. Cancelling the final dialog leaves the guest profile in place. If you approved the key in error, remove that authorization in the account portal. A web login alone cannot move a profile.
@@ -220,56 +233,17 @@ Choose **⚙ → My VPN → Subscriptions → Create recovery code**. Confirm th
 
 ## How the app verifies the exit
 
-The app checks the selected public IP and requests a unique challenge. The connected gateway signs that challenge and its active access grant inside the tunnel. The account server checks both before starting the timer. The server can reject a late receipt after switching gateways. Refresh the plan and reconnect if the start time is missing. This step is needed only during setup.
+After gateway authentication, the app checks the exit. An allowance timer can run even when this check fails. Treat the tunnel indicator as the protection status.
 
 ## Local verification
 
-Run `flutter test --no-pub test/device_first_test.dart test/guest_checkout_test.dart test/guest_direct_test.dart test/trial_receipt_test.dart` for the registration, timer and narrow-screen fixtures. The app requires the account, direct product and hybrid identity features, gateway trust configuration and a matching platform in the server offer. The test fixtures isolate requests from the public account service. An ordinary build will keep showing the existing sign-in path until the connected server enables this offer. See the [server verification guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) for provider checks and setup policy.
-
-## Personal account flow when the separate signup offer is enabled
-
-```mermaid
-flowchart TD
-    A[Install and browse servers] --> B[Select a location and press Connect]
-    B --> C{Have an account?}
-    C -->|No| E[Create a passkey account and start 72 hours if offered]
-    C -->|Yes| L1[Sign in with passkey]
-    E --> D{Account access}
-    L1 --> D
-    D -->|Trial or paid| F[Activate this device if needed]
-    D -->|Expired| P[View plans or restore a purchase]
-    F --> G[Approve VPN permission and connect]
-    G --> H{Exit verified?}
-    H -->|No| X[Retry or select another gateway]
-    X --> G
-    H -->|Yes| I[Use the VPN]
-    I -->|Trial| J[Show remaining time and plans]
-    I -->|Paid| S
-    J -->|Subscribe now or after expiry| P
-    J -->|No purchase| K[Free access ends without a charge]
-    K --> P
-    P --> L{App distribution}
-    L -->|Store| M[Apple or Google billing]
-    L -->|Direct| N[FortisNet browser checkout]
-    M --> O{Account verifies access}
-    N --> O
-    O -->|Pending| Wait[Check the existing purchase]
-    Wait --> O
-    O -->|Failed| P
-    O -->|Verified| R[Resume requested connection or keep existing tunnel]
-    R --> S{End of term}
-    S -->|Renewed| I
-    S -->|Prepaid or cancelled| P
-    S -->|Payment failed| T[Update payment method]
-    T -->|Recovered| I
-    T -->|Coverage ends| P
-```
+Run `flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture test/free_window_test.dart test/automatic_access_test.dart` to exercise time display, permission refusal, busy capacity and a successful bind with fixture credentials.
 
 ## First connection with a personal account
 
 1. Choose a country for weighted selection or expand it and choose a specific server. Use **Sign in** if you just want to manage the account.
 2. Review the disclosure, choose **Continue and sign in**, open FortisNet in the system browser and approve the code shown in your app. Return to the app. It checks approval automatically. **Finish sign-in** also checks manually.
-3. Only the separate signup offer starts a trial at account creation. Look under **My Account** for the server-provided expiry. Activate the device if prompted. Allow the operating system to add the VPN configuration when you are ready.
+3. Creating an account gives no free time. Check the authenticated plan for existing coverage. A verified eligible installation can request free time explicitly.
 4. Wait for the app to verify the selected exit. If permission is denied, retry from the same account. A failed connection, reinstall or new device cannot reset or pause the clock.
 5. Sign in on your other devices with the same account. They share the expiry. The standard plan permits three simultaneous reservations. [Manage devices and payment history](account.md).
 
@@ -285,7 +259,7 @@ The tester build and tester service disable purchases. The review build is for a
 - Open **My Account** or tap the countdown. Store builds use the platform purchase sheet and support **Restore purchases**. Check the localized price, billing period and first charge before approval.
 - For legacy web checkout without the hosted checkout capability, **Subscriptions → Buy** opens the plan picker. Eligible direct builds show **Buy 1 month**, **Buy 3 months** and **Buy 12 months** for available card plans. For a linked account, the browser highlights the selected term after ticket verification. The selection is a display hint only. The portal confirms the current offer and the server verifies the price and duration. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. After web checkout opens, the app checks access every 10 seconds while **My Account** is open in the foreground. It pauses in the background and checks immediately on return. Closing the drawer or confirming activation or scheduled coverage ends the faster checks. Normal two-minute foreground refreshes continue. When access updates, the app reloads visible payment history or fetches it next time you open Payments. Open **My Account** or pull down at the top of any account tab to check immediately.
 - Closing the drawer during a pending sign-in preserves the selected gateway while approval is pending. Cancel sign-in to stop that request. Closing during checkout or signing out cancels the pending connection. A new connection request is valid for up to ten minutes in memory. After a restart or a longer checkout, press **Connect** again. A purchase made through My Account alone never requests a tunnel.
-- A card subscription can be scheduled to follow a trial or voucher with more than 49 hours left. With less time remaining, checkout can charge immediately. Check the first billing date before paying. Store terms and the checkout confirmation govern when billing starts. Verified prepaid USDC and voucher terms can extend the trial. A voucher does not cancel a recurring plan.
+- A card subscription can be scheduled after eligible historical trials or vouchers. A recurring free window never postpones the charge.
 - Manage or cancel with the original store or use **Manage card subscription** as a direct guest or **Manage FortisNet account** after linking. Check the access end date after cancellation. For failed renewals, update the payment method. The app displays account status while open. There are no new background marketing notifications.
 - If access has ended, a new lease requires renewed coverage. Inspect the tunnel status before browsing. A blocked tunnel can prevent payment pages from loading. Disconnecting can restore ordinary, unprotected routing depending on the OS kill-switch settings. You can also renew on another device.
 
@@ -339,7 +313,7 @@ Start with [account state](../lib/account.dart), [guest actions](../lib/guest_ac
 | Test coverage | [Journey tests](../test/subscription_journey_test.dart) | Mock enrollment, browser return, cancellation and confirmation |
 | Backend | [Account service guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) | Issue time-limited access and validate payment independently |
 
-Use the normal store build for iOS. For a separately distributed macOS build or Android APK, opt in with `--dart-define=FORTIS_DIRECT_DISTRIBUTION=true`. Never set this on a store artifact. Keep the existing issuer pin and signing configuration. The public offer comes from the account service. The default is 72 hours. Read `freeHours` from `/v1/vpn/offer` for new accounts and use the authenticated expiry for existing subscriptions. Changing the offer cannot reset a subscription. If that call fails, browsing and sign-in remain available.
+Use the normal store build for iOS. For a separately distributed macOS build or Android APK, opt in with `--dart-define=FORTIS_DIRECT_DISTRIBUTION=true`. Never set this on a store artifact. Keep the existing issuer pin and signing configuration. The public offer comes from the account service. Use the free object from the offer and authenticated plan. If the offer fails, browsing and sign-in remain available.
 
 Run `flutter analyze --no-pub`, `flutter test --no-pub` and `sh tool/test-native.sh`. The mock enrollment test uses the macOS bundle bridge or an issuer-configured build. Store sandbox purchases, a real device permission prompt and a routed connection across trial expiry require separate qualification. Follow the [connection checks](connection-flow.md#how-to-verify-a-change).
 
@@ -351,13 +325,13 @@ Keep launch gated until the following journeys pass on release builds. Record th
 |---|---|---|
 | P0 | Create an account and return to the app | Test fresh signup, sign-in on an existing account, cancelled passkey, expired pairing code and interrupted browser return. Resume only an explicit Connect request. |
 | P0 | Connect and stay protected | Check the actual public exit, IPv4, IPv6, DNS, denied permission, sleep, Wi-Fi to cellular, loss of both gateways and recovery. Verify no ordinary-route traffic while protection is required. Check clean route restoration on explicit disconnect. |
-| P0 | Use the full trial | Verify the same deadline after reinstall, on all three devices and after revoking one. Reject a fourth reservation. Cross the deadline with an active tunnel, a standby and unavailable account service. Confirm no unauthorized renewal. |
+| P0 | Use the full window | Compare server deadline, displayed zero and verified exit. Repeat on a second device after release and measure time until withdrawal. |
 | P0 | Buy and restore | Verify store sandbox, direct checkout and prepaid journeys. Include delayed confirmation, failed purchase, duplicate callback, restore on a new device, cancellation, refund, failed renewal and recovery. Show the actual first billing date before approval. |
 | P0 | Recover access safely | Exercise lost passkey recovery, stolen device removal, sign out everywhere, subscription management and account deletion. Give clear options if a blocked tunnel prevents renewal. |
 | P0 | Operate the service | Test signup abuse controls, gateway exhaustion, monitoring, key rotation and rollback. Verify privacy disclosures against actual data collection and review authentication and packet handling independently. |
 | P1 | Validate quality | Measure physical battery drain, CPU and memory under idle and traffic workloads. Test accessibility, small screens, localization and redacted support log exports. |
 
-The [account deployment guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) covers rollout and legacy trials. Keep the signup offer off until the account service and gateway path are ready.
+The [account deployment guide](https://github.com/FortisNet/account-page/blob/main/docs/vpn-trials.md) covers rollout and legacy trials. Keep new starts disabled until the service, app and gateway path are qualified together.
 
 ### Access restored after a lapse
 
@@ -373,7 +347,7 @@ a tunnel still requires a connection request.
 
 Both stores use the application ID `io.fortisnet.vpn` and the products
 `io.fortisnet.vpn.monthly`, optional `io.fortisnet.vpn.quarterly` and `io.fortisnet.vpn.yearly`. Only configured products returned by the store appear. Compare a longer term with the same currency monthly offer and round the saving to a whole percentage. Without a comparable monthly offer, show only the price and term. The free
-72-hour trial belongs to the eligible profile. It never starts a
+window belongs to the eligible account. It never starts a
 recurring store purchase. Before buying, review the first charge date
 in the store. A store subscription can overlap remaining free access.
 

@@ -13,6 +13,23 @@ void main() {
     expect(saved['ca'], 'root');
     expect(saved['servers'], pair['servers']);
   });
+  test('only recurring credentials carry the server countdown', () {
+    final free = localProfile(
+      {...proof, 'freeUntil': 120, 'freeRemainingMs': 4099},
+      pair,
+      'root',
+      null,
+    );
+    expect(free['freeUntil'], 120);
+    expect(free['freeRemainingMs'], 4099);
+    final paid = localProfile(
+      {...proof, 'freeRemainingMs': 4099},
+      pair,
+      'root',
+      null,
+    );
+    expect(paid.containsKey('freeRemainingMs'), isFalse);
+  });
   test('reject absent trust, wrong group and old profiles', () {
     expect(() => localProfile(proof, pair, '', null), throwsFormatException);
     expect(

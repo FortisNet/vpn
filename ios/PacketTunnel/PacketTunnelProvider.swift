@@ -1,6 +1,7 @@
 import Network
 import NetworkExtension
 import OSLog
+import UserNotifications
 
 // One packet socket per association. Closing an old socket discards its queued
 // packets. Swift owns the app ends and the worker owns the opposite ends.
@@ -101,6 +102,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private var session: Session?
   private var startReply: ((Error?) -> Void)?
   private var refresh: Task<Void, Never>?
+  private var renewalConnectivity = RenewalConnectivity()
   private var productTask: Task<Void,Never>?
   private var profileID: String?
   private var initialTicket: String?
@@ -141,6 +143,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
     queue.async {
       // Answered while blocked too. The app reads why protection is paused.
+      if messageData == Data([5]), self.profileID?.hasPrefix("direct-") == true {
+        // Serialize with any in-flight renewal. A duplicate event cannot
+        // race installation or create a second live worker.
+        let connectivity = self.renewalConnectivity
+        let previous = self.productTask
+        previous?.cancel()
+        self.productTask = Task {
+          await previous?.value
+          if !Task.isCancelled { await Identity.renewProducts(connectivity) }
+        }
+        completionHandler?(nil)
+        return
+      }
       if messageData == Data([4]) {
         let stop = StopCause(system: UserDefaults.standard.object(forKey: Self.stopKey) as? Int ?? 0)
         let text = "\(self.phase.rawValue) \(self.terminal?.rawValue ?? 0) \(stop)"
@@ -372,6 +387,47 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     } catch { abortSwitch() }
   }
 
+  private var freeEnd: FreeEnd?
+  private var freeTimer: DispatchWorkItem?
+
+  // A wake can occur before the deadline. Re-arm for the actual remainder
+  // because the dispatch queue's delay may have paused during sleep.
+  private func armFreeTimer(_ delay: Double) {
+    freeTimer?.cancel()
+    let epoch = generation
+    let ticket = DispatchWorkItem { [weak self] in
+      guard let self, self.generation == epoch else { return }
+      _ = self.checkFreeEnd()
+    }
+    freeTimer = ticket
+    queue.asyncAfter(deadline: .now() + max(0, delay), execute: ticket)
+  }
+
+  private func checkFreeEnd() -> Bool {
+    guard let end = freeEnd else { return false }
+    let now = FreeEnd.now
+    if now < end.due { armFreeTimer(end.due - now); return false }
+    // Keychain failure is ambiguous. Keep blocking and recheck later.
+    guard let product = try? Identity.product() else { armFreeTimer(5); return false }
+    guard end.expired(at: now, current: product.freeUntil) else {
+      freeEnd = product.freeEnd
+      if let next = freeEnd { armFreeTimer(next.due - now) }
+      return false
+    }
+    // Notifications are best effort. Never delay removing the route.
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+      guard [.authorized, .provisional].contains(settings.authorizationStatus) else { return }
+      let content = UNMutableNotificationContent()
+      content.title = "FortisNet VPN"
+      content.body = Locale.preferredLanguages.first?.hasPrefix("pl") == true
+        ? "Bezpłatny czas minął. VPN jest wyłączony." : "Free time ended. VPN is off."
+      center.add(UNNotificationRequest(identifier: "free-ended", content: content, trigger: nil))
+    }
+    terminate(WireError.stopped, planned: true)
+    return true
+  }
+
   override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
     queue.async {
       guard self.profileID == nil, let config = self.protocolConfiguration as? NETunnelProviderProtocol,
@@ -389,7 +445,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       self.terminal = nil
       self.initialTicket = Identity.startTicket(options, id, config.serverAddress)
       let connectivity = RenewalConnectivity()
-      if id.hasPrefix("direct-") { self.productTask = Task { await Identity.renewProducts(connectivity) } }
+      self.renewalConnectivity = connectivity
+      if id.hasPrefix("direct-") {
+        self.productTask = Task { await Identity.renewProducts(connectivity) }
+        if let end = try? Identity.product()?.freeEnd {
+          self.freeEnd = end
+          self.armFreeTimer(end.due - FreeEnd.now)
+        }
+      }
       self.uploaded = 0
       self.downloaded = 0
       self.peer = config.serverAddress
@@ -788,6 +851,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
   // Returns false once the tunnel has been torn down.
   private func apply(_ outcome: DropOutcome, _ failure: TunnelStartFailure) -> Bool {
+    if checkFreeEnd() { return false }
     switch outcome.routes {
     case .terminate:
       terminate(failure)
@@ -831,7 +895,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     _ = apply(outcome, cause.failure(.handshakeFailed))
   }
 
-  private func terminate(_ error: Error, stopping: Bool = false) {
+  private func terminate(_ error: Error, stopping: Bool = false, planned: Bool = false) {
+    freeTimer?.cancel()
+    freeTimer = nil
+    freeEnd = nil
     // A stop during a held failure answers the system at once.
     if let pending = held {
       held = nil
@@ -859,10 +926,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     let reply = startReply
     startReply = nil
     guard let reply else {
-      if !stopping { cancelTunnelWithError(error) }
+      if !stopping { cancelTunnelWithError(planned ? nil : error) }
       return
     }
-    guard !stopping else { reply(error); return }
+    guard !stopping && !planned else { reply(error); return }
     // Routes were never installed. With on demand enabled the system starts
     // again, so a repeated failure is answered late instead of in a loop.
     let defaults = UserDefaults.standard
@@ -891,6 +958,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
   override func wake() {
     queue.async {
+      if self.checkFreeEnd() { return }
       if let check = self.paths.wake() { self.schedule(check) }
       self.resume()
     }

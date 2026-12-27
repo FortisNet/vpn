@@ -8,7 +8,7 @@
 
 [Dashboard guide](#using-the-dashboard) · [Troubleshooting](#troubleshooting) · [Customer flow diagrams](docs/subscription-journey.md#choose-your-next-step) · [Start a free trial](#from-first-launch-to-a-paid-plan) · [Device and account IDs](#how-a-device-belongs-to-an-account) · [Subscription guide](docs/subscription-journey.md) · [Production acceptance checklist](docs/subscription-journey.md#production-acceptance-checklist)
 
-**Eligible devices can try Fortis VPN for 72 hours without a card or a personal FortisNet account.** Where purchases are enabled, you can subscribe on the device and link an account later for recovery and additional devices.
+**Eligible devices can use recurring free minutes without a card or a personal FortisNet account.** Where purchases are enabled, you can subscribe on the device and link an account later for recovery and additional devices.
 
 **A high-performance VPN built for AI agents and humans.**
 
@@ -98,39 +98,14 @@ Open the cog menu and choose **My VPN** for a device profile or **My Account** f
 
 **Does opening the app turn on the VPN?** No. You choose when to connect and approve the system VPN prompt. You can browse locations first. If you already pay, use the profile that bought the plan. Sign in with your passkey if you linked it, or use **Restore purchases** on the original guest profile.
 
-> **Development status.** This describes the implemented mobile flow when the service offers a device trial and the build allows purchases. Tester builds disable purchases. An ordinary developer build can show sign-in instead of the trial. A real phone completing the trial and a real store purchase together still need verification. See [local test results](docs/customer-journey-qualification.md).
-
-```mermaid
-flowchart TD
-    A[Open FortisNet VPN] --> B{Have a plan?}
-    B -->|Yes| C[Use or recover the original profile]
-    B -->|No| D[Set up this device]
-    D -->|Trial offered| E[Allow VPN setup and verify exit]
-    E --> F[Confirmed receipt starts 72 hours]
-    F --> G[Wait for gateway activation]
-    G --> H[Use the free trial]
-    H -->|Stop| I[Trial ends without a charge]
-    H -->|Subscribe| J[View plans in My VPN]
-    D -->|No trial| J
-    J --> K[Store, direct checkout or voucher]
-    K --> L{Coverage verified?}
-    L -->|Pending| M[Check existing payment]
-    M --> L
-    L -->|Yes| N[Paid guest access]
-    C --> O[Quick Connect and verify exit]
-    N --> O
-    N -.-> P[Optional account link]
-    N -.-> Q[Optional device sharing]
-```
-
-The trial clock keeps running if gateway activation is delayed. Choose **Retry activation**. If you need to replace a phone, [recover the original plan](docs/subscription-journey.md#recovering-a-paid-guest-subscription) before starting a new purchase.
+See the [connection walkthrough](docs/subscription-journey.md#first-connection-without-a-personal-account) for the full sequence, payment examples and recovery options.
 
 ### Your first connection
 
-1. **Tap Try 3 days free** on the main screen when offered. The app can select an available gateway automatically. You can also choose a location. The app creates a device key and registers a guest profile in the background. No email, password or personal passkey is needed at this stage.
-2. **Allow VPN setup** when your phone asks. While setup is restricted, the tunnel allows only the service traffic needed to complete verification. Registration and the system permission prompt alone do not start the clock.
-3. **Wait for Protected.** FortisNet starts the trial when it accepts the gateway’s signed confirmation. The gateway must then acknowledge activation before general traffic can flow. If activation stalls, use **Retry activation**. The clock keeps running. Reconnect first if the tunnel is down.
-4. **Check the deadline** under **⚙ → My VPN → Subscriptions → Trial timeline**. A confirmation at 10:00 UTC on Monday gives access until 10:00 UTC on Thursday. Disconnecting, switching countries or restarting the app does not pause or reset the trial. You can reconnect during those 72 hours without creating a personal account.
+1. Choose a gateway and review the offer. A verified fresh device can qualify for an introductory hour. Website signup alone grants no access.
+2. Allow VPN setup. The service checks eligibility and capacity on Connect. Once accepted, the time keeps running even if the connection fails after issuance.
+3. Wait for **Protected**. The countdown only describes how much time remains.
+4. For example, a first start at 10:00 lasts until 11:00. Starting again at 13:00 gives 15 minutes, then another opportunity at 16:00. Only one device can use the account window at a time.
 
 ### Connecting again
 
@@ -152,7 +127,7 @@ After access ends, tap the main subscription button or the expiry message to see
 
 Card plans renew at the chosen interval. When the account page explicitly offers **Emulate Payment**, approval grants a prepaid subscription without a charge or automatic renewal. The app reads web offers from the account service. Apple and Google supply local prices and may offer different periods or savings. Check the final checkout terms before approving.
 
-You can subscribe during the trial or after it expires. **The trial never converts to a paid plan automatically.** An early store purchase can overlap the remaining free time. To use all 72 hours before paying, wait until the deadline.
+Free access never creates a charge. Buying a plan starts coverage under its verified terms. Unused recurring minutes do not extend the paid period.
 
 1. Open **⚙ → My VPN → Subscriptions** on the phone you registered. Choose an available billing period. You do not need a FortisNet passkey, email address or recovery code to pay through the store.
 2. Check the price and renewal terms. Approve the purchase with your Apple or Google account. Wait for FortisNet to verify the transaction. If the payment is pending, check the existing order before trying again.
@@ -192,21 +167,21 @@ FortisNet gives the installation a guest profile behind the scenes. The **Device
 flowchart TD
     subgraph Guest["Before linking"]
         D1["Phone key · Device ID A"] -->|registered to| G["Guest profile UUID G"]
-        G --> T["Trial start and deadline"]
+        G --> T["Free window and cooldown"]
         G -->|verified coverage| P["Paid plan on this phone"]
     end
     subgraph Linked["After linking"]
         D2["Same phone · Device ID A"] -->|devices.owner| U["Personal account UUID U"]
         B["Second phone · Device ID B"] -->|approved separately| U
         U -->|owns| S["Verified VPN contract and expiry"]
-        U -->|if eligible| R["Original trial deadline"]
+        U -->|if eligible| R["Account window and next opportunity"]
         S --> V["Current VPN access"]
         R --> V
         V -->|device and quota checks| J["Short-lived permission for each device"]
     end
     G -->|passkey and device approval| U
     P -.->|same contract and expiry| S
-    T -.->|only if U has no trial history| R
+    T -.->|preserve later wait| R
 ```
 
 | Identifier | Example or format | Meaning |
@@ -219,14 +194,14 @@ At checkout, the app sends the current profile UUID to the store. When you link,
 
 On a guest profile, **My VPN → Devices → Advanced · Registration details** shows the Device ID and VPN profile ID. Keep identifiers private. You never need to type these IDs to connect or buy.
 
-**Example with two phones.** Your personal account already has phone A. You try the VPN as a guest on phone B. When you approve the link, B appears alongside A if the account has room. Both can use the same paid coverage, each with its own key. The standard plan permits three simultaneous connections. If the account has no trial history, an active guest trial keeps its original deadline. If the account already has an active or expired trial, its own deadline wins and B loses any remaining guest trial. Review that warning before linking.
+**Example with two phones.** Your personal account already has phone A. You try the VPN as a guest on phone B. When you approve the link, B appears alongside A if the account has room. Both can use the same paid coverage, each with its own key. The standard plan permits three simultaneous connections. Free time has a one-device limit. Linking keeps the later wait and the original running deadline. Two active free windows require resolution before linking.
 
 ### Where developers can verify this
 
 | Stage | Implementation |
 |---|---|
-| Free start and activation | [Mobile action](lib/mobile_dashboard.dart), [registration](lib/device_registration.dart), [account gate](lib/account.dart) and [gateway receipt](lib/trial_receipt.dart) |
-| Registration and ownership | In the sibling account-page checkout, `src/device-first.ts` verifies possession through `proof()` in `src/store.ts`. The `link_vpn_device` transaction in `schema.sql` moves the device to the approved owner and applies the trial-history rule. |
+| Free Connect | [Connection intent](lib/automatic_access.dart), [registration](lib/device_registration.dart), [timer](lib/free_timer.dart) and the account service allowance resolver |
+| Registration and ownership | In the sibling account-page checkout, `src/device-first.ts` verifies possession through `proof()` in `src/store.ts`. The `link_vpn_device` transaction in `schema.sql` moves the device to the approved owner and applies the free-window rule. |
 | Purchase and renewal | [Plan buttons](lib/account_view.dart) and [receipt handling](lib/store_purchases.dart). Account service `src/vpn.ts` advertises `guestStorePurchase` and rechecks the device session, registry and store before guest checkout. Personal accounts keep the passkey requirement. `src/billing.ts` verifies provider records. `contracts` holds store coverage and the `service_access` view combines eligible coverage with trial access. |
 | Connection | The gateway checks a short-lived permission bound to the device. Store receipts stay with the account service. See [the protocol flow](#3-complete-fortiswire-connection-flow). |
 
@@ -284,7 +259,7 @@ sequenceDiagram
     participant B as Standby gateway
     participant Site as Internet destination
     App->>Directory: Load locations and availability
-    alt Eligible guest starting a device trial
+    alt Eligible guest registering a device
         App->>App: Create or reuse device signing key
         App->>Account: Register public key, signed challenge and eligibility evidence
         Account-->>App: Device-bound guest session
@@ -300,22 +275,13 @@ sequenceDiagram
     App->>Account: Request one-time challenge
     Account-->>App: Random challenge
     App->>Account: Send device public key, signed challenge and product VPN
-    Account->>Account: Check session, device list, quota and setup or coverage
+    Account->>Account: Check session, device list, quota and coverage
     Account-->>App: Client certificate and device-bound VPN JWT
     App->>A: Mutual DTLS handshake and fresh traffic keys
     App->>A: Present JWT inside encrypted control record
     A->>A: Verify proof and withdrawals, claim local adapter
     A-->>App: Confirm route permission
     App->>App: Activate OS packet path and DNS policy
-    opt Restricted first connection
-        App->>Account: Request challenge after verifying exit
-        App->>A: Send challenge through tunnel
-        A-->>App: Signed gateway receipt
-        App->>Account: Submit receipt for confirmation
-        Account-->>App: Trial deadline and separately issued activation
-        App->>A: Present signed activation for this grant
-        A-->>App: Acknowledge general forwarding
-    end
     App->>A: Encrypted outbound traffic
     A->>Site: Forward traffic using gateway exit
     Site-->>A: Return traffic

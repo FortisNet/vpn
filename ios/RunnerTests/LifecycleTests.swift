@@ -9,6 +9,15 @@ import Testing
 // No routes, sockets, credentials or system configuration are touched.
 
 struct LifecycleTests {
+  @Test func plannedStopRequiresTheOriginalWindowAndElapsedTime() {
+    let end = FreeEnd(window: 1000, due: 90)
+    #expect(!end.expired(at: 89.999, current: 1000))
+    #expect(end.expired(at: 90, current: 1000))
+    #expect(end.expired(at: 3600, current: 1000))
+    #expect(!end.expired(at: 3600, current: nil))
+    #expect(!end.expired(at: 3600, current: 5000))
+  }
+
   static let intent = ManagerIntent.make(provider: TunnelManager.providerID, gateway: "192.0.2.7",
                                          profile: "profile-1", wanted: true, reconnect: true, state: .valid)!
 
