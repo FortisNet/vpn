@@ -228,9 +228,38 @@ proof ID, route, approved servers and expiry constrain replacement. Subsequent h
 bind is required if the device was offline through expiry. The operating
 system may suspend timers and a stopped tunnel does not run this task.
 
+### Permission and the two account requests
+
+1. A tap records the current session and selected device. Android or iOS
+   may display a system permission sheet. If the sheet reports success
+   before the app resumes, wait at most two seconds for the resume event.
+   A frame alone does not count. Timeout or cancellation consumes no time.
+   Only a fresh tap can resume a timed-out attempt.
+2. The challenge response supplies a nonce and a database timestamp. The
+   app starts a stopwatch on receipt. The phone signs the nonce. A different
+   session, wrong local key or cancelled intent prevents binding.
+3. Bind sends the proof. Only a free Connect sets `connect`. The gateway
+   pins still come from the catalogue and the trust anchor comes from the
+   build. Before an idle paid replacement, check the installed expiry and
+   native connection status again. A running tunnel handles its own renewal.
+
 ### When the free window ends
 
 The gateway checks the JWT. Separately, the service returns `freeUntil` (UTC seconds) and `freeRemainingMs` (time left when the API replied). Android and Apple anchor that duration when saving the credential. The tunnel measures elapsed time including sleep. Network delivery, scheduling and device suspension can delay the local stop. A late timer grants no extra gateway access.
+
+For example, at 10:00:00 the database creates a challenge. At 10:00:03
+the server returns a credential with 900 seconds left. The app receives
+it five seconds after receiving the challenge. At least two of those five
+seconds were spent after the credential sample. The client uses 898.05
+seconds, including a 50 ms rounding and drift margin. The API already
+deducted time spent reading the plan. The UI and native installation
+receive the same corrected duration. This never changes the signed JWT.
+
+If the challenge itself took two seconds to arrive, those two seconds
+remain uncertain. Never subtract an assumed network round trip. Missing,
+inconsistent or old clock samples leave the original duration in place.
+The method assumes a stable database clock. An expired reply cannot start
+a new tunnel. No device wall clock is needed for this calculation.
 
 The tunnel checks the saved profile again at the deadline. A paid replacement cancels the stop. An unreadable profile keeps the route while the tunnel retries. The same expired free window releases the route and sends a best-effort notification if allowed. A shorter credential expiring midway through a six-hour window still blocks traffic on failure. The phone’s own Always-on and lockdown rules stay in force.
 
@@ -255,6 +284,7 @@ Run these commands from the VPN checkout. They leave the normal 60-minute introd
 | Four-second credential in a 12-second window | At five seconds the failed tunnel still blocks traffic. At 12 seconds the service removes the interface and posts an expiry notice. |
 | Eight seconds, screen off and notifications denied | On wake the interface is gone and ordinary TCP works again. |
 | Ten seconds, disconnect and reconnect halfway | The second connection has about five seconds left. |
+| Sixteen seconds, delay bind by 0, 2 or 10 seconds | The lab calls the production Dart timing function before installing the native fixture. Measure route removal and the first successful independent TCP probe separately. |
 | Nine seconds, replace with a paid profile | The old deadline leaves the interface intact. Manual Disconnect releases it. |
 
 Screen-off testing cannot guarantee deep sleep. These checks do not establish a successful gateway handshake, measure protected packets, test a real payment or run a routed iPhone VPN. Use isolated physical phones and a private gateway for those release checks.

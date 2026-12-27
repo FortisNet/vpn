@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RenewalPolicyTest {
+    @Test fun wakeAndRenewalUseTheLatestReadableProfile() {
+        val end = FreeEnd(1000, 9000)
+        assertEquals(EndAction.WAIT, decideEnd(end, 8999, false) { error("early read") })
+        assertEquals(EndAction.RETRY, decideEnd(end, 9000, false) { error("locked") })
+        assertEquals(EndAction.PAID, decideEnd(end, 9000, false) { null })
+        assertEquals(EndAction.PAID, decideEnd(end, 8999, true) { null })
+        assertEquals(EndAction.WAIT, decideEnd(end, 8999, true) { end })
+        assertEquals(EndAction.REPLACE, decideEnd(end, 9000, true) { FreeEnd(5000, 60000) })
+        assertEquals(EndAction.DISCONNECT, decideEnd(end, 9000, false) { end })
+        assertEquals(EndAction.IGNORE, decideEnd(null, 9001, false) { error("consumed") })
+    }
+
+    @Test fun delayedInstallationAndReboot() {
+        for (delay in listOf(0L, 2000L, 10000L)) {
+            val due = 100000L + delay + 900000L
+            assertEquals(1000000L + delay, cachedEnd(1000, 1, 1, due, 200000, 200000).due)
+            assertEquals(12000L, cachedEnd(1000, 2, 1, due, 2000, 990000).due)
+            assertEquals(2000L, cachedEnd(1000, -1, -1, due, 2000, 1100000).due)
+        }
+    }
+
     @Test fun onlyTheSameFreeWindowStopsAfterSleep() {
         val end = FreeEnd(1000, 9000)
         assertEquals(5000L, end.remaining(4000))

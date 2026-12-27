@@ -14,11 +14,14 @@ class FreeTimer extends StatefulWidget {
     required this.visible,
     required this.refresh,
     this.plans,
+    this.serverNow,
   });
   final AccountPlan plan;
   final bool visible;
   final VoidCallback refresh;
   final VoidCallback? plans;
+  // Tests advance the UI and the server clock together without sleeping.
+  final DateTime Function()? serverNow;
   @override
   State<FreeTimer> createState() => _FreeTimerState();
 }
@@ -28,7 +31,7 @@ class _FreeTimerState extends State<FreeTimer> {
   int backoff = 1;
   Duration get remaining =>
       widget.plan.window!.deadline?.difference(
-        widget.plan.estimatedNow(DateTime.now()),
+        widget.serverNow?.call() ?? widget.plan.estimatedNow(DateTime.now()),
       ) ??
       Duration.zero;
 

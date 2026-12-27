@@ -23,9 +23,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair) {
     fun freeEnd(boot: Int, now: Long, wall: Long): FreeEnd? = freeUntil?.let {
         // A cached profile can be opened hours after installation. Elapsed
         // time survives sleep, but only within the same boot.
-        val due = if (boot >= 0 && json.get("freeBoot")?.asInt == boot)
-            json.get("freeDue")?.asLong else null
-        FreeEnd(it, due ?: (now + (it * 1000 - wall).coerceAtLeast(0)))
+        cachedEnd(it, boot, json.get("freeBoot")?.asInt, json.get("freeDue")?.asLong, now, wall)
     }
     val servers = json["servers"].asJsonObject.entrySet().associate { (ip, value) ->
         require(ip.split('.').let { parts -> parts.size == 4 && parts.all {

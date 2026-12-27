@@ -868,24 +868,28 @@ class FortisService : VpnService() {
 
     private fun expireFree(renewed: Boolean = false): Boolean {
         val end = freeEnd ?: return false
-        val now = SystemClock.elapsedRealtime()
-        if (!renewed && now < end.due) return false
-        // A read failure is not evidence of expiry or payment. Keep the
-        // route and retry. Only a verified replacement can restore restart.
-        val current = try { ManagedDevice(this).freeEnd() } catch (_: Exception) {
-            handler.postDelayed({ if (freeEnd === end) expireFree(true) }, 5000)
-            return false
+        var latest: FreeEnd? = null
+        val action = decideEnd(end, SystemClock.elapsedRealtime(), renewed) {
+            ManagedDevice(this).freeEnd().also { latest = it }
         }
         val settings = getSharedPreferences("protection", MODE_PRIVATE)
-        if (current?.window != end.window) {
-            cancelFreeTimer?.invoke()
-            cancelFreeTimer = null
-            freeEnd = current
-            if (current != null) scheduleFreeEnd(current)
-            else settings.edit().putBoolean("started", true).apply()
-            return false
+        when (action) {
+            EndAction.WAIT, EndAction.IGNORE -> return false
+            EndAction.RETRY -> {
+                handler.postDelayed({ if (freeEnd === end) expireFree(true) }, 5000)
+                return false
+            }
+            EndAction.REPLACE, EndAction.PAID -> {
+                cancelFreeTimer?.invoke()
+                cancelFreeTimer = null
+                freeEnd = latest
+                if (action == EndAction.REPLACE) scheduleFreeEnd(checkNotNull(latest))
+                else settings.edit().putBoolean("started", true).apply()
+                return false
+            }
+            // Consume before stopping. A second alarm must not notify twice.
+            EndAction.DISCONNECT -> freeEnd = null
         }
-        if (!end.expired(now, current)) return false
         settings.edit().remove("started").commit()
         finish(ConnectionEvent.DISCONNECT_REQUESTED)
         stopSelf()

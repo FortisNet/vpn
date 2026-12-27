@@ -151,13 +151,28 @@ class WindowApi extends Access {
 
 void main() {
   if (directProduct) {
-    for (final scenario in ['denied', 'busy', 'success']) {
+    for (final scenario in [
+      'denied',
+      'busy',
+      'success',
+      'resumed',
+      'timeout',
+      'changed',
+      'cancelled',
+    ]) {
       testWidgets('free Connect, permission and request count $scenario', (
         t,
       ) async {
         FlutterSecureStorage.setMockInitialValues({
           'fortis.vpn.session.v1': 'test',
         });
+        final delayed = const {
+          'resumed',
+          'timeout',
+          'changed',
+          'cancelled',
+        }.contains(scenario);
+        final permission = Completer<String>();
         final api = WindowApi()..busy = scenario == 'busy';
         final worker = FakeWorker(), product = ProductStore();
         final messenger =
@@ -166,6 +181,7 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           if (call.method == 'prepareVpn') {
             api.events.add('permission');
+            if (delayed && !permission.isCompleted) return permission.future;
             return scenario == 'denied' ? 'denied' : 'ok';
           }
           if (call.method == 'bundledIssuer') return 'fixture';
@@ -192,6 +208,44 @@ void main() {
         expect(api.events, ['vpn']);
         expect(find.textContaining('15 min free every'), findsOneWidget);
         await t.tap(find.text('Quick Connect'));
+        if (delayed) {
+          await t.pump();
+          expect(api.events, ['vpn', 'permission']);
+          if (scenario == 'changed') api.session = 'different';
+          final background = scenario == 'timeout' || scenario == 'resumed';
+          if (background) {
+            t.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+          }
+          permission.complete(scenario == 'cancelled' ? 'cancelled' : 'ok');
+          await t.pump();
+          await t.pump(
+            Duration(milliseconds: scenario == 'timeout' ? 2100 : 500),
+          );
+          expect(api.events, isNot(contains('vpn/challenge')));
+          if (background) {
+            t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          }
+          await t.pumpAndSettle();
+          if (scenario == 'timeout') {
+            expect(api.events, isNot(contains('vpn/bind')));
+            await t.tap(find.text('Quick Connect'));
+            await t.pumpAndSettle();
+          }
+          final approved = scenario == 'resumed' || scenario == 'timeout';
+          expect(
+            api.events.where((e) => e == 'vpn/challenge').length,
+            approved ? 1 : 0,
+          );
+          expect(
+            api.events.where((e) => e == 'vpn/bind').length,
+            approved ? 1 : 0,
+          );
+          expect(worker.starts, approved ? 1 : 0);
+          await t.pumpWidget(const SizedBox.shrink());
+          return;
+        }
         await t.pumpAndSettle();
         expect(api.events, [
           'vpn',

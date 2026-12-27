@@ -395,8 +395,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   private func armFreeTimer(_ delay: Double) {
     freeTimer?.cancel()
     let epoch = generation
+    let expected = freeEnd
     let ticket = DispatchWorkItem { [weak self] in
-      guard let self, self.generation == epoch else { return }
+      guard let self, self.generation == epoch, self.freeEnd == expected else { return }
       _ = self.checkFreeEnd()
     }
     freeTimer = ticket
@@ -404,15 +405,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   }
 
   private func checkFreeEnd() -> Bool {
-    guard let end = freeEnd else { return false }
     let now = FreeEnd.now
-    if now < end.due { armFreeTimer(end.due - now); return false }
-    // Keychain failure is ambiguous. Keep blocking and recheck later.
-    guard let product = try? Identity.product() else { armFreeTimer(5); return false }
-    guard end.expired(at: now, current: product.freeUntil) else {
-      freeEnd = product.freeEnd
-      if let next = freeEnd { armFreeTimer(next.due - now) }
+    let action = FreeEnd.decide(expected: freeEnd, at: now) {
+      // A missing product is ambiguous. Only a readable paid product
+      // can cancel the stop without scheduling another window.
+      guard let product = try Identity.product() else { throw WireError.profile }
+      return product.freeEnd
+    }
+    switch action {
+    case .ignore: return false
+    case .wait(let delay): armFreeTimer(delay); return false
+    case .retry: armFreeTimer(5); return false
+    case .replace(let next):
+      freeEnd = next
+      armFreeTimer(next.due - now)
       return false
+    case .paid:
+      freeTimer?.cancel()
+      freeEnd = nil
+      return false
+    case .disconnect:
+      freeEnd = nil
     }
     // Notifications are best effort. Never delay removing the route.
     let center = UNUserNotificationCenter.current()

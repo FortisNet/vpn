@@ -78,13 +78,30 @@ def step(name):
     shell("am", "start", "-W", "-n", APP + "/.MainActivity", "--es", "step", name)
 
 
-def probe(port, expected):
+def read_probe(port):
     shell("run-as", PROBE, "rm", "-f", "files/result")
     shell("am", "start", "-W", "-n", PROBE + "/.Check", "--ei", "port", str(port))
     def result_ready():
         return shell("run-as", PROBE, "sh", "-c", "'test -s files/result && echo yes || echo no'") == "yes"
     wait_for(result_ready)
-    actual = shell("run-as", PROBE, "cat", "files/result")
+    return shell("run-as", PROBE, "cat", "files/result")
+
+
+def probe(port, expected):
+    # Android can remove tun0 before it finishes restoring the default
+    # network. Measure that interval. Never retry an unexpected open socket.
+    started = time.monotonic()
+    actual = read_probe(port)
+    if actual == "blocked" and expected == "open" and not route():
+        print("TCP still blocked at first check after route removal", flush=True)
+        while actual == "blocked" and time.monotonic() - started < 3:
+            if route():
+                raise RuntimeError("VPN returned during TCP restoration")
+            actual = read_probe(port)
+        elapsed = time.monotonic() - started
+        print(f"TCP restoration check after {elapsed:.2f}s", flush=True)
+        if elapsed > 4:
+            raise RuntimeError("TCP restoration exceeded four seconds")
     if actual != expected:
         raise RuntimeError(f"Independent app expected {expected}, got {actual}")
 
@@ -127,11 +144,17 @@ def exercise(tmp, port):
             time.sleep(1)
     print("PASS independent TCP before VPN start", flush=True)
 
-    def start(seconds, paid=False, credential=None):
+    def start(seconds, paid=False, credential=None, delivery_delay=0):
         now = int(shell("date", "+%s"))
         data = dict(fixture, id=os.urandom(16).hex(), expires=now + (credential or seconds))
         if not paid:
             data.update(freeUntil=now + seconds, freeRemainingMs=seconds * 1000)
+        # Model a challenge delivered immediately, then delay bind. Use
+        # the same Dart clock calculation as Connect, before installation.
+        if delivery_delay:
+            time.sleep(delivery_delay)
+            data["freeRemainingMs"] = int(run("dart", str(HERE / "delivery.dart"),
+                                               str(seconds), str(delivery_delay)))
         payload = json.dumps(data).encode()
         shell("run-as", APP, "sh", "-c", "'cat > files/fixture'", input=payload)
         if shell("run-as", APP, "cat", "files/fixture") != payload.decode():
@@ -197,6 +220,23 @@ def exercise(tmp, port):
     wait_for(lambda: not route())
     probe(port, "open")
     print("PASS paid replacement retained route through old expiry, manual disconnect restored TCP", flush=True)
+
+    # Keep six seconds after the longest delivery delay. The isolated
+    # gateway is unavailable, so these observations measure fail-closed
+    # routing and recovery, not the last protected internet packet.
+    for delay in (0, 2, 10):
+        sampled = time.monotonic()
+        start(16, delivery_delay=delay)
+        probe(port, "blocked")
+        wait_for(lambda: not route(), 21)
+        removed = time.monotonic()
+        probe(port, "open")
+        restored = time.monotonic()
+        late = removed - sampled - 16
+        if not 0 <= late <= 3 or restored - removed > 4:
+            raise RuntimeError(f"Unexpected route timing with {delay}s delivery delay")
+        print(f"PASS delay={delay}s, route removed {late:.2f}s after reference end, "
+              f"first confirmed open TCP {restored - sampled - 16:.2f}s after reference end", flush=True)
 
 
 def main(tmp):

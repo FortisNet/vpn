@@ -7,6 +7,7 @@ import 'statistics_panel.dart';
 import 'package:local_auth/local_auth.dart';
 
 import 'free_timer.dart';
+import 'free_delivery.dart';
 import 'device_registration.dart';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -44,6 +45,7 @@ import 'palette.dart';
 part 'account_view.dart';
 part 'guest_access.dart';
 part 'automatic_access.dart';
+part 'device_binding.dart';
 part 'renewal_dialog.dart';
 
 const accountEnabled = bool.fromEnvironment(
@@ -827,6 +829,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   VoidCallback? resumeConnection;
   Stopwatch? intentAge;
   bool foreground = true;
+  Completer<void>? _permissionResume;
+
+  void _finishPermissionWait() {
+    final waiting = _permissionResume;
+    _permissionResume = null;
+    waiting?.complete();
+  }
+
   String? get pushProvider => Platform.isIOS || Platform.isMacOS
       ? 'apns'
       : Platform.isAndroid
@@ -962,17 +972,21 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         'Allow VPN setup before connecting. No free time was used.',
       );
     }
-    if (!foreground) {
-      await WidgetsBinding.instance.endOfFrame.timeout(
-        const Duration(seconds: 2),
-        onTimeout: () {},
-      );
+    // A rendered frame does not guarantee the permission sheet has
+    // returned control. Wait for resumed, or discard this tap on timeout.
+    if (mounted && !foreground) {
+      final waiting = _permissionResume = Completer<void>();
+      final timeout = Timer(const Duration(seconds: 2), _finishPermissionWait);
+      await waiting.future;
+      timeout.cancel();
     }
     if (!mounted ||
         !foreground ||
         !requested ||
         intent != resumeConnection ||
-        api.session != session) {
+        api.session != session ||
+        plan?.eligible != true) {
+      if (intent == resumeConnection) resumeConnection = null;
       return;
     }
     await activateDevice(connect: true, expectedDevice: device);
@@ -1315,6 +1329,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     timer?.cancel();
     setState(() => foreground = state == AppLifecycleState.resumed);
     if (!foreground) _afterRead = null;
+    if (foreground) _finishPermissionWait();
     pollApproval();
     if (foreground) {
       refreshToken = true;
@@ -1325,6 +1340,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _finishPermissionWait();
     protection.dispose();
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
@@ -1975,62 +1991,46 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     final selected = preferred;
     final group = useProduct ? await api.pins(selected) : null;
-    final nonce = (await api.request('vpn/challenge', {}))['challenge'];
-    final proof = await native.invokeMapMethod<String, String>(
-      'accountProof',
-      nonce,
-    );
-    if (proof == null) throw const AccountFailure('Device key unavailable.');
-    if (expectedDevice != null) {
-      final key = proof['device'];
-      if (key == null ||
-          sha256.convert(base64Decode(key)).toString() != expectedDevice) {
-        throw const AccountFailure(
-          'The registered device key is unavailable. Recover access using your account.',
-          'missing_identity',
+    final intent = resumeConnection;
+    bool sameSession() => mounted && session != null && session == api.session;
+    final result =
+        await DeviceBinding(
+          challenge: () => api.request('vpn/challenge', {}),
+          prove: (nonce) =>
+              native.invokeMapMethod<String, String>('accountProof', nonce),
+          bind: (body) => api.request('vpn/bind', body),
+        ).request(
+          direct: useProduct,
+          adaptive: adaptiveSession,
+          expectedDevice: expectedDevice,
+          sameSession: sameSession,
+          connect: connect
+              ? () =>
+                    foreground &&
+                    requested &&
+                    intent == resumeConnection &&
+                    plan?.eligible == true
+              : null,
         );
-      }
-    }
-    if (!mounted || session == null || session != api.session) {
-      throw const AccountFailure('Sign in again to finish setup.');
-    }
-    if (useProduct) proof.remove('installed');
-    if (connect && (!foreground || !requested || plan?.eligible != true)) {
-      return;
-    }
-    final result = await api.request('vpn/bind', {
-      if (useProduct) 'product': 'vpn',
-      if (useProduct && adaptiveSession) 'adaptive': true,
-      ...proof,
-      'challenge': nonce,
-      'label': Platform.operatingSystem,
-      if (connect) 'connect': true,
-    });
-    if (!mounted || session != api.session) return;
+    if (result == null || !sameSession()) return;
     if (useProduct) {
-      final product = result['product'];
-      if (replacing != null &&
-          (!foreground ||
-              product is! Map ||
-              product['expires'] is! int ||
-              product['expires'] <= replacing ||
-              await native.invokeMethod<int>('productExpiry') != replacing ||
-              !const {
-                'down',
-                'installed',
-                'disconnected',
-              }.contains(await native.invokeMethod<String>('status')))) {
-        return;
-      }
-      if (product is! Map ||
-          product['expires'] is! int ||
-          await native.invokeMethod(
-                'installProduct',
-                jsonEncode(localProfile(product, group, ca, selected)),
-              ) !=
-              'ok') {
-        throw const AccountFailure('Could not install the VPN credential.');
-      }
+      final installed = await installDirectCredential(
+        product: result['product'],
+        replacing: replacing,
+        current: () =>
+            sameSession() &&
+            (replacing == null ||
+                (foreground && !requested && !preparing && !prompting)),
+        expiry: () => native.invokeMethod<int>('productExpiry'),
+        status: () => native.invokeMethod<String>('status'),
+        install: (product) async =>
+            await native.invokeMethod(
+              'installProduct',
+              jsonEncode(localProfile(product, group, ca, selected)),
+            ) ==
+            'ok',
+      );
+      if (installed == null || !sameSession()) return;
       requestMissingProfile = false;
       needsRecovery = false;
       final snapshot = plan;
@@ -2041,7 +2041,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       if (included) plan = snapshot.bound(result);
       final initial = productExpiry == 0;
       final recovering = needsReissue;
-      productExpiry = product['expires'] as int;
+      productExpiry = installed;
       if (!initial) activationVersion++;
       if (initial) {
         await storage.write(key: _productMarker, value: 'active');

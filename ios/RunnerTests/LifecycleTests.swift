@@ -9,6 +9,34 @@ import Testing
 // No routes, sockets, credentials or system configuration are touched.
 
 struct LifecycleTests {
+  @Test func wakeAndRenewalUseTheLatestReadableProfile() {
+    let end = FreeEnd(window: 1000, due: 90)
+    let later = FreeEnd(window: 5000, due: 200)
+    let early = FreeEnd.decide(expected: end, at: 89) { fatalError("early read") }
+    #expect(early == .wait(1))
+    let failed = FreeEnd.decide(expected: end, at: 90) { throw CocoaError(.fileReadUnknown) }
+    #expect(failed == .retry)
+    let paid = FreeEnd.decide(expected: end, at: 95) { nil }
+    #expect(paid == .paid)
+    let replaced = FreeEnd.decide(expected: end, at: 95) { later }
+    #expect(replaced == .replace(later))
+    let stop = FreeEnd.decide(expected: end, at: 95) { end }
+    #expect(stop == .disconnect)
+    let duplicate = FreeEnd.decide(expected: nil, at: 95) { fatalError("consumed") }
+    #expect(duplicate == .ignore)
+  }
+
+  @Test func delayedInstallAndRebootUseTheCorrectClock() {
+    for delay in [0.0, 2.0, 10.0] {
+      let product = ProductProfile(id: "fixture", expires: 1000, jwt: "", slot: 29,
+        client: Data(), ca: Data(), servers: [:], freeUntil: 1000,
+        freeRemainingMs: 900000, installedAt: 100 + delay)
+      #expect(product.deadline(now: 200, wall: 200)?.due == 1000 + delay)
+      #expect(product.deadline(now: 2, wall: 990)?.due == 12)
+      #expect(product.deadline(now: 2, wall: 1100)?.due == 2)
+    }
+  }
+
   @Test func plannedStopRequiresTheOriginalWindowAndElapsedTime() {
     let end = FreeEnd(window: 1000, due: 90)
     #expect(!end.expired(at: 89.999, current: 1000))

@@ -152,7 +152,25 @@ struct Installed: Codable {
 
 // Unlike DispatchTime uptime, this clock includes the time spent asleep.
 // The UTC end identifies a window even if its short JWT is renewed.
-struct FreeEnd {
+struct FreeEnd: Equatable {
+  enum Action: Equatable {
+    case wait(Double), retry, paid, replace(FreeEnd), disconnect, ignore
+  }
+
+  // The provider serializes callbacks. A consumed or replaced deadline
+  // invalidates every old callback, including a wake queued with expiry.
+  static func decide(expected: FreeEnd?, at now: Double,
+                     read: () throws -> FreeEnd?) -> Action {
+    guard let expected else { return .ignore }
+    if now < expected.due { return .wait(expected.due - now) }
+    do {
+      guard let current = try read() else { return .paid }
+      return expected.expired(at: now, current: current.window) ? .disconnect : .replace(current)
+    } catch {
+      return .retry
+    }
+  }
+
   let window: Int64
   let due: Double
 
@@ -180,13 +198,16 @@ struct ProductProfile: Codable {
   var installedAt: Double? = nil
 
   var freeEnd: FreeEnd? {
+    deadline(now: FreeEnd.now, wall: Date().timeIntervalSince1970)
+  }
+
+  func deadline(now: Double, wall: Double) -> FreeEnd? {
     guard let window = freeUntil else { return nil }
-    let now = FreeEnd.now
     if let installedAt, installedAt <= now, let freeRemainingMs {
       return FreeEnd(window: window, due: installedAt + Double(freeRemainingMs) / 1000)
     }
     // Reboot or an older cached credential without a continuous anchor.
-    return FreeEnd(window: window, due: now + max(0, Double(window) - Date().timeIntervalSince1970))
+    return FreeEnd(window: window, due: now + max(0, Double(window) - wall))
   }
 
   func profile(_ device: Data, now: Int64) throws -> Profile {

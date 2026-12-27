@@ -44,3 +44,27 @@ internal data class FreeEnd(val window: Long, val due: Long) {
     fun remaining(elapsed: Long) = (due - elapsed).coerceAtLeast(0)
     fun expired(elapsed: Long, current: FreeEnd?) = remaining(elapsed) == 0L && current?.window == window
 }
+
+/** Read storage only when due or after a renewal. Null from a successful
+ * read is paid access. An exception cannot authorize removing the route. */
+internal enum class EndAction { IGNORE, WAIT, RETRY, PAID, REPLACE, DISCONNECT }
+
+internal fun decideEnd(expected: FreeEnd?, elapsed: Long, renewed: Boolean,
+                       read: () -> FreeEnd?): EndAction {
+    if (expected == null) return EndAction.IGNORE
+    if (!renewed && elapsed < expected.due) return EndAction.WAIT
+    val current = try { read() } catch (_: Exception) { return EndAction.RETRY }
+    return when {
+        current == null -> EndAction.PAID
+        current.window != expected.window -> EndAction.REPLACE
+        expected.expired(elapsed, current) -> EndAction.DISCONNECT
+        else -> EndAction.WAIT
+    }
+}
+
+// A device reboot resets elapsed time. Only use a saved anchor from this boot.
+internal fun cachedEnd(window: Long, boot: Int, savedBoot: Int?, savedDue: Long?,
+                       now: Long, wall: Long): FreeEnd {
+    val due = if (boot >= 0 && boot == savedBoot) savedDue else null
+    return FreeEnd(window, due ?: (now + (window * 1000 - wall).coerceAtLeast(0)))
+}

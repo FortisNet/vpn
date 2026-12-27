@@ -108,6 +108,45 @@ void main() {
     });
     expect(plan.active(DateTime(2029)), false);
   });
+  testWidgets(
+    'unstarted reward has one deadline and an optional plans action',
+    (t) async {
+      var plans = 0, refreshes = 0;
+      final initial = t.binding.clock.now();
+      final plan = AccountPlan.fromJson({
+        'devices': [],
+        'free': {...ready, 'rewardUntil': '2030-01-01T10:00:10Z'},
+        'access': {'version': 1, 'serverTime': '2030-01-01T10:00:00Z'},
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FreeTimer(
+              plan: plan,
+              visible: true,
+              refresh: () => refreshes++,
+              plans: () => plans++,
+              serverNow: () => DateTime.utc(
+                2030,
+                1,
+                1,
+                10,
+              ).add(t.binding.clock.now().difference(initial)),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('View plans'));
+      expect(plans, 1);
+      await t.pump(const Duration(seconds: 9));
+      expect(refreshes, 0);
+      await t.pump(const Duration(seconds: 1));
+      expect(refreshes, 1);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pump(const Duration(seconds: 2));
+      expect(refreshes, 1);
+    },
+  );
   testWidgets('offline expiry backs off and pauses when the app is hidden', (
     t,
   ) async {

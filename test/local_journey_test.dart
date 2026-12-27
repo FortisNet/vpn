@@ -21,6 +21,7 @@ class _FixtureClient implements HttpClient {
         uri.userInfo.isNotEmpty ||
         !const {
           'account.fortisnet.io/v1/vpn',
+          'account.fortisnet.io/v1/vpn/bind',
           'vpn.fortisnet.io/api/ip',
           'vpn.fortisnet.io/api/nodes',
         }.contains('${uri.host}${uri.path}')) {
@@ -38,7 +39,83 @@ class _FixtureClient implements HttpClient {
       throw UnsupportedError('Unexpected HTTP operation');
 }
 
+// A fixture must have the same failure and sign-out semantics as HTTP.
+class _BindingFixture extends AccountClient {
+  _BindingFixture(this.status);
+  final int status;
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (status == 401) {
+      session = null;
+      throw const AccountFailure('Session expired. Sign in again.');
+    }
+    if (status == 503) {
+      throw const AccountFailure(
+        'Service temporarily unavailable. Retry in a moment.',
+      );
+    }
+    if (status == 409) {
+      throw const AccountFailure(
+        'Free access is busy. Try again later. Your free time has not been used.',
+        'free_busy',
+      );
+    }
+    return {'accepted': true};
+  }
+}
+
 void main() {
+  for (final status in [200, 401, 409, 503]) {
+    test('fixture and loopback agree on bind $status', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        expect(request.method, 'POST');
+        expect(request.uri.path, '/v1/vpn/bind');
+        expect(
+          request.headers.value(HttpHeaders.authorizationHeader),
+          'Bearer fixture',
+        );
+        expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+          'connect': true,
+        });
+        request.response.statusCode = status;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode(
+            status == 200
+                ? {'accepted': true}
+                : {'error': status == 409 ? 'free_busy' : 'unavailable'},
+          ),
+        );
+        await request.response.close();
+      });
+      Future<Object> result(AccountClient api) async {
+        api.session = 'fixture';
+        try {
+          return [
+            await api.request('vpn/bind', {'connect': true}),
+            api.session,
+          ];
+        } on AccountFailure catch (e) {
+          return [e.message, e.code, api.session];
+        }
+      }
+
+      final actual = await HttpOverrides.runZoned(
+        () => result(AccountClient()),
+        createHttpClient: (context) => _FixtureClient(
+          _Local().createHttpClient(context)..findProxy = (_) => 'DIRECT',
+          server.port,
+        ),
+      );
+      expect(actual, await result(_BindingFixture(status)));
+    });
+  }
+
   final port = Platform.environment['LOCAL_ACCOUNT_PORT'];
   if (port != null) {
     test(

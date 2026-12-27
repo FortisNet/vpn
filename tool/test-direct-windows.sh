@@ -9,7 +9,7 @@ flutter test --no-pub --dart-define=FORTIS_GATEWAY_CA=fixture -r expanded --file
 python3 - "$log" <<'PY'
 import json, sys
 required = {"free Connect, permission and request count " + result
-            for result in ("denied", "busy", "success")}
+            for result in ("denied", "busy", "success", "resumed", "timeout", "changed", "cancelled")}
 names = {}
 with open(sys.argv[1]) as events:
     for raw in events:
