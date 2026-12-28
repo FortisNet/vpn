@@ -197,6 +197,23 @@ struct ProductProfile: Codable {
   var freeRemainingMs: Int64? = nil
   var installedAt: Double? = nil
   var serverEpoch: Int64? = nil
+  var gateways: [String]? = nil
+
+  // Keep both original pins so a later renewal can restore the standby.
+  func confirmedPeers() throws -> [String] {
+    let peers = gateways ?? servers.keys.sorted()
+    guard !peers.isEmpty, Set(peers).count == peers.count,
+          peers.allSatisfy({ servers[$0] != nil }) else { throw WireError.profile }
+    return peers
+  }
+
+  // The OS can remember an earlier primary after a renewal. Redirect
+  // only an address already in this profile's pinned group.
+  func route(for preferred: String) throws -> String {
+    guard servers[preferred] != nil else { throw WireError.profile }
+    let peers = try confirmedPeers()
+    return peers.contains(preferred) ? preferred : peers[0]
+  }
 
   // The monotonic clock includes sleep. A new installation always replaces
   // the anchor, while reopening a saved profile keeps its original age.
@@ -222,12 +239,13 @@ struct ProductProfile: Codable {
   }
 
   func profile(_ device: Data, now: Int64) throws -> Profile {
+    let peers = try confirmedPeers()
     let now = credentialTime(wall: now)
     guard expires > now, expires <= now + 3605, (29...31).contains(slot),
           id.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,
           !jwt.isEmpty, jwt.utf8.count <= 768,
           jwt.range(of: "^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+\\z",options:.regularExpression) != nil,
-          (1...2).contains(servers.count), Set(servers.values).count == servers.count, let gateway = servers.keys.sorted().first, let server = servers[gateway],
+          (1...2).contains(servers.count), Set(servers.values).count == servers.count, let gateway = peers.first, let server = servers[gateway],
           let cert = SecCertificateCreateWithData(nil, client as CFData), let pub = SecCertificateCopyKey(cert),
           let point = SecKeyCopyExternalRepresentation(pub,nil) as Data?, point == device,
           SecCertificateCreateWithData(nil,ca as CFData) != nil else { throw WireError.profile }
@@ -240,7 +258,7 @@ struct ProductProfile: Codable {
     // gateway verifies the JWT. Neither secret enters providerConfiguration.
     return Profile(challenge: Data(SHA256.hash(data: device)), gateway: gateway,
       slot: slot, dual: false, ca: ca, client: client, server: server,
-      location: servers.count == 1 ? nil : "direct", backups: servers.count == 1 ? nil : servers.filter { $0.key != gateway })
+      location: peers.count == 1 ? nil : "direct", backups: peers.count == 1 ? nil : servers.filter { $0.key != gateway && peers.contains($0.key) })
   }
 }
 
@@ -315,6 +333,7 @@ enum Identity {
   static func renewProducts(_ connectivity: RenewalConnectivity) async {
     struct Renewal: Decodable {
       let id, jwt, profile: String
+      let gateways: [String]?
       let freeUntil, freeRemainingMs, serverEpoch: Int64?
       let expires: Int64
       let client: Data
@@ -342,7 +361,7 @@ enum Identity {
         guard proof.profile == "local-v1", old.slot == 29 else { return }
         let next = ProductProfile(id: proof.id, expires: proof.expires, jwt: proof.jwt,
           slot: old.slot, client: proof.client, ca: old.ca, servers: old.servers, freeUntil: proof.freeUntil,
-          freeRemainingMs: proof.freeRemainingMs, serverEpoch: proof.serverEpoch)
+          freeRemainingMs: proof.freeRemainingMs, serverEpoch: proof.serverEpoch, gateways: proof.gateways ?? old.gateways)
         try Task.checkCancellation()
         guard try product()?.id == old.id else { continue }
         guard next.slot == old.slot, next.servers == old.servers,

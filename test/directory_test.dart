@@ -38,6 +38,31 @@ void main() {
       'appCapacity': {'fresh': true, 'paid': 2, 'free': 0},
     };
     expect(read([entry]).nodes.single.availableSlots, 2);
+    final snapshot = read([entry]);
+    final free = snapshot.forAccess(free: true, reconnect: false).nodes.single;
+    expect(free.availableSlots, 0);
+    expect(free.vpnReady, isFalse);
+    expect(
+      snapshot.forAccess(free: true, reconnect: true).nodes.single.vpnReady,
+      isTrue,
+    );
+    expect(
+      snapshot
+          .forBrowsing({})
+          .forAccess(free: true, reconnect: true)
+          .nodes
+          .single
+          .vpnReady,
+      isFalse,
+    );
+    expect(
+      snapshot
+          .forAccess(free: false, reconnect: false)
+          .nodes
+          .single
+          .availableSlots,
+      2,
+    );
     final stale = read([
       {
         ...entry,

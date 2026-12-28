@@ -7,6 +7,19 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 
+// A receipt can only narrow the local catalogue. Reject malformed lists
+// instead of silently widening them to the complete group.
+internal fun confirmedPeers(json: com.google.gson.JsonObject, pins: Set<String>): List<String> {
+    val list = json.get("gateways") ?: return pins.toList()
+    require(list.isJsonArray)
+    val routes = list.asJsonArray.map {
+        require(it.isJsonPrimitive && it.asJsonPrimitive.isString)
+        it.asString
+    }
+    require(routes.isNotEmpty() && routes.distinct() == routes && pins.containsAll(routes))
+    return routes
+}
+
 /** Catalogue pins with a build-provisioned CA. Local checks never substitute for gateway JWT verification. */
 internal class ProductProfile(text: String, private val keys: KeyPair, private val boot: Int) {
     private val json = JsonParser.parseString(text).asJsonObject
@@ -32,6 +45,8 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         ip to cert(value.asString).apply { verify(ca.publicKey) }
     }
 
+    val gateways = confirmedPeers(json, servers.keys)
+
     init {
         require(slot in 29..31 && id.matches(Regex("[a-f0-9]{32}")))
         require(servers.size in 1..32 && ca.basicConstraints >= 0)
@@ -43,6 +58,8 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         val proof = JsonParser.parseString(reply).asJsonObject["product"].asJsonObject
         require(proof["profile"].asString == "local-v1" && slot == 29)
         val next = json.deepCopy()
+        if (proof.has("gateways")) next.add("gateways", proof.get("gateways"))
+        confirmedPeers(next, servers.keys)
         for (field in listOf("id", "client", "expires", "jwt")) next.add(field, proof.get(field))
         // A paid renewal omits both fields. Never inherit the free timer.
         next.remove("freeDue")
@@ -68,6 +85,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
 
     fun material(cache: File, peer: String): Pair<File, SigningMaterial> {
         checkTime()
+        require(peer in gateways)
         val server = servers.getValue(peer).apply { checkValidity(java.util.Date(now() * 1000)) }
         val dir = java.nio.file.Files.createTempDirectory(cache.toPath(), "fw-").toFile()
         try {
@@ -82,17 +100,21 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         }
     }
 
-    fun session(preferred: String?, credentials: (String) -> Pair<File, SigningMaterial>): GatewaySession {
+    fun session(preferred: String?, allowed: () -> List<String>, credentials: (String) -> Pair<File, SigningMaterial>): GatewaySession {
         checkTime()
         require(slot in 29..31)
         fun select(peer: String): GatewaySession {
             require(peer in servers)
             return GatewaySession(peer, slot, "192.0.2.${slot+1}", overlap = true,
-                failover = { failed -> select(servers.keys.firstOrNull { it !in failed } ?: peer) },
+                failover = { failed ->
+                    val current = allowed()
+                    select(current.firstOrNull { it !in failed } ?: current.first())
+                },
                 alternate = { select(it) },
-                reserve = { servers.keys.firstOrNull { it != peer }?.let { select(it) } }
+                reserve = { allowed().firstOrNull { it != peer }?.let { select(it) } }
             ) { credentials(peer) }
         }
-        return select(preferred ?: servers.keys.first())
+        require(preferred == null || preferred in servers)
+        return select(preferred?.takeIf { it in gateways } ?: gateways.first())
     }
 }

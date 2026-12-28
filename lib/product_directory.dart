@@ -41,7 +41,19 @@ Map<String, dynamic> localProfile(
       )) {
     throw const FormatException('Invalid gateway group');
   }
+  // A receipt may narrow the pinned group. Keep both pins so that a
+  // subsequent renewal can restore a recovered peer without new trust.
+  final routes = product['gateways'];
+  if (product.containsKey('gateways') &&
+      (routes is! List ||
+          routes.isEmpty ||
+          routes.length > servers.length ||
+          routes.toSet().length != routes.length ||
+          routes.any((ip) => ip is! String || !servers.containsKey(ip)))) {
+    throw const FormatException('Invalid confirmed gateways');
+  }
   return {
+    'gateways': ?routes,
     for (final key in ['id', 'jwt', 'expires', 'client']) key: product[key],
     if (product['serverEpoch'] is int) 'serverEpoch': product['serverEpoch'],
     if (product['freeUntil'] is int) 'freeUntil': product['freeUntil'],
