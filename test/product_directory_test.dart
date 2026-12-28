@@ -13,7 +13,7 @@ void main() {
     expect(saved['ca'], 'root');
     expect(saved['servers'], pair['servers']);
   });
-  test('receipts restrict routes without adding or deleting pins', () {
+  test('receipts prioritize routes without adding or deleting pins', () {
     Map profile(Object? value) =>
         localProfile({...proof, 'gateways': value}, pair, 'root', '8.8.8.8');
     final result = profile(['1.1.1.1']);

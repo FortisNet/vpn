@@ -41,8 +41,8 @@ Map<String, dynamic> localProfile(
       )) {
     throw const FormatException('Invalid gateway group');
   }
-  // A receipt may narrow the pinned group. Keep both pins so that a
-  // subsequent renewal can restore a recovered peer without new trust.
+  // A receipt can prioritize only known pins. Keep the complete group
+  // for standby admission after a delayed publication or rolling restart.
   final routes = product['gateways'];
   if (product.containsKey('gateways') &&
       (routes is! List ||

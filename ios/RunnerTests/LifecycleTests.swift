@@ -18,9 +18,43 @@ struct LifecycleTests {
     #expect(try item.route(for: "a") == "b")
     #expect(throws: WireError.self) { try item.route(for: "c") }
     #expect(try item.confirmedPeers() == ["b"])
+    let order = try item.orderedPeers()
+    #expect(order == ["b","a"])
+    #expect(try item.route(for: "a", recovering: true) == "a")
+    #expect(throws: WireError.self) { try item.route(for: "c", recovering: true) }
+    #expect(ProductRecovery.next(order, last: "b", failed: ["b"], installed: false) == "a")
+    #expect(ProductRecovery.next(order, last: "a", failed: ["a","b"], installed: false) == nil)
+    #expect(ProductRecovery.next(order, last: "a", failed: ["a","b"], installed: true) == "b")
+    #expect(ProductRecovery.next(order, last: "b", failed: ["a","b"], installed: true) == "a")
+    #expect(ProductRecovery.next(["b"], last: "b", failed: ["b"], installed: false) == nil)
     for bad in [[], ["a","a"], ["c"]] {
       item.gateways = bad
       #expect(throws: WireError.self) { try item.confirmedPeers() }
+    }
+  }
+
+  @Test func secondOutageWhileRebuilding() throws {
+    for order in [["a", "b"], ["b", "a"]] {
+      var budget = RetryBudget()
+      budget.authenticated()
+      // B took over and A is still proving its path. Losing B must
+      // never promote the unverified candidate, even after admission.
+      var candidate = ExitHandoff(target: order[0], slot: 29)
+      #expect(throws: WireError.self) { try candidate.promote() }
+      _ = try candidate.admitted()
+      #expect(throws: WireError.self) { try candidate.promote() }
+      var last = order[1]
+      var failed = Set<String>()
+      for delay in [1.0, 2, 4, 8] {
+        failed.insert(last)
+        let wait = budget.next(renewing: false)
+        #expect(wait == delay)
+        let next = try #require(ProductRecovery.next(order, last: last, failed: failed, installed: true))
+        #expect(next != last)
+        last = next
+      }
+      let exhausted = budget.next(renewing: false)
+      #expect(exhausted == nil)
     }
   }
 

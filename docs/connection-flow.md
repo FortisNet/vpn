@@ -1,8 +1,20 @@
 # Fortis VPN connection and recovery guide
 
-## Stage 3.4 coordinated products
+## Stage 3.5 coordinated products
 
-A bind or renewal may return a list of confirmed gateway addresses. Keep the original pin group so a later renewal can restore a recovered standby. For this credential, select only confirmed addresses. For example, if the user tapped A and only B acknowledged the proof, use B when both addresses were already pinned. Reject an unknown address. A previously saved OS configuration can refer to A during that change. The iOS extension checks the saved address against the original pins and selects the current confirmed route.
+The app has two different lists. The local profile stores one or two trusted addresses and their pinned certificates. The account reply lists the gateways that have already confirmed the credential. Keep the full trusted group for the lifetime of the credential, including when the reply names only one gateway.
+
+Suppose you chose London B but only A has installed the proof. Start on A. Prepare B using the **same** device key and JWT. If B is still catching up, discard its failed attempt and keep A forwarding. Once B has the proof, it can become the parked standby without a new bind. When both confirm, honor a selected confirmed peer. A missing hint uses the local group. Reject malformed hints and addresses outside that group.
+
+| Event | Decision |
+| --- | --- |
+| A fails while B is parked | Follow the normal standby checks and transfer packet ownership once. |
+| A fails while B is preparing | Keep existing routes blocked during recovery. Attempt a fresh session on B. Never promote an unverified socket. |
+| B also fails before A has recovered | Rotate between pins within the platform retry budget. A terminal access or credential failure still stops retries. |
+| iOS remembers A but the reply contains only B | Validate A against the saved pins and start on B. A recovery attempt can subsequently select A. |
+| The credential expires during recovery | Apply the usual expiry and renewal rules. A peer change gives no extra free time. |
+
+See the [Stage 3.5 timeline, test procedures and limitations](../../account-page/docs/stage-3.5.md) and the platform-specific handoff checks below.
 
 A free account reads the free availability count. A new connection cannot take the paid reserve. A reconnect on a device that already holds a place can still try its authorized peers. A directory count cannot grant access. See the [gateway failure timeline and test boundaries](../../account-page/docs/stage-3.4.md).
 
