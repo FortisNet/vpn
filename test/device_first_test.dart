@@ -289,6 +289,27 @@ void main() {
       expect(calls, ['vpn/device/begin', 'vpn/device/finish']);
     },
   );
+  test(
+    'signed registration keeps the binding and skips platform evidence',
+    () async {
+      final result = await registerInstallation(
+        platform: 'ios',
+        sign: (value) async => {'device': 'a' * 124, 'proof': value},
+        bind: (_) async => 'binding',
+        attest: (_) async => fail('Unexpected platform request'),
+        request: (path, body) async {
+          expect(body['binding'], 'binding');
+          if (path.endsWith('begin')) {
+            return {'challenge': 'c' * 43, 'attestation': 'signed'};
+          }
+          expect(body.containsKey('evidence'), isFalse);
+          expect(body['proof'], body['challenge']);
+          return {'session': 's' * 43, 'service': 'vpn'};
+        },
+      );
+      expect(result, 's' * 43);
+    },
+  );
   test('missing evidence and swapped keys stop registration', () async {
     for (final changed in [true, false]) {
       var n = 0;

@@ -41,7 +41,7 @@ Future<String> registerInstallation({
   }
   final evidence = switch (begin['attestation']) {
     'attested' => await attest(challenge),
-    'local' => null,
+    'local' || 'signed' => null,
     _ => throw const FormatException('Unknown verification policy'),
   };
   if (begin['attestation'] == 'attested' &&

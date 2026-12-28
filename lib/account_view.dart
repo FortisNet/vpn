@@ -1386,9 +1386,11 @@ extension _View on _AccountGateState {
           row('Platform', profile.platform),
           row(
             'Verification',
-            profile.assurance == 'local'
-                ? 'Local test · platform checks simulated'
-                : 'Verified by the platform service',
+            switch (profile.assurance) {
+              'local' => 'Local test · platform checks simulated',
+              'attested' => 'Verified by the platform service',
+              _ => 'Signed device key',
+            },
           ),
           row('Sign-in', 'Device key · no email or password'),
           if (identity != null)
