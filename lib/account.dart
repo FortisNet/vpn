@@ -194,7 +194,7 @@ class AccountClient {
           'purchase_in_progress' => 'Check the store where you started the purchase. Retry after five minutes if you did not pay.',
           'recovery_denied' => 'Check both codes and use a device without another purchase. Approval may have expired.',
           'manage_subscription' => 'You already have a subscription or checkout in progress. Refresh My Account.',
-          'offer_unavailable' => 'This offer has changed. Refresh My Account.',
+          'offer_unavailable' || 'price_changed' => 'This offer has changed. Refresh My Account.',
           'subscription_required' => 'An active VPN plan is required.',
           _ => 'Request declined. Check your account and try again.',
         }, code is String ? code : null);
@@ -1095,7 +1095,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     };
     if (guest && !hosted) {
       if (term == null) return;
-      return guestPayment(id);
+      return guestPayment(id, displayed: term);
     }
     final data = await api.request('vpn/checkout', {
       if (hosted) ...{
@@ -1385,9 +1385,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void syncForeground() {
     if (!mounted || !foreground || busy) return;
     if (api.session == null) {
-      if (_held) unawaited(_unlessHeld(checkOffer));
-    } else if (Platform.isAndroid && store) {
-      queriedPlaySession = null;
+      if (_held || (direct && purchasesEnabled)) {
+        unawaited(_unlessHeld(checkOffer));
+      }
+    } else if (store) {
+      // Both stores can gain or lose products while the app is backgrounded.
+      if (Platform.isAndroid) queriedPlaySession = null;
       run(() => _unlessHeld(refresh), automatic: true, readingAccess: true);
     } else {
       sync();
@@ -2267,6 +2270,17 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         } on MissingPluginException {
           /* Unsupported preview host. */
         }
+      }
+      // A lightweight access poll can precede a full store refresh.
+      // Never retain cards removed by that newer access response.
+      if (!next.canSubscribe) {
+        offers = [];
+      } else if (store && offers.isNotEmpty) {
+        final ids = availableProducts(
+          next.storeProducts,
+          Platform.isAndroid ? 'play' : 'apple',
+        );
+        offers = offers.where((item) => ids.contains(item.id)).toList();
       }
       plan = next;
       _held = false;

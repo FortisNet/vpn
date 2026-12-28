@@ -211,6 +211,7 @@ void main() {
         expect(api.order, {
           'provider': 'stripe',
           'quarterly': true,
+          'displayed': {'amount': '8.07', 'currency': 'USD'},
           'authorization': {
             'challenge': 'c' * 43,
             'device': 'd' * 124,

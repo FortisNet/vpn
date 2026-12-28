@@ -4,6 +4,12 @@
 
 Browse without signing in. A new verified installation can qualify for an introductory hour. After that, the default is 15 minutes every three hours. The app shows the actual offer before you connect. No card is required.
 
+## When the offer changes
+
+The account service decides which products can be offered. The app reads the latest terms on account refresh or when returning to the foreground. If you see free access today and the operator enables monthly purchases tomorrow, reopen the same installation to see the available store price. If sales are paused again, the app removes its purchase offers on refresh. An existing paid term continues and restore stays available.
+
+For example, if a direct checkout showed GBP 2.50 and the operator changes it to GBP 3.00, the service refuses the old quote. Refresh and review the new amount before continuing. App Store and Google Play prices come from the local store. An internal tester banner does not guarantee sandbox payments.
+
 ## Choose your next step
 
 The gear menu opens **My VPN** for the original guest installation. A linked profile uses **My Account**. Open **Subscriptions** for access and **Payments** for receipts. Pull down to refresh. A receipt shows a transaction. The access deadline tells you whether the service currently permits a connection. The dashboard shows whether the VPN is actually protecting traffic.

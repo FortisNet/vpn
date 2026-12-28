@@ -5,7 +5,7 @@ set -eu
 umask 077
 tier=${FORTIS_ENV:-tester}
 case "$tier" in
-  tester) payments=false; tester=true ;;
+  tester) payments=true; tester=true ;;
   review|production) payments=true; tester=false ;;
   *) echo "Expected tester, review or production" >&2; exit 2 ;;
 esac

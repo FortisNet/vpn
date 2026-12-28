@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/account.dart';
+import 'package:fortis_vpn/account_plan.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'automatic_access_test.dart' show identity;
@@ -82,6 +83,45 @@ class JourneyApi extends AccountClient with DirectGateway {
 }
 
 void main() {
+  test('regional checkout keeps currency and rejects unsupported codes', () {
+    final terms = WebTerm.parse([
+      for (final currency in ['XXX', 'GBP'])
+        {
+          'months': 1,
+          'amount': '2.50',
+          'currency': currency,
+          'discountPercent': 0,
+        },
+    ]);
+    expect(terms.single.priceLabel, '2.50 GBP');
+  });
+
+  testWidgets('signed-out preview changes on resume without a reinstall', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = JourneyApi()..freeOnly = true;
+    await t.pumpWidget(
+      AccountGate(
+        client: api,
+        enablePurchases: true,
+        directDistribution: true,
+        child: const Text('Tunnel'),
+      ),
+    );
+    await t.pumpAndSettle();
+    AccountGate.showAccount(t.element(find.text('Tunnel')));
+    await t.pumpAndSettle();
+    expect(find.text('Buy'), findsNothing);
+    for (final free in [false, true]) {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      api.freeOnly = free;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('Buy'), free ? findsNothing : findsOneWidget);
+    }
+  });
+
   for (final signedIn in [false, true]) {
     testWidgets('free-only hides even stale prices (signed in $signedIn)', (
       t,

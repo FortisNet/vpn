@@ -45,9 +45,12 @@ void main() {
             directDistribution: const bool.hasEnvironment('FORTIS_DIRECT_DISTRIBUTION')
                 ? const bool.fromEnvironment('FORTIS_DIRECT_DISTRIBUTION')
                 : kDebugMode && Platform.isMacOS,
-            enablePurchases:
-                !const bool.fromEnvironment('FORTIS_TESTER') &&
-                const bool.fromEnvironment('FORTIS_PAYMENTS', defaultValue: true),
+            // The tester banner is independent of live catalogue availability.
+            // An explicit false is reserved for permanently sales-disabled builds.
+            enablePurchases: const bool.fromEnvironment(
+              'FORTIS_PAYMENTS',
+              defaultValue: true,
+            ),
             child: app,
           )
         : app,

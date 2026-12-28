@@ -73,9 +73,14 @@ class StoreNotice {
 }
 
 class WebTerm {
-  const WebTerm(this.months, this.amount, this.discount);
+  const WebTerm(
+    this.months,
+    this.amount,
+    this.discount, [
+    this.currency = 'USD',
+  ]);
   final int months, discount;
-  final String amount;
+  final String amount, currency;
 
   static Iterable<WebTerm> parse(Object? items) sync* {
     if (items is! List) return;
@@ -83,24 +88,37 @@ class WebTerm {
     for (final item in items) {
       if (item case {
         'months': final int months,
-        'currency': 'USD',
+        'currency': final String currency,
         'amount': final String amount,
         'discountPercent': final int discount,
       }) {
-        if ({1, 3, 12}.contains(months) &&
+        if (const {
+              'USD',
+              'EUR',
+              'GBP',
+              'CAD',
+              'AUD',
+              'PLN',
+              'CHF',
+              'NZD',
+              'SEK',
+              'NOK',
+              'DKK',
+            }.contains(currency) &&
+            {1, 3, 12}.contains(months) &&
             discount >= 0 &&
             discount < 100 &&
             RegExp(r'^[0-9]{1,10}\.[0-9]{2}$').hasMatch(amount) &&
             amount != '0.00' &&
             seen.add(months)) {
-          yield WebTerm(months, amount, discount);
+          yield WebTerm(months, amount, discount, currency);
         }
       }
     }
   }
 
   String get priceLabel =>
-      '\$$amount USD${discount > 0 ? ' · Save $discount%' : ''}';
+      '${currency == 'USD' ? r'$' : ''}$amount $currency${discount > 0 ? ' · Save $discount%' : ''}';
   String get label =>
       '${months == 1 ? '1 month' : '$months months'} · $priceLabel';
 }

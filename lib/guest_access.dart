@@ -141,7 +141,7 @@ extension _GuestAccess on _AccountGateState {
     message = 'Plan moved. Save a new recovery code on this device.';
   }
 
-  Future<void> guestPayment(String action) async {
+  Future<void> guestPayment(String action, {WebTerm? displayed}) async {
     final data = plan;
     final manage = action == 'manage';
     final pending = action == 'continue' || action == 'cancel';
@@ -201,6 +201,11 @@ extension _GuestAccess on _AccountGateState {
                 'action': action,
               } else ...{
                 'provider': bitcoin ? 'btc' : 'stripe',
+                if (displayed != null)
+                  'displayed': {
+                    'amount': displayed.amount,
+                    'currency': displayed.currency,
+                  },
                 if (action == 'year') 'annual': true,
                 if (action == 'quarter') 'quarterly': true,
               },

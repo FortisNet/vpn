@@ -20,30 +20,30 @@ class Guest extends AccountClient {
   final bool expired;
   final bool linked;
   final bool enabled;
-  bool paid = false;
+  bool paid = false, freeOnly = false;
   int checks = 0;
   @override
   Future<Map<String, dynamic>> request(
     String path, [
     Map<String, dynamic>? body,
   ]) async {
-    expect(session, 'guest');
+    expectSync(session, 'guest');
     if (path == 'auth/delegate/request') {
-      expect(body?['device'], 'pub');
-      expect(body?['binding'], directProduct ? bindingProof : null);
+      expectSync(body?['device'], 'pub');
+      expectSync(body?['binding'], directProduct ? bindingProof : null);
       return {'code': 'ABCDEF123456', 'secret': 'a' * 43, 'service': 'vpn'};
     }
     if (path == 'vpn/purchase-check') {
-      expect(body?['sku'], sku);
+      expectSync(body?['sku'], sku);
       checks++;
       return {'account': owner};
     }
     if (path == 'vpn/apple' || path == 'vpn/play') {
-      expect(body?['receipt'], 'fixture');
+      expectSync(body?['receipt'], 'fixture');
       paid = true;
       return {};
     }
-    expect(path, 'vpn');
+    expectSync(path, 'vpn');
     return {
       'account': owner,
       'trial': expired ? 'customer' : 'expired',
@@ -54,6 +54,7 @@ class Guest extends AccountClient {
         'version': 1,
         if (expired && !paid)
           'lastPeriod': {'kind': 'subscription', 'end': '2024-02-20T12:30:00Z'},
+        'freeOnly': freeOnly,
         'canSubscribe': !paid,
         'voucherEnabled': true,
         'capabilities': [
@@ -110,6 +111,37 @@ class Store extends Fake implements InAppPurchase {
 }
 
 void main() {
+  testWidgets('same installation refreshes free, store and free again', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'fortis.vpn.session.v1': 'guest',
+    });
+    final api = Guest(true, expired: true)..freeOnly = true;
+    final store = Store();
+    addTearDown(store.stream.close);
+    await t.pumpWidget(
+      AccountGate(
+        client: api,
+        enablePurchases: true,
+        purchaseStore: store,
+        child: const Text('Globe'),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('£4'), findsNothing);
+    for (final free in [false, true]) {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      api.freeOnly = free;
+      await t.pump();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.textContaining('£4'), free ? findsNothing : findsOneWidget);
+    }
+    expect(store.order, isNull);
+    expect(api.checks, 0);
+  });
+
   for (final linked in [true, false]) {
     testWidgets('expired plan opens ${linked ? "account" : "guest sign-in"}', (
       t,
