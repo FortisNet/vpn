@@ -199,20 +199,26 @@ struct ProductProfile: Codable {
   var serverEpoch: Int64? = nil
   var gateways: [String]? = nil
 
-  // Keep both original pins so a later renewal can restore the standby.
+  // The receipt orders the pinned group at issue time. Later publication
+  // can make the same credential usable on the second pin.
   func confirmedPeers() throws -> [String] {
     let peers = gateways ?? servers.keys.sorted()
-    guard !peers.isEmpty, Set(peers).count == peers.count,
+    guard (1...2).contains(servers.count), !peers.isEmpty, Set(peers).count == peers.count,
           peers.allSatisfy({ servers[$0] != nil }) else { throw WireError.profile }
     return peers
   }
 
-  // The OS can remember an earlier primary after a renewal. Redirect
-  // only an address already in this profile's pinned group.
-  func route(for preferred: String) throws -> String {
+  func orderedPeers() throws -> [String] {
+    let confirmed = try confirmedPeers()
+    return confirmed + servers.keys.filter { !confirmed.contains($0) }.sorted()
+  }
+
+  // Initial connection prefers a confirmed address. Recovery must keep
+  // the alternate selected by the retry loop, even with a singleton hint.
+  func route(for preferred: String, recovering: Bool = false) throws -> String {
     guard servers[preferred] != nil else { throw WireError.profile }
     let peers = try confirmedPeers()
-    return peers.contains(preferred) ? preferred : peers[0]
+    return recovering || peers.contains(preferred) ? preferred : peers[0]
   }
 
   // The monotonic clock includes sleep. A new installation always replaces
@@ -239,7 +245,7 @@ struct ProductProfile: Codable {
   }
 
   func profile(_ device: Data, now: Int64) throws -> Profile {
-    let peers = try confirmedPeers()
+    let peers = try orderedPeers()
     let now = credentialTime(wall: now)
     guard expires > now, expires <= now + 3605, (29...31).contains(slot),
           id.range(of: "^[a-f0-9]{32}\\z", options: .regularExpression) != nil,

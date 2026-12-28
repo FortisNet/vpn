@@ -56,6 +56,15 @@ def build(tmp):
     shutil.copy(HERE / "Check.java", tmp / "android/probe/src/main/java/io/fortisnet/probe")
     # Stub the account transport at the HTTP boundary. All credential reads,
     # Keystore writes, worker retries, TUN handling and timers are real.
+    # Record only the loopback destinations in this disposable build.
+    # Observe real worker attempts without replacing the handshake or retry policy.
+    service = src / "FortisService.kt"
+    launch = "                            val (dir, key) = try"
+    text = service.read_text()
+    if text.count(launch) != 1:
+        raise RuntimeError("Unexpected worker launch")
+    trace = '                            java.io.File(filesDir, "attempts").appendText(target.gateway + " ")'
+    service.write_text(text.replace(launch, trace + "\n" + launch))
     managed = src / "ManagedDevice.kt"
     original = managed.read_text()
     gate = "val url = when (path) {"
@@ -118,13 +127,14 @@ def profile(tmp):
     run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
         "-nodes", "-subj", "/CN=FortisLab", "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE",
         "-keyout", "key.pem", "-out", "ca.pem", cwd=tmp)
-    for name in ("client", "server"):
+    for name in ("client", "server", "standby"):
         run("openssl", "x509", "-new", "-force_pubkey", "device.pem", "-CA", "ca.pem",
             "-CAkey", "key.pem", "-subj", "/CN=" + name, "-days", "1", "-out", name + ".pem", cwd=tmp)
     def cert(name):
         return "".join((tmp / (name + ".pem")).read_text().splitlines()[1:-1])
     return dict(slot=29, jwt="fixture.local.only", ca=cert("ca"), client=cert("client"),
-                servers={"127.0.0.1": cert("server")})
+                servers={"127.0.0.1": cert("server"), "127.0.0.2": cert("standby")},
+                gateways=["127.0.0.1"])
 
 
 def exercise(tmp, port):
@@ -144,7 +154,7 @@ def exercise(tmp, port):
             time.sleep(1)
     print("PASS independent TCP before VPN start", flush=True)
 
-    def start(seconds, paid=False, credential=None, delivery_delay=0):
+    def start(seconds, paid=False, credential=None, delivery_delay=0, alternate=False):
         now = int(shell("date", "+%s"))
         data = dict(fixture, id=os.urandom(16).hex(), expires=now + (credential or seconds))
         if not paid:
@@ -160,13 +170,20 @@ def exercise(tmp, port):
         if shell("run-as", APP, "cat", "files/fixture") != payload.decode():
             raise RuntimeError("Fixture transfer failed")
         start_at = time.monotonic()
-        step("paid" if paid else "start")
+        step("paid" if paid else "alternate" if alternate else "start")
         wait_for(route)
         return start_at
 
     # Denied renewal and a short credential cannot release a longer window.
-    t = start(12, credential=4)
+    # The explicit selection is pinned but unconfirmed. A stale service
+    # equality check used to reject the confirmed alternative before TUN setup.
+    t = start(12, credential=4, alternate=True)
+    print("PASS unconfirmed pinned selection allowed service startup", flush=True)
     time.sleep(5)
+    attempts = shell("run-as", APP, "cat", "files/attempts").split()
+    if attempts != ["127.0.0.1", "127.0.0.2"]:
+        raise RuntimeError("Expected confirmed endpoint then one alternate on closed UDP ports")
+    print("PASS first handshake refused, tried the other pin exactly once", flush=True)
     if not route():
         raise RuntimeError("Route lost at early credential expiry")
     probe(port, "blocked")

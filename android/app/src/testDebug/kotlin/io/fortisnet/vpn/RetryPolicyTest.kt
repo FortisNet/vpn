@@ -17,6 +17,18 @@ class RetryPolicyTest {
         assertEquals(1000L, policy.nextDelay(failure = Failure.TRANSPORT, writeFailed = true))
     }
 
+    @Test fun closedPortAllowsOnlyOneColdAlternateBeforeAdmission() {
+        val policy = RetryPolicy()
+        assertNull(policy.nextDelay())
+        assertNull(policy.nextDelay(failure = Failure.ACCESS, coldAlternate = true))
+        assertNull(policy.nextDelay(failure = Failure.CREDENTIAL, coldAlternate = true))
+        assertNull(policy.nextDelay(renewal = true, coldAlternate = true))
+        assertEquals(1000L, policy.nextDelay(coldAlternate = true))
+        assertNull(policy.nextDelay(coldAlternate = true))
+        policy.ready()
+        assertEquals(1000L, policy.nextDelay())
+    }
+
     @Test fun admissionErrors() {
         val policy = RetryPolicy()
         assertEquals(1000L, policy.nextDelay(false, Failure.admission(java.net.UnknownHostException())))

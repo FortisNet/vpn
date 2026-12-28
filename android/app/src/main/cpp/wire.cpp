@@ -107,6 +107,11 @@ Java_io_fortisnet_vpn_FortisService_transferWithAdapter(JNIEnv* env, jobject ser
       (void)::send(control, "E", 1, MSG_NOSIGNAL | MSG_DONTWAIT);
     }
     if (stage == "handshake expired" || stage == "handshake refused") reason = "handshake";
+    // The endpoint can fail immediately (for example, UDP port closed).
+    // Only this pre-admission event allows a cold alternate. A pin error,
+    // account denial or generic control-channel EOF must not signal it.
+    if (stage == "handshake refused")
+      (void)::send(control, "F", 1, MSG_NOSIGNAL | MSG_DONTWAIT);
     if (stage == "peer pin") reason = "pin";
     __android_log_print(ANDROID_LOG_WARN, "FortisWire", "Worker stopped at %s", reason);
     return JNI_FALSE;

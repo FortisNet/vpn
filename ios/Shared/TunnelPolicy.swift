@@ -149,6 +149,17 @@ struct StandbySchedule {
   }
 }
 
+// Only a transport loss may initiate another attempt. The cold path has
+// no authenticated owner and gets at most one other pinned address.
+enum ProductRecovery {
+  static func next(_ order: [String], last: String, failed: Set<String>, installed: Bool) -> String? {
+    guard order.contains(last) else { return nil }
+    if let unused = order.first(where: { !failed.contains($0) }) { return unused }
+    guard installed else { return nil }
+    return order.first(where: { $0 != last }) ?? last
+  }
+}
+
 struct RetryBudget {
   private var remaining = 0
   private var rounds = 0

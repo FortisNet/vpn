@@ -228,11 +228,14 @@ class FortisService : VpnService() {
             retain = action == StartAction.FAIL && StartPolicy.retains(ready, consent)
             check(action != StartAction.FAIL)
             System.loadLibrary("fortis_client")
+            val selected = intent?.getStringExtra("gateway")
             val target = if (managed.hasProduct()) {
-                managed.productSession(intent?.getStringExtra("gateway"))
+                // ProductRoutes validates the selection against the local pins.
+                // A different pin may be the only confirmed one at startup.
+                managed.productSession(selected)
             } else if (managed.present()) {
                 val profile = managed.read()
-                val preferred = intent?.getStringExtra("gateway") ?: profile.gateway
+                val preferred = selected ?: profile.gateway
                 require(preferred == profile.gateway || preferred in profile.backups)
                 fun sessionFor(address: String, standby: Boolean = false, primary: String? = null): GatewaySession {
                     var first = standby
@@ -257,9 +260,9 @@ class FortisService : VpnService() {
                     }
                 }
                 sessionFor(preferred)
-            } else Provisioning.fixture(this)
-            intent?.getStringExtra("gateway")?.let { selected ->
-                check(managed.present() && selected == target.gateway)
+            } else {
+                check(selected == null)
+                Provisioning.fixture(this)
             }
             val full = target.full
             val networks = getSystemService(ConnectivityManager::class.java)
@@ -421,6 +424,7 @@ class FortisService : VpnService() {
             var renewal = false
             var writeFailed = false
             var answered = false
+            var coldAlternate = false
             var attemptAt = SystemClock.elapsedRealtime()
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
@@ -468,6 +472,7 @@ class FortisService : VpnService() {
                 while (session == generation) {
                     val id = token.incrementAndGet()
                     answered = false
+                    coldAlternate = false
                     attemptAt = SystemClock.elapsedRealtime()
                     val ui = try {
                         openWorker(session, device, target, id, onFailure = reason::set).also {
@@ -475,6 +480,8 @@ class FortisService : VpnService() {
                             // P follows the completed handshake. Silence until
                             // then is a path failure, not a refusal.
                             val first = read(it)
+                            coldAlternate = first == 'F'.code && target.pairedProduct &&
+                                tried.isEmpty() && !renewal
                             answered = true
                             check(first == 'P'.code && read(it) == target.slot)
                         }
@@ -778,7 +785,7 @@ class FortisService : VpnService() {
                         pending?.let { finishSwitch(it, false) }
                         val failure = reason.get()
                         val delay = policy.nextDelay(renewal, failure, writeFailed,
-                            Reach.of(transport.online, answered, elapsed))
+                            Reach.of(transport.online, answered, elapsed), coldAlternate)
                         // Rejected access must not restart on its own.
                         if (failure.terminal) getSharedPreferences("protection", MODE_PRIVATE)
                             .edit().remove("started").apply()

@@ -608,7 +608,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
     let allowed = Set(backups.keys).union([profile.gateway])
     if id.hasPrefix("direct-") {
-      peer = allowed.sorted().first(where: { !failed.contains($0) }) ?? peer
+      if let last = peer {
+        peer = ProductRecovery.next([profile.gateway] + backups.keys.sorted(),
+          last: last, failed: failed, installed: true) ?? last
+      }
       prepareSession()
       return
     }
@@ -678,7 +681,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         // A renewal on the standby can leave the OS configuration
         // pointing at the old primary. Validate both pins before switching.
         _ = try product.route(for: configured)
-        target = try product.route(for: peer)
+        target = try product.route(for: peer, recovering: !failed.isEmpty)
       } else {
         _ = try signed.forPeer(configured)
       }
@@ -894,6 +897,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     transport.cancel()
     if !renewing, let peer { failed.insert(peer) }
     suspend()
+    // No routes exist during the first handshake. A silent first exit
+    // can fail before RetryBudget has ever been armed. Try its peer once.
+    if !routesInstalled, !renewing, reason == .handshakeFailed || reason == .setupTimeout,
+       profileID?.hasPrefix("direct-") == true, let last = peer,
+       let product = try? Identity.product(), let order = try? product.orderedPeers(),
+       let alternate = ProductRecovery.next(order, last: last, failed: failed, installed: false) {
+      peer = alternate
+      prepareSession()
+      return
+    }
     // After a previously authenticated session, keep the default routes
     // while retrying and after the last retry, until an explicit disconnect.
     let delay = retry.next(renewing: renewing)

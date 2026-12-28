@@ -7,17 +7,34 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 
-// A receipt can only narrow the local catalogue. Reject malformed lists
-// instead of silently widening them to the complete group.
-internal fun confirmedPeers(json: com.google.gson.JsonObject, pins: Set<String>): List<String> {
-    val list = json.get("gateways") ?: return pins.toList()
+// Confirmations describe installation at issue time. They may prioritize
+// existing pins, but can never add an address to the trusted group.
+internal class ProductRoutes(private val confirmed: List<String>, pins: Set<String>) {
+    init {
+        require(pins.size in 1..2 && confirmed.isNotEmpty())
+        require(confirmed.distinct() == confirmed && pins.containsAll(confirmed))
+    }
+    val ordered = confirmed + (pins - confirmed.toSet()).sorted()
+
+    fun initial(preferred: String?): String {
+        require(preferred == null || preferred in ordered)
+        return preferred?.takeIf { it in confirmed } ?: confirmed.first()
+    }
+}
+
+// Once every address has failed, rotate away from the last attempt. The
+// retry policy still owns backoff, route blocking and terminal failures.
+internal fun nextProductPeer(order: List<String>, last: String, failed: Set<String>) =
+    order.firstOrNull { it !in failed } ?: order.firstOrNull { it != last } ?: order.first()
+
+internal fun productRoutes(json: com.google.gson.JsonObject, pins: Set<String>): ProductRoutes {
+    val list = json.get("gateways") ?: return ProductRoutes(pins.toList(), pins)
     require(list.isJsonArray)
     val routes = list.asJsonArray.map {
         require(it.isJsonPrimitive && it.asJsonPrimitive.isString)
         it.asString
     }
-    require(routes.isNotEmpty() && routes.distinct() == routes && pins.containsAll(routes))
-    return routes
+    return ProductRoutes(routes, pins)
 }
 
 /** Catalogue pins with a build-provisioned CA. Local checks never substitute for gateway JWT verification. */
@@ -45,11 +62,12 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         ip to cert(value.asString).apply { verify(ca.publicKey) }
     }
 
-    val gateways = confirmedPeers(json, servers.keys)
+    private val routes = productRoutes(json, servers.keys)
+    val gateways = routes.ordered
 
     init {
         require(slot in 29..31 && id.matches(Regex("[a-f0-9]{32}")))
-        require(servers.size in 1..32 && ca.basicConstraints >= 0)
+        require(servers.size in 1..2 && ca.basicConstraints >= 0)
         require(client.publicKey.encoded.contentEquals(keys.public.encoded))
         require(jwt.length in 1..768 && jwt.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+")))
     }
@@ -59,7 +77,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         require(proof["profile"].asString == "local-v1" && slot == 29)
         val next = json.deepCopy()
         if (proof.has("gateways")) next.add("gateways", proof.get("gateways"))
-        confirmedPeers(next, servers.keys)
+        productRoutes(next, servers.keys)
         for (field in listOf("id", "client", "expires", "jwt")) next.add(field, proof.get(field))
         // A paid renewal omits both fields. Never inherit the free timer.
         next.remove("freeDue")
@@ -106,15 +124,15 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         fun select(peer: String): GatewaySession {
             require(peer in servers)
             return GatewaySession(peer, slot, "192.0.2.${slot+1}", overlap = true,
+                pairedProduct = servers.size == 2,
                 failover = { failed ->
                     val current = allowed()
-                    select(current.firstOrNull { it !in failed } ?: current.first())
+                    select(nextProductPeer(current, peer, failed))
                 },
                 alternate = { select(it) },
                 reserve = { allowed().firstOrNull { it != peer }?.let { select(it) } }
             ) { credentials(peer) }
         }
-        require(preferred == null || preferred in servers)
-        return select(preferred?.takeIf { it in gateways } ?: gateways.first())
+        return select(routes.initial(preferred))
     }
 }

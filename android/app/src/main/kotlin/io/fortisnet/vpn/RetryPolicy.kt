@@ -58,6 +58,7 @@ internal class RetryPolicy {
         fun resumeDelay(resumes: Int): Long =
             if (resumes <= 1) 0L else (1000L shl (resumes - 2).coerceAtMost(5)).coerceAtMost(30000L)
     }
+    private var usedColdAlternate = false
     private var verified = false
     private var attempts = 0
     private var silent = 0
@@ -76,12 +77,17 @@ internal class RetryPolicy {
     }
 
     fun nextDelay(renewal: Boolean = false, failure: Failure = Failure.GATEWAY,
-                  writeFailed: Boolean = false, reach: Reach = Reach.ANSWERED): Long? {
+                  writeFailed: Boolean = false, reach: Reach = Reach.ANSWERED,
+                  coldAlternate: Boolean = false): Long? {
         healing = false
         if (failure.terminal) return null
         if (!verified && failure != Failure.TRANSPORT) {
-            // A gateway that answers and refuses is never asked again.
-            if (reach == Reach.ANSWERED) return null
+            // Only the native pre-admission handshake signal on a paired
+            // product earns one fresh attempt on the other pinned address.
+            if (reach == Reach.ANSWERED) {
+                if (!coldAlternate || usedColdAlternate || renewal) return null
+                usedColdAlternate = true
+            }
             if (reach == Reach.SILENT && ++silent > SILENT_LIMIT) {
                 healing = true
                 return null
