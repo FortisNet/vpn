@@ -14,6 +14,8 @@ Suppose you chose London B but only A has installed the proof. Start on A. Prepa
 | iOS remembers A but the reply contains only B | Validate A against the saved pins and start on B. A recovery attempt can subsequently select A. |
 | The credential expires during recovery | Apply the usual expiry and renewal rules. A peer change gives no extra free time. |
 
+A closed UDP port can fail before the silence timer runs. The Android worker reports a refused handshake before admission using a local control message. On a two-pin direct profile the first such failure gets one attempt on the other pin after one second. A pin mismatch, rejected credential or unexplained worker exit cannot request this exception. The emulator regression explicitly selects the unconfirmed address, checks that the service starts and records both loopback attempts.
+
 See the [Stage 3.5 timeline, test procedures and limitations](../../account-page/docs/stage-3.5.md) and the platform-specific handoff checks below.
 
 A free account reads the free availability count. A new connection cannot take the paid reserve. A reconnect on a device that already holds a place can still try its authorized peers. A directory count cannot grant access. See the [gateway failure timeline and test boundaries](../../account-page/docs/stage-3.4.md).

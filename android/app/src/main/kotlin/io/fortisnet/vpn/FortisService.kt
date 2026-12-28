@@ -424,6 +424,7 @@ class FortisService : VpnService() {
             var renewal = false
             var writeFailed = false
             var answered = false
+            var coldAlternate = false
             var attemptAt = SystemClock.elapsedRealtime()
             var old: ParcelFileDescriptor? = null
             var candidate: ParcelFileDescriptor? = null
@@ -471,6 +472,7 @@ class FortisService : VpnService() {
                 while (session == generation) {
                     val id = token.incrementAndGet()
                     answered = false
+                    coldAlternate = false
                     attemptAt = SystemClock.elapsedRealtime()
                     val ui = try {
                         openWorker(session, device, target, id, onFailure = reason::set).also {
@@ -478,6 +480,8 @@ class FortisService : VpnService() {
                             // P follows the completed handshake. Silence until
                             // then is a path failure, not a refusal.
                             val first = read(it)
+                            coldAlternate = first == 'F'.code && target.pairedProduct &&
+                                tried.isEmpty() && !renewal
                             answered = true
                             check(first == 'P'.code && read(it) == target.slot)
                         }
@@ -781,7 +785,7 @@ class FortisService : VpnService() {
                         pending?.let { finishSwitch(it, false) }
                         val failure = reason.get()
                         val delay = policy.nextDelay(renewal, failure, writeFailed,
-                            Reach.of(transport.online, answered, elapsed))
+                            Reach.of(transport.online, answered, elapsed), coldAlternate)
                         // Rejected access must not restart on its own.
                         if (failure.terminal) getSharedPreferences("protection", MODE_PRIVATE)
                             .edit().remove("started").apply()

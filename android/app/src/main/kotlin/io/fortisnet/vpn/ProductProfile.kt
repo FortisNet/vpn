@@ -124,6 +124,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         fun select(peer: String): GatewaySession {
             require(peer in servers)
             return GatewaySession(peer, slot, "192.0.2.${slot+1}", overlap = true,
+                pairedProduct = servers.size == 2,
                 failover = { failed ->
                     val current = allowed()
                     select(nextProductPeer(current, peer, failed))

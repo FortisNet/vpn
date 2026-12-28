@@ -56,6 +56,15 @@ def build(tmp):
     shutil.copy(HERE / "Check.java", tmp / "android/probe/src/main/java/io/fortisnet/probe")
     # Stub the account transport at the HTTP boundary. All credential reads,
     # Keystore writes, worker retries, TUN handling and timers are real.
+    # Record only the loopback destinations in this disposable build.
+    # Observe real worker attempts without replacing the handshake or retry policy.
+    service = src / "FortisService.kt"
+    launch = "                            val (dir, key) = try"
+    text = service.read_text()
+    if text.count(launch) != 1:
+        raise RuntimeError("Unexpected worker launch")
+    trace = '                            java.io.File(filesDir, "attempts").appendText(target.gateway + " ")'
+    service.write_text(text.replace(launch, trace + "\n" + launch))
     managed = src / "ManagedDevice.kt"
     original = managed.read_text()
     gate = "val url = when (path) {"
@@ -171,6 +180,10 @@ def exercise(tmp, port):
     t = start(12, credential=4, alternate=True)
     print("PASS unconfirmed pinned selection allowed service startup", flush=True)
     time.sleep(5)
+    attempts = shell("run-as", APP, "cat", "files/attempts").split()
+    if attempts != ["127.0.0.1", "127.0.0.2"]:
+        raise RuntimeError("Expected confirmed endpoint then one alternate on closed UDP ports")
+    print("PASS first handshake refused, tried the other pin exactly once", flush=True)
     if not route():
         raise RuntimeError("Route lost at early credential expiry")
     probe(port, "blocked")

@@ -13,6 +13,7 @@ internal class GatewaySession(
     val failover: ((Set<String>) -> GatewaySession)? = null,
     val alternate: ((String) -> GatewaySession)? = null,
     val reserve: (() -> GatewaySession?)? = null,
+    val pairedProduct: Boolean = false,
     val credentials: () -> Pair<File, SigningMaterial>
 )
 
