@@ -44,7 +44,7 @@ class RegisteredNode {
       gatewayCost ??
       5500 +
           25 * (cpuPercent ?? 100) +
-          2000 * (32 - (availableSlots ?? 0)) ~/ 32;
+          2000 * (32 - (availableSlots ?? 0).clamp(0, 32)) ~/ 32;
 
   int get lifetime => availableSlots == null ? 90 : 20;
 
@@ -190,13 +190,14 @@ class DirectorySnapshot {
               pool['free'] is! int ||
               pool['free'] < 0 ||
               pool['free'] > pool['paid'] ||
-              pool['paid'] > 28)) {
+              pool['paid'] > 252)) {
         throw const FormatException('Invalid app capacity');
       }
       final slots = pool is Map
           ? (pool['fresh'] == true ? pool['paid'] : 0)
           : entry['availableSlots'];
-      if (slots != null && (slots is! int || slots < 0 || slots > 32)) {
+      if (slots != null &&
+          (slots is! int || slots < 0 || slots > (pool is Map ? 252 : 32))) {
         throw const FormatException('Invalid available slots');
       }
       final cost = entry['gatewayCost'];
@@ -206,7 +207,10 @@ class DirectorySnapshot {
       }
       final clients = entry['connectedClients'];
       if (clients != null &&
-          (clients is! int || clients < 0 || clients > 32 || slots == null)) {
+          (clients is! int ||
+              clients < 0 ||
+              clients > (pool is Map ? 255 : 32) ||
+              slots == null)) {
         throw const FormatException('Invalid client count');
       }
       final cpu = entry['cpuPercent'];
