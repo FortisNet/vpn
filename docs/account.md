@@ -60,7 +60,7 @@ If the connection drops, retry the same code on the same account. A retry return
 
 ## Running on macOS from VS Code
 
-Open the `vpn` folder, choose **Fortis VPN (macOS)** in Run and Debug and press **F5**. Quit previous copies with **⌘Q** first. The red window button only hides the dashboard. The launch configuration enables account mode and builds the native extension. Keep the approved public issuer in `build/macos-wire/issuer.spki`. Restart the debug session after native Swift changes.
+Open the `vpn` folder, select **macOS** in the Flutter device picker, choose **Fortis VPN (selected device)** in Run and Debug and press **F5**. Quit previous copies with **⌘Q** first. The red window button only hides the dashboard. The launch configuration enables account mode and builds the native extension. Keep the approved public issuer in `build/macos-wire/issuer.spki`. Restart the debug session after native Swift changes.
 
 An active subscription and the device certificate expire independently. London device certificates last 24 hours. Normal renewal starts after 18 hours while the tunnel is running or reconnecting. A Mac that was offline through renewal can show **Discovery only**. Keep the existing device key. With operator approval for the expired certificate, use **My Account → Activate this device** while disconnected. Verify London shows **FortisWire** and **Connect** is enabled. Actual routing requires a separate connection and exit IP check.
 
