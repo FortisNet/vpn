@@ -228,11 +228,14 @@ class FortisService : VpnService() {
             retain = action == StartAction.FAIL && StartPolicy.retains(ready, consent)
             check(action != StartAction.FAIL)
             System.loadLibrary("fortis_client")
+            val selected = intent?.getStringExtra("gateway")
             val target = if (managed.hasProduct()) {
-                managed.productSession(intent?.getStringExtra("gateway"))
+                // ProductRoutes validates the selection against the local pins.
+                // A different pin may be the only confirmed one at startup.
+                managed.productSession(selected)
             } else if (managed.present()) {
                 val profile = managed.read()
-                val preferred = intent?.getStringExtra("gateway") ?: profile.gateway
+                val preferred = selected ?: profile.gateway
                 require(preferred == profile.gateway || preferred in profile.backups)
                 fun sessionFor(address: String, standby: Boolean = false, primary: String? = null): GatewaySession {
                     var first = standby
@@ -257,9 +260,9 @@ class FortisService : VpnService() {
                     }
                 }
                 sessionFor(preferred)
-            } else Provisioning.fixture(this)
-            intent?.getStringExtra("gateway")?.let { selected ->
-                check(managed.present() && selected == target.gateway)
+            } else {
+                check(selected == null)
+                Provisioning.fixture(this)
             }
             val full = target.full
             val networks = getSystemService(ConnectivityManager::class.java)

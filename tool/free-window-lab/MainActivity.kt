@@ -15,10 +15,13 @@ class MainActivity : Activity() {
         val service = Intent(this, FortisService::class.java)
         when (intent.getStringExtra("step")) {
             "key" -> File(filesDir, "public").writeText(device.accountProof("A".repeat(43)).getValue("device"))
-            "start", "paid" -> {
+            "start", "alternate", "paid" -> {
                 check(VpnService.prepare(this) == null)
                 device.installProduct(File(filesDir, "fixture").readText())
-                if (intent.getStringExtra("step") == "start") startForegroundService(service)
+                when (intent.getStringExtra("step")) {
+                    "start" -> startForegroundService(service)
+                    "alternate" -> startForegroundService(service.putExtra("gateway", "127.0.0.2"))
+                }
             }
             "resume" -> startForegroundService(service)
             "stop" -> startService(service.setAction("disconnect"))
