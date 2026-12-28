@@ -82,6 +82,43 @@ void main() {
     );
   });
 
+  test('expanded app counts are separate from public listener counts', () {
+    final entry = {
+      ...node,
+      'vpnReady': true,
+      'availableSlots': 5,
+      'appCapacity': {'fresh': true, 'paid': 252, 'free': 201},
+      'connectedClients': 255,
+    };
+    final expanded = read([entry]);
+    expect(expanded.nodes.single.availableSlots, 252);
+    expect(expanded.nodes.single.connectedClients, 255);
+    expect(
+      expanded
+          .forAccess(free: true, reconnect: false)
+          .nodes
+          .single
+          .availableSlots,
+      201,
+    );
+    expect(expanded.nodes.single.selectionCost, greaterThanOrEqualTo(0));
+    expect(
+      () => read([
+        {...entry, 'connectedClients': 256},
+      ]),
+      throwsFormatException,
+    );
+    expect(
+      () => read([
+        {
+          ...entry,
+          'appCapacity': {'fresh': true, 'paid': 253, 'free': 0},
+        },
+      ]),
+      throwsFormatException,
+    );
+  });
+
   test('client counts expire, are never cached and differ from free slots', () {
     final entry = {
       ...node,

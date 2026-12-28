@@ -413,6 +413,7 @@ void main() {
           AccountGate(
             client: api,
             enablePurchases: true,
+            directDistribution: false, // This fixture exercises store checkout.
             purchaseStore: store,
             child: MaterialApp(
               home: DiscoveryDashboard(

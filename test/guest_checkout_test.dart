@@ -124,6 +124,7 @@ void main() {
       AccountGate(
         client: api,
         enablePurchases: true,
+        directDistribution: false, // This fixture exercises store checkout.
         purchaseStore: store,
         child: const Text('Globe'),
       ),
@@ -163,6 +164,7 @@ void main() {
         AccountGate(
           client: Guest(true, expired: true, linked: linked),
           enablePurchases: true,
+          directDistribution: false, // This fixture exercises store checkout.
           purchaseStore: store,
           child: const Text('Globe'),
         ),
@@ -191,6 +193,7 @@ void main() {
         AccountGate(
           client: api,
           enablePurchases: true,
+          directDistribution: false, // This fixture exercises store checkout.
           purchaseStore: store,
           child: const Text('Globe'),
         ),
@@ -248,6 +251,7 @@ void main() {
           AccountGate(
             client: api,
             enablePurchases: true,
+            directDistribution: false, // This fixture exercises store checkout.
             purchaseStore: store,
             child: const Text('Globe'),
           ),
