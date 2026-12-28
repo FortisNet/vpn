@@ -673,8 +673,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     do {
       let (signed, key, id) = try Identity.current()
       guard id == profileID, let peer, let configured = protocolConfiguration.serverAddress else { throw WireError.profile }
-      _ = try signed.forPeer(configured)
-      let profile = try signed.forPeer(peer)
+      var target = peer
+      if id.hasPrefix("direct-"), let product = try Identity.product() {
+        // A renewal on the standby can leave the OS configuration
+        // pointing at the old primary. Validate both pins before switching.
+        _ = try product.route(for: configured)
+        target = try product.route(for: peer)
+      } else {
+        _ = try signed.forPeer(configured)
+      }
+      let profile = try signed.forPeer(target)
+      self.peer = target
       let ticket = initialTicket
       initialTicket = nil
       try launch(profile, key, switching: false, startup: ticket)

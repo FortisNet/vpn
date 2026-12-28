@@ -546,7 +546,13 @@ final class TunnelManager {
             guard try Identity.hasCurrent() else { finish("unconfigured"); return }
             let (profile, _, id) = try Identity.current()
             let selected = (call.arguments as? [String: String])?["gateway"] ?? profile.gateway
-            guard Self.matchesGateway(call.arguments, selected), let peer = try? profile.forPeer(selected) else {
+            // A peer can disappear while Connect is waiting for admission.
+            // Only redirect inside the same device's pinned product group.
+            var target = selected
+            if id.hasPrefix("direct-"), let product = try Identity.product() {
+              target = try product.route(for: selected)
+            }
+            guard Self.matchesGateway(call.arguments, selected), let peer = try? profile.forPeer(target) else {
               finish("wrongGateway"); return
             }
             DispatchQueue.main.async {

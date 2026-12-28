@@ -13,6 +13,23 @@ void main() {
     expect(saved['ca'], 'root');
     expect(saved['servers'], pair['servers']);
   });
+  test('receipts restrict routes without adding or deleting pins', () {
+    Map profile(Object? value) =>
+        localProfile({...proof, 'gateways': value}, pair, 'root', '8.8.8.8');
+    final result = profile(['1.1.1.1']);
+    expect(result['servers'], pair['servers']);
+    expect(result['gateways'], ['1.1.1.1']);
+    for (final value in [
+      null,
+      [],
+      [1],
+      ['2.2.2.2'],
+      ['1.1.1.1', '1.1.1.1'],
+      '8.8.8.8',
+    ]) {
+      expect(() => profile(value), throwsFormatException);
+    }
+  });
   test('only recurring credentials carry the server countdown', () {
     final free = localProfile(
       {...proof, 'freeUntil': 120, 'freeRemainingMs': 4099},

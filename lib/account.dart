@@ -360,6 +360,13 @@ class AccountGate extends StatefulWidget {
     return false;
   }
 
+  static bool requiresFreeCapacity(BuildContext context) {
+    final plan = context.findAncestorStateOfType<_AccountGateState>()?.plan;
+    return plan != null &&
+        plan.access['paidCoverage'] != true &&
+        (plan.free || plan.window != null);
+  }
+
   static bool hasDirectAccess(BuildContext context) {
     final gate = context.findAncestorStateOfType<_AccountGateState>();
     return gate != null && gate.api.session != null && gate.cachedProduct;

@@ -415,7 +415,10 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       });
       received = true;
       profileMissing = result.profileUnavailable;
-      servers = result.nodes;
+      servers = result.forAccess(
+        free: AccountGate.requiresFreeCapacity(context),
+        reconnect: AccountGate.hasDirectAccess(context),
+      ).nodes;
       widget.directory?.value = (servers, DateTime.now());
       expanded.retainAll(servers.map((s) => s.country));
       statsRefresh.schedule(servers, expanded, (country) {

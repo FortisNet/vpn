@@ -90,7 +90,7 @@ internal class ManagedDevice(private val context: Context) {
 
     fun productSession(preferred: String?) : GatewaySession {
         val route = product()
-        return route.session(preferred) { peer ->
+        return route.session(preferred, { product().gateways }) { peer ->
             val current = product()
             require(current.slot == route.slot && current.servers.keys == route.servers.keys)
             current.material(context.cacheDir, peer)
@@ -185,7 +185,7 @@ internal class ManagedDevice(private val context: Context) {
     }
 
     fun authorizedGateways(checkPool: Boolean = false): List<String> {
-        if (hasProduct()) return product().servers.keys.toList()
+        if (hasProduct()) return product().gateways
         val profile = synchronized(lock) {
             val current = read()
             val now = android.os.SystemClock.elapsedRealtime()

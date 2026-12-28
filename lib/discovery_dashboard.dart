@@ -630,6 +630,10 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
           'Could not reach the node directory. Check your network and refresh.';
     }
     if (!mounted || epoch != generation) return;
+    next = next?.forAccess(
+      free: AccountGate.requiresFreeCapacity(context),
+      reconnect: AccountGate.hasDirectAccess(context),
+    );
     if (next != null) {
       warmup.observe(next, () {
         if (mounted && foreground && generation == epoch) {

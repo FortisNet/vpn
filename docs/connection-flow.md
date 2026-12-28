@@ -1,5 +1,11 @@
 # Fortis VPN connection and recovery guide
 
+## Stage 3.4 coordinated products
+
+A bind or renewal may return a list of confirmed gateway addresses. Keep the original pin group so a later renewal can restore a recovered standby. For this credential, select only confirmed addresses. For example, if the user tapped A and only B acknowledged the proof, use B when both addresses were already pinned. Reject an unknown address. A previously saved OS configuration can refer to A during that change. The iOS extension checks the saved address against the original pins and selects the current confirmed route.
+
+A free account reads the free availability count. A new connection cannot take the paid reserve. A reconnect on a device that already holds a place can still try its authorized peers. A directory count cannot grant access. See the [gateway failure timeline and test boundaries](../../account-page/docs/stage-3.4.md).
+
 [From first launch to renewal](subscription-journey.md)
 
 This guide follows a managed Flutter connection from the server list to real internet traffic. Start with the diagram, then follow the platform path you are changing. The [measurement log](gateway-handoff.md) includes earlier experiments with different timers.

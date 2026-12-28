@@ -9,6 +9,21 @@ import Testing
 // No routes, sockets, credentials or system configuration are touched.
 
 struct LifecycleTests {
+  @Test func confirmedGatewaySubset() throws {
+    var item = ProductProfile(id: "", expires: 0, jwt: "", slot: 29, client: Data(),
+      ca: Data(), servers: ["a": Data(), "b": Data()])
+    #expect(try item.confirmedPeers() == ["a", "b"])
+    #expect(try item.route(for: "b") == "b")
+    item.gateways = ["b"]
+    #expect(try item.route(for: "a") == "b")
+    #expect(throws: WireError.self) { try item.route(for: "c") }
+    #expect(try item.confirmedPeers() == ["b"])
+    for bad in [[], ["a","a"], ["c"]] {
+      item.gateways = bad
+      #expect(throws: WireError.self) { try item.confirmedPeers() }
+    }
+  }
+
   @Test func credentialTimeIncludesSleep() {
     let item = ProductProfile(id: "", expires: 13600, jwt: "", slot: 29, client: Data(),
       ca: Data(), servers: [:], installedAt: 9, serverEpoch: 10000)

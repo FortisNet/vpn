@@ -19,6 +19,7 @@ class RegisteredNode {
   final int? cpuPercent;
   final bool sustainedLoad;
   final int? availableSlots;
+  final int? freeSlots;
   final int? gatewayCost;
   final bool saved;
   final int? connectedClients;
@@ -60,6 +61,7 @@ class RegisteredNode {
     this.gatewayCost,
     this.saved = false,
     this.connectedClients,
+    this.freeSlots,
   ]);
 }
 
@@ -111,10 +113,43 @@ class DirectorySnapshot {
               n.gatewayCost,
               n.saved,
               n.connectedClients,
+              n.freeSlots,
             ),
       ],
       profileUnavailable: peers?.isEmpty == true,
       pending: pending,
+    );
+  }
+
+  // A reconnect reuses its reservation. Filtering can never restore
+  // permission for a node excluded by the device profile.
+  DirectorySnapshot forAccess({required bool free, required bool reconnect}) {
+    if (!free) return this;
+    return DirectorySnapshot(
+      clientIp,
+      [
+        for (final n in nodes)
+          if (n.freeSlots == null)
+            n
+          else
+            RegisteredNode(
+              n.id,
+              n.location,
+              n.ip,
+              n.age,
+              n.vpnReady && (reconnect || n.freeSlots! > 0),
+              n.probeEnabled,
+              n.cpuPercent,
+              n.sustainedLoad,
+              n.freeSlots,
+              n.gatewayCost,
+              n.saved,
+              n.connectedClients,
+              n.freeSlots,
+            ),
+      ],
+      pending: pending,
+      profileUnavailable: profileUnavailable,
     );
   }
 
@@ -203,6 +238,9 @@ class DirectorySnapshot {
             cost as int?,
             false,
             age < 20 && entry["vpnReady"] == true ? clients as int? : null,
+            pool is Map
+                ? (pool['fresh'] == true ? pool['free'] as int : 0)
+                : null,
           ),
         );
       }
