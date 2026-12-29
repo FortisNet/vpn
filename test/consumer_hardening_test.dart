@@ -20,6 +20,7 @@ import 'direct_product.dart';
 class _Offers extends AccountClient {
   final offer = Completer<Map<String, dynamic>>();
   int reads = 0, registrations = 0;
+  bool linked = false;
   @override
   Future<Map<String, dynamic>> request(
     String path, [
@@ -27,6 +28,11 @@ class _Offers extends AccountClient {
   ]) {
     if (path == 'vpn/device/begin') {
       registrations++;
+      if (linked) {
+        return Future.error(
+          const AccountFailure('Device already linked.', 'already_linked'),
+        );
+      }
       return Future.error(
         const AccountFailure('Device verification unavailable. Try again.'),
       );
@@ -165,9 +171,17 @@ void main() {
     t.platformDispatcher.localesTestValue = const [Locale('pl')];
     addTearDown(t.platformDispatcher.clearLocalesTestValue);
     await home(t);
-    await t.tap(find.text('Bez logowania'));
+    await t.tap(find.text('Niezalogowany'));
     await t.pumpAndSettle();
     await t.tap(find.text('Nie teraz'));
+    await t.pumpAndSettle();
+    await open(t, 'Moje konto', cog: 'Konto i dzienniki');
+    expect(find.text('Chroń swoje połączenie'), findsOneWidget);
+    expect(find.text('Przejdź do logowania'), findsOneWidget);
+    await t.tap(find.text('Ustawienia'));
+    await t.pumpAndSettle();
+    expect(find.text('Ukryj publiczny adres IP'), findsOneWidget);
+    await t.tap(find.byTooltip('Zamknij panel konta'));
     await t.pumpAndSettle();
     await open(t, 'Statystyki', cog: 'Konto i dzienniki');
     expect(find.text('Sieć'), findsOneWidget);
@@ -322,6 +336,17 @@ void main() {
       );
     }
     expect(api.registrations, 2);
+    api.linked = true;
+    await t.tap(find.text('Retry connection'));
+    await t.pumpAndSettle();
+    expect(find.text('Retry connection'), findsNothing);
+    await t.tap(find.text('Sign in'));
+    await t.pumpAndSettle();
+    expect(find.text('Continue and sign in'), findsOneWidget);
+    expect(find.text('Set up this device'), findsNothing);
+    expect(api.registrations, 3);
+    await t.tap(find.byTooltip('Close account'));
+    await t.pumpAndSettle();
     expect(api.reads, 1);
     expect(
       await AccountGate.canForget(t.element(find.byType(MobileDashboard))),

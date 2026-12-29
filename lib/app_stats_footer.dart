@@ -47,7 +47,7 @@ class AppStatsFooter extends StatelessWidget {
     final phase = step ?? (setup == null ? null : ConnectionStep.preparing);
     final address = step == null ? setup?.ip : target;
     final peer = node?.ip == gateway ? node : null;
-    return Column(
+    final details = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (phase != null)
@@ -85,6 +85,17 @@ class AppStatsFooter extends StatelessWidget {
           ),
         ),
       ],
+    );
+    // The scaffold's actual viewport excludes the status and free timer.
+    // Even at 3x text reserve most of that space for the main controls.
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (!box.hasBoundedHeight) return details;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: box.maxHeight * .42),
+          child: SingleChildScrollView(primary: false, child: details),
+        );
+      },
     );
   }
 }

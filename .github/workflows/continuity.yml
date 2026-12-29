@@ -48,6 +48,7 @@ jobs:
           ../flutter/bin/flutter pub get --enforce-lockfile
       - name: Analyze and test Flutter
         run: |
+          python3 -B tool/test-gateway-trust.py
           flutter analyze --no-pub
           flutter test --no-pub -r expanded
       - name: Run native FFI cases skipped by standalone Flutter

@@ -23,9 +23,9 @@ While a saved session is being checked, **Account** opens its current status.
   [iOS registration export](../ios/README.md#guest-registration-in-a-testflight-build)
   before distributing a build.
 
-## Stage 3.15 guest and device safety
+## Stage 3.16 guest and device safety
 
-The account gate owns connection intent. The directory supplies a location
+The account gate owns one [connection intent](../lib/connection_intent.dart) per explicit tap. The directory supplies a location
 preference. Only the native VPN client can confirm the tunnel.
 
 1. Open Home. The app checks the public offer. An early Connect tap shares
@@ -44,7 +44,7 @@ preference. Only the native VPN client can confirm the tunnel.
 The Statistics header follows the dashboard's verification state. Hide public
 IP also hides the gateway in My Client. Tablets with at least 720 logical
 pixels of width and a shortest side above 600 keep the country and device
-sidebar. Phone layouts use the cog menu. The globe markers and period choices
+sidebar at normal text sizes. Above 1.4× text at 14 points, tablets use the scrollable phone layout. Phone layouts use the cog menu. The globe markers and period choices
 have at least 48 logical pixels of touch area in each direction.
 
 Manual enrollment and consumer access share a signing key. Removing it while
@@ -53,6 +53,66 @@ The app hides removal for active profiles and rechecks secure storage before
 deleting a manual key. A failed check leaves the key intact. Leaving the
 enrollment page clears invitations, proofs and displayed IDs. A reply from
 the old page cannot repopulate a new page.
+
+### Where an explicit tap becomes a connection
+
+The boundary is the call to `vpn/bind`. A server can start the clock before
+the phone receives its response. The account gate records the session and
+owner immediately before sending. The coordinator keeps the selected action
+in memory. It does not save a second credential or retry a bind on resume.
+
+| Example | Expected result |
+|---|---|
+| The user opens Statistics while the offer is loading | Cancel the lookup's pending action. No bind or free window. |
+| The user opens enrollment after bind is sent | Install the response. Continue the original Connect without changing the page. |
+| The phone leaves the foreground before the response | Keep the installation. Wait for the foreground and recheck session, account, valid access and time remaining. |
+| Two resume events arrive in one frame | The first schedules dispatch. A second event cannot invoke the same callback twice. |
+| The user changes accounts or the credential expires | Do not start the tunnel with that response. |
+| The operating system kills the process | The in-memory tap is gone. A fresh tap must check existing access. The free timer on the server continues. |
+
+The ten-minute intent lifetime is a cap, never an entitlement. Permission is
+still required before the first free bind. Native installation, a native
+Connect call, and verified protection are three separate outcomes.
+
+During a cooldown the server's next-window timer remains visible and the
+Connect action is disabled. An existing linked key cannot create a second
+guest account. A server response of `already_linked` presents Sign in.
+A transient device verification failure offers retry. The account service's
+ownership, payment and free-time rules are unchanged.
+
+After a failed empty directory read, Home retries after 3, 6, 12, 24, 48 and
+then 60 seconds, subject to foreground and tunnel policy. A retry reads
+availability only. It cannot register a device or spend a free window.
+
+### Developer and release trust
+
+VS Code uses `tool/debug-gateway.json`, which contains only the previously
+verified public CA. Update it from an independently approved public certificate
+when trust changes. Never copy a CA from an untrusted server response.
+The development setting does not change the production release configuration.
+
+Production and review builds require 180 days of remaining CA validity and
+30 days on each leaf in the public default group. The public IP-specific
+records must match that group. The offline tester fixture retains a seven-day
+CA minimum. A failure means the affected issuer or gateway must be investigated.
+A test fixture must never be substituted in a distribution build.
+
+Run the preflight before building. Repeat it on the actual exported IPA,
+including archives made directly with Flutter or Xcode. Those commands can
+bypass the consumer build wrapper.
+
+```sh
+FORTIS_ENV=production sh tool/build-consumer.sh check "$CA_PEM" "$CA_SHA256"
+python3 -B tool/check-gateway-trust.py "$CA_PEM" "$CA_SHA256" --ipa "$IPA"
+sh tool/check-ios-binding.sh "$IPA"
+```
+
+The guard checks the published catalogue and presence of the approved CA
+inside the Flutter payload. Verify the certificate each gateway serves
+separately with a real DTLS connection. Existing apps pin an exact leaf
+and a built-in CA. Reissuing certificates without coordinating cached clients
+can break reconnect. A new root requires app distribution and a staged
+gateway transition. This check performs no key generation or rotation.
 
 ### How to check a release
 

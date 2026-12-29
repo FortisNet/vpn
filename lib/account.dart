@@ -1,4 +1,5 @@
 import 'registration_advert.dart';
+import 'connection_intent.dart';
 
 import 'package:crypto/crypto.dart';
 
@@ -125,6 +126,12 @@ class AccountClient {
           .join()
           .timeout(const Duration(seconds: 10));
       if (result.statusCode == 401) {
+        if (session == null &&
+            (path == 'vpn/device/begin' || path == 'vpn/device/finish')) {
+          throw const AccountFailure(
+            'Device verification unavailable. Try again.',
+          );
+        }
         session = null;
         if (text.contains('"profile_recovered"')) {
           throw const AccountFailure(
@@ -185,7 +192,8 @@ class AccountClient {
             'Remove an unused device in your FortisNet account.',
           'already_linked' =>
             'This device belongs to a FortisNet account. Sign in to continue.',
-          'attestation_required' => 'We could not verify this device. Sign in with a FortisNet account to check access.',
+          'attestation_required' =>
+            'Device verification unavailable. Try again.',
           'gateway_busy' => 'The gateway is full. Try again shortly.',
           'bind_rate' =>
             'Too many connection requests. Wait a minute and try again.',
@@ -253,11 +261,11 @@ class AccountGate extends StatefulWidget {
     );
   }
 
-  // Leaving the dashboard cancels a pending tap. A late offer must never
+  // Leaving the dashboard cancels preflight only. A late offer must never
   // present a dialog over a different route or silently start a free window.
   static void leaveDashboard(BuildContext context) {
     final gate = context.findAncestorStateOfType<_AccountGateState>();
-    if (gate == null) return;
+    if (gate == null || gate.connection.submitted) return;
     gate.resumeConnection = null;
     gate._afterRead = null;
     gate.finishTrialMeasurement(false);
@@ -358,7 +366,16 @@ class AccountGate extends StatefulWidget {
     if (account == null) {
       return true;
     } // Standalone preview and native test harnesses.
-    if (account.preparing || account._afterRead != null) return false;
+    if (account.preparing ||
+        account._afterRead != null ||
+        (account.connection.submitted && account.requested)) {
+      return false;
+    }
+    if (account.waitingForWindow) return false;
+    if (account.linkRequired && account.api.session == null) {
+      account.openAccount();
+      return false;
+    }
     if (account.needsRecovery || account.recoveryWarning != null) {
       account.recoverAccess();
       return false;
@@ -406,7 +423,6 @@ class AccountGate extends StatefulWidget {
       account.requestMissingProfile = profileMissing;
       account.preferred = preferred;
       account.resumeConnection = resume;
-      account.intentAge = Stopwatch()..start();
     }
     if (account.api.session != null &&
         account.requested &&
@@ -444,8 +460,10 @@ class AccountGate extends StatefulWidget {
       context.findAncestorStateOfType<_AccountGateState>() != null;
   static String? freePeriod(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_Privacy>()?.period;
-  static bool signedOut(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.signedOut ??
+  static bool waiting(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.waiting ?? false;
+  static bool manualRemovalVisible(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.manualRemoval ??
       false;
 
   static int activationVersion(BuildContext context) =>
@@ -847,6 +865,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
               preparing = false;
               guestFeedback = message.isEmpty || active ? null : message;
             });
+            dispatchInstalled();
           }
         }
       } else {
@@ -950,8 +969,41 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           Platform.isIOS ||
           Platform.isAndroid ||
           Platform.isMacOS);
-  VoidCallback? resumeConnection;
-  Stopwatch? intentAge;
+  final connection = ConnectionIntent();
+  VoidCallback? get resumeConnection => connection.action;
+  set resumeConnection(VoidCallback? action) => connection.replace(action);
+
+  bool linkRequired = false;
+  bool manualKeyOnly = false;
+  bool get waitingForWindow =>
+      openMobile != null &&
+      api.session != null &&
+      !stale &&
+      !active &&
+      !cachedProduct &&
+      plan?.window?.state == 'waiting' &&
+      (plan!.window!.deadline?.isAfter(plan!.estimatedNow(DateTime.now())) ??
+          false);
+
+  void dispatchInstalled() {
+    if (!mounted || !foreground || busy || preparing || !connection.ready) {
+      return;
+    }
+    unawaited(
+      connection.dispatch(
+        frame: () => WidgetsBinding.instance.endOfFrame,
+        foreground: () => mounted && foreground,
+        valid: () =>
+            connection.matches(api.session, plan?.id) &&
+            active &&
+            !stale &&
+            remaining > 0 &&
+            !needsRecovery &&
+            (plan?.actions != true || plan!.local),
+      ),
+    );
+  }
+
   bool foreground = true;
   Completer<void>? _permissionResume;
 
@@ -1006,9 +1058,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
-  bool get requested =>
-      resumeConnection != null &&
-      intentAge!.elapsed < const Duration(minutes: 10);
+  bool get requested => connection.pending;
   Trace? trialMeasurement;
   Timer? measurementDeadline;
   void finishTrialMeasurement(bool success) {
@@ -1092,7 +1142,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         request: (path, body) => api.request(path, body),
         sign: (value) =>
             native.invokeMapMethod<String, String>('accountProof', value),
-        bind: (device) => deviceBinding(storage, device),
+        bind: (device) {
+          manualKeyOnly = false;
+          return deviceBinding(storage, device);
+        },
         attest: (challenge) async {
           try {
             final evidence = await integrity
@@ -1114,6 +1167,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       () => storage.write(key: _key, value: session),
     );
     await storage.delete(key: _productMarker);
+    linkRequired = false;
     api.session = session;
     if (invited && mounted) unawaited(fetchAdvert(session));
     productExpiry = 0;
@@ -1237,6 +1291,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   Future<void> continueRequest({bool signedInNow = false}) async {
+    // A submitted mobile bind has its own owner. It must never re-bind
+    // just because a refresh or a lifecycle event ran during installation.
+    if (connection.submitted) return;
     if (!mounted ||
         !foreground ||
         !requested ||
@@ -1320,6 +1377,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     run(() async {
       api.session = await storage.read(key: _key);
+      if (api.session == null) {
+        try {
+          manualKeyOnly = !await hasDeviceBinding(storage);
+        } catch (_) {
+          // A locked vault cannot authorize removing the signing key.
+          manualKeyOnly = false;
+        }
+      }
       if (api.session == null) {
         await restorePairing();
       } else {
@@ -1537,6 +1602,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (foreground) {
       refreshToken = true;
       schedule();
+      dispatchInstalled();
       syncForeground();
     }
   }
@@ -1580,6 +1646,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     } on AccountFailure catch (e) {
       if (!automatic && pair == null) resumeConnection = null;
       message = e.message;
+      if (!automatic && api.session == null && e.code == 'already_linked') {
+        linkRequired = true;
+      }
       if (!automatic) finishTrialMeasurement(false);
       if (e.code == 'missing_identity' || e.code == 'device_retired') {
         needsRecovery = true;
@@ -1618,6 +1687,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       _queuedDrawerSession = null;
       if (mounted) {
         setState(() => busy = false);
+        dispatchInstalled();
         if (afterRead != null && foreground && !showingLogs) {
           afterRead();
         } else if (queued != null && queued == api.session && !showingLogs) {
@@ -2208,7 +2278,21 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           challenge: () => api.request('vpn/challenge', {}),
           prove: (nonce) =>
               native.invokeMapMethod<String, String>('accountProof', nonce),
-          bind: (body) => api.request('vpn/bind', body),
+          bind: (body) {
+            if (openMobile != null &&
+                preparing &&
+                useProduct &&
+                replacing == null) {
+              if (!foreground ||
+                  !requested ||
+                  intent != resumeConnection ||
+                  !sameSession()) {
+                throw const AccountFailure('Connection cancelled.');
+              }
+              connection.submit(session!, plan?.id);
+            }
+            return api.request('vpn/bind', body);
+          },
         ).request(
           direct: useProduct,
           adaptive: adaptiveSession,
@@ -2222,7 +2306,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
                     plan?.eligible == true
               : null,
         );
-    if (result == null || !sameSession()) return;
+    if (result == null || !sameSession()) {
+      if (connection.submitted && intent == resumeConnection) {
+        resumeConnection = null;
+      }
+      return;
+    }
     if (useProduct) {
       final installed = await installDirectCredential(
         product: result['product'],
@@ -2241,6 +2330,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
             'ok',
       );
       if (installed == null || !sameSession()) return;
+      connection.installed(session, plan?.id);
       requestMissingProfile = false;
       needsRecovery = false;
       final snapshot = plan;
@@ -2312,6 +2402,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (guest) pair = null;
     resumeConnection = null;
     api.session = null;
+    linkRequired = false;
     needsReissue = false;
     productExpiry = 0;
     certificateCheck = null;
@@ -2330,13 +2421,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     padding: const EdgeInsets.only(top: 12),
     child: FilledButton(
       onPressed: busy ? null : () => run(action),
-      child: Text(label),
+      child: Text(drawerText(label)),
     ),
   );
 
   void closeAccount() {
     stopWatchingPayment();
-    if (pair == null || api.session != null) resumeConnection = null;
+    if (!connection.submitted && (pair == null || api.session != null)) {
+      resumeConnection = null;
+    }
     shell.currentState?.closeEndDrawer();
   }
 
@@ -2569,7 +2662,8 @@ class _Privacy extends InheritedWidget {
     required this.activationVersion,
     required this.hidden,
     required this.personal,
-    required this.signedOut,
+    required this.waiting,
+    required this.manualRemoval,
     required this.period,
     required super.child,
   });
@@ -2578,7 +2672,7 @@ class _Privacy extends InheritedWidget {
   final int activationVersion;
   final String? period;
   final bool? personal;
-  final bool signedOut;
+  final bool manualRemoval, waiting;
   final bool hidden;
   @override
   bool updateShouldNotify(_Privacy oldWidget) =>
@@ -2589,5 +2683,6 @@ class _Privacy extends InheritedWidget {
       activationVersion != oldWidget.activationVersion ||
       hidden != oldWidget.hidden ||
       personal != oldWidget.personal ||
-      signedOut != oldWidget.signedOut;
+      waiting != oldWidget.waiting ||
+      manualRemoval != oldWidget.manualRemoval;
 }

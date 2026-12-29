@@ -3,6 +3,8 @@ part of 'account.dart';
 extension _AutomaticAccess on _AccountGateState {
   String? get primaryAction {
     if (preparing) return 'Preparing secure connection…';
+    if (linkRequired && api.session == null) return 'Sign in';
+    if (waitingForWindow) return 'Waiting for free access';
     if (guestFeedback != null && api.session == null) return 'Retry connection';
     if (recoveryWarning != null || needsRecovery) return 'Recover access';
     final data = plan;
@@ -78,6 +80,7 @@ extension _AutomaticAccess on _AccountGateState {
     // Only explicit identity failures in run() require account recovery.
     // A failed certificate renewal can still use the original device key.
     preparationState(false);
+    dispatchInstalled();
     if (!foreground || session != api.session) return;
     if (message.isNotEmpty || stale) {
       if (openMobile != null && guest && !needsRecovery) {

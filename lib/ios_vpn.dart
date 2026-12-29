@@ -511,7 +511,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           ],
         ),
         if (proof != null) SelectableText(proof!),
-        if (!configuredShell || AccountGate.signedOut(context))
+        if (!configuredShell || AccountGate.manualRemovalVisible(context))
           Builder(
             builder: (context) => TextButton(
               onPressed: pending ? null : () => confirmRemoval(context),

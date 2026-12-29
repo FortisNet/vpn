@@ -203,7 +203,8 @@ class _MobileDashboardState extends State<MobileDashboard> {
             );
             if (wide &&
                 tablet != null &&
-                MediaQuery.sizeOf(context).shortestSide > 600) {
+                MediaQuery.sizeOf(context).shortestSide > 600 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 19.6) {
               return ServerAtlas(
                 key: atlas,
                 fetch: widget.fetch,
@@ -309,7 +310,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
 
   VoidCallback? nodeAction(RegisteredNode node) {
     final session = vpn;
-    if (session == null) return null;
+    if (session == null || AccountGate.waiting(context)) return null;
     if (session.busy || checkingSwitch != null) return null;
     if (session.active) {
       if (!session.canSwitch(node, servers) ||
@@ -482,6 +483,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       unawaited(refresh(automatic: true));
     } else {
       epoch++;
+      offlineRetry?.cancel();
       expiry?.cancel();
       statsRefresh.cancel();
       setState(() {
@@ -497,9 +499,29 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     statsRefresh.cancel();
     warmup.cancel();
+    offlineRetry?.cancel();
     polling?.cancel();
     expiry?.cancel();
     super.dispose();
+  }
+
+  Timer? offlineRetry;
+  int retrySeconds = 3;
+
+  // A failed cold read should recover without requiring a manual Refresh.
+  // Never retry a withheld or restricted listing, or trigger Connect here.
+  void retryEmptyDirectory() {
+    if (vpn?.active == true ||
+        servers.isNotEmpty ||
+        note != 'Directory unavailable') {
+      return;
+    }
+    offlineRetry = Timer(Duration(seconds: retrySeconds), () {
+      if (mounted && foreground && !loading && vpn?.active != true) {
+        unawaited(refresh(automatic: true));
+      }
+    });
+    retrySeconds = (retrySeconds * 2).clamp(3, 60);
   }
 
   Future<void> refresh({
@@ -509,6 +531,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   }) {
     if (!foreground) return Future.value();
     if (loading) return inFlight!;
+    offlineRetry?.cancel();
     _loadingCountry = country;
     return inFlight = fetchView(background, country, automatic);
   }
@@ -589,7 +612,10 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           : servers.isEmpty
           ? 'No VPN servers are currently available.'
           : 'No current gateways in this group.';
-      if (fresh) scheduleExpiry(0);
+      if (fresh) {
+        retrySeconds = 3;
+        scheduleExpiry(0);
+      }
     } on DirectoryWithheld {
       if (request == epoch) {
         // Old rows stay usable: Connect checks them again.
@@ -620,6 +646,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           }
           loading = false;
         });
+        retryEmptyDirectory();
       }
     }
   }
@@ -691,7 +718,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         onSelect: selectPoint,
         clearSelection: () => setState(() => explicitChoice = null),
         quick:
-            vpn.busy ||
+            AccountGate.waiting(context) ||
+                vpn.busy ||
                 vpn.active ||
                 (primary == null &&
                     !profileMissing &&
@@ -703,7 +731,10 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 free,
               ),
         connectCountry: connectCountry,
-        canCheck: checkingSwitch == null && (loading || fresh || recheck),
+        canCheck:
+            !AccountGate.waiting(context) &&
+            checkingSwitch == null &&
+            (loading || fresh || recheck),
         checkingSwitch: checkingSwitch,
         connectNode: (s) => connectCountry(s.country, s),
         connected: connected,
@@ -738,6 +769,11 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (consumer && phone != null) ...[
+          if (phone.active)
+            FilledButton(
+              onPressed: phone.busy ? null : phone.disconnect,
+              child: Text(strings.disconnect),
+            ),
           if (phone.message != 'Disconnected')
             Semantics(
               liveRegion: true,
@@ -751,32 +787,29 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
           if (!phone.active && period != null)
             Text(strings.trialDetails(period)),
           const SizedBox(height: 8),
-          FilledButton(
-            onPressed: phone.busy
-                ? null
-                : phone.active
-                ? phone.disconnect
-                : primary == null &&
-                      !profileMissing &&
-                      (choice == null || (!loading && !fresh && !recheck))
-                ? null
-                : () => connectCountry(
-                    choice?.country ?? servers.firstOrNull?.country ?? '',
-                    explicitChoice,
-                    period != null,
-                  ),
-            child: Text(
-              phone.active
-                  ? strings.disconnect
-                  : primary != null
-                  ? strings.localize(primary)
-                  : period != null
-                  ? strings.tryFree(period, city: explicitChoice?.city)
-                  : explicitChoice == null
-                  ? strings.automatic
-                  : strings.connectTo(explicitChoice!.city),
+          if (!phone.active)
+            FilledButton(
+              onPressed: phone.busy || AccountGate.waiting(context)
+                  ? null
+                  : primary == null &&
+                        !profileMissing &&
+                        (choice == null || (!loading && !fresh && !recheck))
+                  ? null
+                  : () => connectCountry(
+                      choice?.country ?? servers.firstOrNull?.country ?? '',
+                      explicitChoice,
+                      period != null,
+                    ),
+              child: Text(
+                primary != null
+                    ? strings.localize(primary)
+                    : period != null
+                    ? strings.tryFree(period, city: explicitChoice?.city)
+                    : explicitChoice == null
+                    ? strings.automatic
+                    : strings.connectTo(explicitChoice!.city),
+              ),
             ),
-          ),
           if (explicitChoice != null && !phone.active)
             TextButton(
               onPressed: () => setState(() => explicitChoice = null),
@@ -875,7 +908,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               }
             },
             onConnect:
-                (loading || fresh || recheck) &&
+                !AccountGate.waiting(context) &&
+                    (loading || fresh || recheck) &&
                     group.value.any((s) => s.canRecheck) &&
                     vpn?.active == false &&
                     vpn?.busy == false
