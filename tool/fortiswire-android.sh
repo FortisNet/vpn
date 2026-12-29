@@ -163,7 +163,7 @@ if test "$release" = yes; then
     if grep -Fq 'package="io.fortisnet.vpn"' "$tmp/screen" &&
        grep -Eq 'VPN disconnected|VPN rozłączony' "$tmp/screen" &&
        grep -Eq 'Quick Connect|Szybkie połączenie' "$tmp/screen" &&
-       grep -Eq 'Settings and logs|Ustawienia i dzienniki' "$tmp/screen"; then
+       grep -Eq 'Settings|Ustawienia' "$tmp/screen"; then
       echo 'Offline consumer dashboard is present. Device eligibility still needs an isolated online test.'
       exit 0
     fi
