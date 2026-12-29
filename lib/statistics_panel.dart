@@ -26,7 +26,7 @@ const _heading = TextStyle(
   fontSize: 17,
   color: Palette.text,
 );
-const _tabs = ['The Globe', 'The network statistics', 'My Client'];
+const _tabs = ['The Globe', 'The network', 'My Client'];
 
 class StatisticsPanel extends StatefulWidget {
   const StatisticsPanel({

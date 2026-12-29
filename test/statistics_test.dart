@@ -306,7 +306,7 @@ void main() {
         ),
       ),
     );
-    await t.tap(find.text('The network statistics'));
+    await t.tap(find.text('The network'));
     await t.pump();
     await t.tap(find.text('1 hour'));
     await t.pumpAndSettle();
@@ -349,7 +349,7 @@ void main() {
       ),
     );
     expect(calls, 0);
-    await t.tap(find.text('The network statistics'));
+    await t.tap(find.text('The network'));
     await t.pumpAndSettle();
     expect(calls, 1);
     expect(find.text('50.0%'), findsOneWidget);

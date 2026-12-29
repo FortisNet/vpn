@@ -315,7 +315,9 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       final nextPeer = status.peer;
       if (nextPeer != null) {
         final nextAssociation = status.association;
-        if (nextPeer != gatewayIP || nextAssociation != association) history.clear();
+        if (nextPeer != gatewayIP || nextAssociation != association) {
+          history.clear();
+        }
         if (progress == ConnectionStep.handshake) history.established();
         final metrics = status.metrics;
         if (metrics != null) history.update(metrics);
@@ -365,9 +367,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     }
     if (active || busy) {
       timer = Timer(
-        Duration(
-          seconds: connected ? (verifiedPeer == null ? 10 : 5) : 1,
-        ),
+        Duration(seconds: connected ? (verifiedPeer == null ? 10 : 5) : 1),
         () => run('status'),
       );
     }
@@ -378,11 +378,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    AccountGate.reportProtection(
-      context,
-      exitVerified,
-      disconnected: !active,
-    );
+    AccountGate.reportProtection(context, exitVerified, disconnected: !active);
     return dashboard(context);
   }
 
@@ -414,6 +410,60 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           ? 'Protected'
           : message,
     ),
+    enrollment: [
+      if (active)
+        const Text('Disconnect the VPN before changing device enrollment.')
+      else ...[
+        if (message != null && configuredShell && message != 'Disconnected')
+          Text(message!),
+        if (revocationID != null) SelectableText(revocationID!),
+        if (observed && !active)
+          TextButton(
+            onPressed: pending ? null : () => run('revocationID'),
+            child: const Text('Show device ID for revocation'),
+          ),
+        TextField(
+          controller: input,
+          enabled: !pending,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          obscureText: true,
+          maxLines: 1,
+          maxLength: 65536,
+          decoration: const InputDecoration(
+            labelText: 'Invitation or signed profile',
+          ),
+        ),
+        const Text(
+          '$enrollmentHint Enrollment sends your public key and proof to vpn.fortisnet.io. The VPN renews this certificate automatically while in use.',
+        ),
+        FilledButton(
+          onPressed: pending ? null : () => run('enroll'),
+          child: const Text('Enroll this device'),
+        ),
+        const Text('Manual enrollment'),
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: pending ? null : () => run('request'),
+              child: const Text('Create proof'),
+            ),
+            TextButton(
+              onPressed: pending ? null : () => run('install'),
+              child: const Text('Install profile'),
+            ),
+          ],
+        ),
+        if (proof != null) SelectableText(proof!),
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: pending ? null : () => confirmRemoval(context),
+            child: const Text('Forget this device'),
+          ),
+        ),
+      ],
+    ],
     controls: [
       if (message != null && !configuredShell)
         Text(message!, textAlign: TextAlign.center),
@@ -429,62 +479,6 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         TextButton(
           onPressed: pending ? null : () => run('status'),
           child: const Text('Check iOS VPN status'),
-        ),
-      if (!active)
-        ExpansionTile(
-          title: Text(
-            configuredShell
-                ? 'Advanced · Device enrollment'
-                : 'Device enrollment',
-          ),
-          children: [
-            if (revocationID != null) SelectableText(revocationID!),
-            if (observed && !active)
-              TextButton(
-                onPressed: pending ? null : () => run('revocationID'),
-                child: const Text('Show device ID for revocation'),
-              ),
-            TextField(
-              controller: input,
-              enabled: !pending,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              obscureText: true,
-              maxLines: 1,
-              maxLength: 65536,
-              decoration: const InputDecoration(
-                labelText: 'Invitation or signed profile',
-              ),
-            ),
-            const Text(
-              '$enrollmentHint Enrollment sends your public key and proof to vpn.fortisnet.io. The VPN renews this certificate automatically while in use.',
-            ),
-            FilledButton(
-              onPressed: pending ? null : () => run('enroll'),
-              child: const Text('Enroll this device'),
-            ),
-            const Text('Manual enrollment'),
-            Wrap(
-              children: [
-                TextButton(
-                  onPressed: pending ? null : () => run('request'),
-                  child: const Text('Create proof'),
-                ),
-                TextButton(
-                  onPressed: pending ? null : () => run('install'),
-                  child: const Text('Install profile'),
-                ),
-              ],
-            ),
-            if (proof != null) SelectableText(proof!),
-            Builder(
-              builder: (context) => TextButton(
-                onPressed: pending ? null : () => confirmRemoval(context),
-                child: const Text('Forget this device'),
-              ),
-            ),
-          ],
         ),
       const SizedBox(height: 16),
       if (!configuredShell)

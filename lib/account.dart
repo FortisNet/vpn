@@ -220,7 +220,30 @@ class AccountClient {
 
 enum _Protection { disconnected, unverified, verified }
 
+enum MobilePage { statistics, enrollment }
+
 class AccountGate extends StatefulWidget {
+  // The dashboard owns the live tunnel and directory. The cog only forwards
+  // a navigation intent while that dashboard is mounted.
+  static VoidCallback? bindMobile(
+    BuildContext context,
+    ValueChanged<MobilePage> open,
+  ) {
+    final gate = context.findAncestorStateOfType<_AccountGateState>();
+    if (gate == null) return null;
+    gate.openMobile = open;
+    return () {
+      if (gate.openMobile == open) gate.openMobile = null;
+    };
+  }
+
+  static bool? personalAccount(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.personal;
+
+  static void accountStatus(BuildContext context) => context
+      .findAncestorStateOfType<_AccountGateState>()
+      ?.showAccountStatus(context);
+
   static VoidCallback? bindDirectory(
     BuildContext context,
     VoidCallback refresh,
@@ -665,6 +688,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     _loadVisiblePayments();
   }
 
+  ValueChanged<MobilePage>? openMobile;
   bool showingLogs = false;
   void openLogs() {
     stopWatchingPayment();
@@ -2449,6 +2473,7 @@ class _Privacy extends InheritedWidget {
     required this.primary,
     required this.activationVersion,
     required this.hidden,
+    required this.personal,
     required this.signedOut,
     required this.period,
     required super.child,
@@ -2457,6 +2482,7 @@ class _Privacy extends InheritedWidget {
   final ({String? ip})? preparation;
   final int activationVersion;
   final String? period;
+  final bool? personal;
   final bool signedOut;
   final bool hidden;
   @override
@@ -2467,5 +2493,6 @@ class _Privacy extends InheritedWidget {
       notice != oldWidget.notice ||
       activationVersion != oldWidget.activationVersion ||
       hidden != oldWidget.hidden ||
+      personal != oldWidget.personal ||
       signedOut != oldWidget.signedOut;
 }
