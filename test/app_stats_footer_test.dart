@@ -25,8 +25,8 @@ void main() {
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer();
     for (final (label, explanation) in [
-      ('App CPU', '100% means one full core'),
-      ('App Memory', '1,048,576'),
+      ('CPU  ', '100% means one full core'),
+      ('Memory', '1,048,576'),
       ('Node CPU', 'all cores on the VPN server'),
     ]) {
       await mouse.moveTo(t.getCenter(find.textContaining(label)));
@@ -311,12 +311,12 @@ void main() {
       await t.pumpWidget(page(null));
       await t.pump();
       expect(t.getSize(find.byType(AppStatsFooter)).height, 30);
-      expect(find.text('App Memory  5.0 MiB'), findsOneWidget);
-      expect(t.getTopLeft(find.text('App CPU  —')).dx, 12);
+      expect(find.text('Memory  5.0 MiB'), findsOneWidget);
+      expect(t.getTopLeft(find.text('CPU  —')).dx, 12);
       await t.pump(const Duration(seconds: 1));
       await t.pump();
-      expect(find.text('App CPU  2.5%'), findsOneWidget);
-      for (final metric in ['App CPU  2.5%', 'App Memory  5.0 MiB']) {
+      expect(find.text('CPU  2.5%'), findsOneWidget);
+      for (final metric in ['CPU  2.5%', 'Memory  5.0 MiB']) {
         final text = t.widget<Text>(find.text(metric));
         expect(text.data, metric);
         expect(text.style?.fontWeight, FontWeight.w400);
@@ -331,15 +331,15 @@ void main() {
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       }
       expect(
-        t.getCenter(find.text('App CPU  2.5%')).dy,
-        t.getCenter(find.text('App Memory  5.0 MiB')).dy,
+        t.getCenter(find.text('CPU  2.5%')).dy,
+        t.getCenter(find.text('Memory  5.0 MiB')).dy,
       );
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await t.pump(const Duration(seconds: 15));
       expect(calls, Platform.isMacOS ? 3 : 2);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pump();
-      expect(find.text('App CPU  —'), findsOneWidget);
+      expect(find.text('CPU  —'), findsOneWidget);
       final history = TrafficHistory()
         ..update(['0', '0', '0', '0', '1048576', '0', '1048576'])
         ..update([
@@ -354,9 +354,9 @@ void main() {
       await t.pumpWidget(page(history));
       await t.pump(const Duration(seconds: 10));
       expect(calls, Platform.isMacOS ? 4 : 3);
-      expect(find.text('App CPU  10.0%'), findsOneWidget);
-      expect(find.text('App Memory  3.0 MiB'), findsOneWidget);
-      expect(find.text('App CPU'), findsNothing);
+      expect(find.text('CPU  10.0%'), findsOneWidget);
+      expect(find.text('Memory  3.0 MiB'), findsOneWidget);
+      expect(find.text('CPU'), findsNothing);
       expect(find.text('App memory'), findsNothing);
       expect(find.byType(TrafficChart), findsOneWidget);
       expect(find.textContaining('London, United Kingdom'), findsOneWidget);

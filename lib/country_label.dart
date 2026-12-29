@@ -21,7 +21,8 @@ class CountryLabel extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        if (member != null) ...[
+        if (member != null &&
+            MediaQuery.textScalerOf(context).scale(15) < 36) ...[
           const SizedBox(width: 6),
           Tooltip(
             message: member.region.label,

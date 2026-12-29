@@ -635,7 +635,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
               ),
             ),
           if (managed &&
-              (!AccountGate.present(context) || AccountGate.signedOut(context)))
+              (!AccountGate.present(context) ||
+                  AccountGate.manualRemovalVisible(context)))
             TextButton(
               onPressed: updating ? null : () => updateDevice(forget: true),
               child: Text(

@@ -777,7 +777,7 @@ void main() {
       expect(find.byType(TrafficChart), findsOneWidget);
       expect(
         t.getBottomLeft(find.byType(TrafficChart)).dy,
-        lessThan(t.getTopLeft(find.text('App Memory  3.0 MiB')).dy),
+        lessThan(t.getTopLeft(find.text('Memory  3.0 MiB')).dy),
       );
       fake.reply =
           'connected ${london.ip} 5000000000 5000000 2500000 100000 1048576 200000 2097152 q:31:12';
@@ -785,8 +785,8 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('8.00 Mbps'), findsNWidgets(2));
       expect(find.text('4.00 Mbps'), findsNWidgets(2));
-      expect(find.text('App CPU  6.0%'), findsOneWidget);
-      expect(find.text('App Memory  3.0 MiB'), findsOneWidget);
+      expect(find.text('CPU  6.0%'), findsOneWidget);
+      expect(find.text('Memory  3.0 MiB'), findsOneWidget);
       expect(find.text('3.1%'), findsOneWidget);
       expect(find.text('12 ms'), findsOneWidget);
       expect(tray.snapshot.nodeLocation, london.location);

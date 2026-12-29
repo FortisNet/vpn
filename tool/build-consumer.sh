@@ -18,15 +18,12 @@ test "$#" = 3 || { echo "usage: $0 check|apk|ios|appbundle public-ca.pem expecte
 case "$1" in check|apk|ios|appbundle) ;; *) exit 2;; esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-test "$(grep -c '^-----BEGIN ' "$2")" = 1
-grep -qx -- '-----BEGIN CERTIFICATE-----' "$2"
+# Production and review check the public pins as well as the approved CA.
+# Only disposable tester builds can use a short-lived offline fixture.
+mode=
+if test "$tier" = tester; then mode=--tester; fi
+python3 -B "$(dirname "$0")/check-gateway-trust.py" "$2" "$3" $mode
 openssl x509 -in "$2" -outform DER -out "$tmp/ca.der"
-test "$(openssl dgst -sha256 -r "$tmp/ca.der" | awk '{print $1}')" = "$3" || {
-  echo 'Unexpected gateway CA fingerprint' >&2; exit 1;
-}
-openssl x509 -in "$2" -noout -text | grep -q 'CA:TRUE'
-openssl verify -CAfile "$2" "$2"
-openssl x509 -in "$2" -checkend 604800 -noout
 pin=$(openssl base64 -A -in "$tmp/ca.der")
 cat >"$tmp/consumer.json" <<JSON
 {"FORTIS_TESTER":$tester,"FORTIS_ACCOUNT":true,"FORTIS_DIRECT_PRODUCT":true,"FORTIS_GATEWAY_CA":"$pin","FORTIS_HYBRID_IDENTITY":true,"FORTIS_ADAPTIVE_SESSION":true,"FORTIS_PAYMENTS":$payments}

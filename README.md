@@ -64,8 +64,8 @@ The live chart retains up to **one hour** in memory for the current gateway. Hov
 
 | Reading | How to interpret it |
 | --- | --- |
-| **App CPU** | Process CPU time divided by elapsed time between samples. One fully used core is 100%. Multiple threads can exceed 100%. Apple readings include the packet tunnel process while connected. |
-| **App Memory** | The memory attributed to the app by the OS, in MiB (1,048,576 bytes). Apple adds the active extension’s footprint. Android reads resident memory. A running dashboard uses resources even while disconnected. |
+| **CPU** | Process CPU time divided by elapsed time between samples. One fully used core is 100%. Multiple threads can exceed 100%. Apple readings include the packet tunnel process while connected. |
+| **Memory** | The memory attributed to the app by the OS, in MiB (1,048,576 bytes). Apple adds the active extension’s footprint. Android reads resident memory. A running dashboard uses resources even while disconnected. |
 | **Node CPU** | Busy CPU time across all cores and workloads on the remote gateway. Idle and I/O wait time are excluded from busy time. A reading expires after 30 seconds. |
 | **Connected clients** | Open the Node CPU information icon. Supporting gateways count live customer tunnel interfaces, including standbys and excluding the monitor. The count expires after 20 seconds. A device can hold a tunnel on two nodes. Free slots measure allocation capacity separately. |
 | **Download / Upload** | Changes in tunnel byte counters per sample interval. Peak rates cover the most recent minute. Downloaded and uploaded totals use the native session counters, which can span a gateway switch. |

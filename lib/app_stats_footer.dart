@@ -47,7 +47,8 @@ class AppStatsFooter extends StatelessWidget {
     final phase = step ?? (setup == null ? null : ConnectionStep.preparing);
     final address = step == null ? setup?.ip : target;
     final peer = node?.ip == gateway ? node : null;
-    return Column(
+    final timer = AccountGate.mobileTimer(context);
+    final details = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (phase != null)
@@ -59,6 +60,7 @@ class AppStatsFooter extends StatelessWidget {
           ),
         if (active != null)
           _GatewayPanel(key: ValueKey(gateway), footer: this, peer: peer),
+        ?timer,
         DecoratedBox(
           decoration: const BoxDecoration(
             color: Palette.sidebar,
@@ -85,6 +87,21 @@ class AppStatsFooter extends StatelessWidget {
           ),
         ),
       ],
+    );
+    // Keep the timer and readings visible if the connected chart must scroll.
+    // Even at 3x text reserve most of that space for the main controls.
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (!box.hasBoundedHeight) return details;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: box.maxHeight * .42),
+          child: SingleChildScrollView(
+            primary: false,
+            reverse: timer != null,
+            child: details,
+          ),
+        );
+      },
     );
   }
 }
@@ -289,7 +306,7 @@ class _Readings extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             metric(
-              JourneyStrings.of(context).localize('App CPU'),
+              JourneyStrings.of(context).localize('CPU'),
               cpu,
               104,
               JourneyStrings.of(context).polish
@@ -303,7 +320,7 @@ class _Readings extends StatelessWidget {
               child: VerticalDivider(width: 26, color: Palette.line),
             ),
             metric(
-              JourneyStrings.of(context).localize('App Memory'),
+              JourneyStrings.of(context).localize('Memory'),
               memory,
               148,
               JourneyStrings.of(context).polish

@@ -10,6 +10,24 @@ the device has VPN access. **Not now** dismisses the sign-in question.
 link before it is applied. **Signed in** opens the account drawer directly.
 While a saved session is being checked, **Account** opens its current status.
 
+### Starting a free window
+
+Quick Connect, a country and an individual gateway use the same confirmation.
+The public offer supplies the introductory minutes, recurring minutes and interval.
+Registration verifies the actual allowance. If it differs from the preview, ask
+again before requesting any time. Cancel leaves the window unstarted. Existing
+paid access and reconnects within an active window skip this step.
+
+For example, an eligible device starting at 10:00 with a 60-minute introduction,
+15 recurring minutes and a 180-minute interval sees 30:00 and 50% left at 10:30.
+Protection ends at 11:00. The next period is available at 13:00, three hours
+after the start. With a different policy the app displays the returned amounts.
+The countdown uses the account clock. Local time and date labels are for display.
+A disconnect does not pause the timer. At zero the app requests fresh account
+state. The countdown itself never grants access.
+
+### Navigation
+
 - **Cog → Statistics** pushes a page with **The Globe**, **The network**
   and **My Client**. Selecting a marker returns to the servers. A selection
   is a preference and never authorizes a connection.
@@ -23,15 +41,15 @@ While a saved session is being checked, **Account** opens its current status.
   [iOS registration export](../ios/README.md#guest-registration-in-a-testflight-build)
   before distributing a build.
 
-## Stage 3.15 guest and device safety
+## Stage 3.16 guest and device safety
 
-The account gate owns connection intent. The directory supplies a location
+The account gate owns one [connection intent](../lib/connection_intent.dart) per explicit tap. The directory supplies a location
 preference. Only the native VPN client can confirm the tunnel.
 
 1. Open Home. The app checks the public offer. An early Connect tap shares
    the pending lookup. Looking at the offer or selecting a city spends no time.
-2. Tap the free button or a server. With a valid guest offer, device setup
-   runs on Home. A failed lookup shows **Retry connection**. For example,
+2. Tap Quick Connect or a server. Confirm the offer to start setup
+   on Home. A failed lookup shows **Retry connection**. For example,
    if the server returns 503, retry checks the offer again. A server that
    explicitly requires an account follows the account flow.
 3. Open Statistics while a lookup is slow. The pending tap is cancelled.
@@ -44,7 +62,7 @@ preference. Only the native VPN client can confirm the tunnel.
 The Statistics header follows the dashboard's verification state. Hide public
 IP also hides the gateway in My Client. Tablets with at least 720 logical
 pixels of width and a shortest side above 600 keep the country and device
-sidebar. Phone layouts use the cog menu. The globe markers and period choices
+sidebar at normal text sizes. Above 1.4× text at 14 points, tablets use the scrollable phone layout. Phone layouts use the cog menu. The globe markers and period choices
 have at least 48 logical pixels of touch area in each direction.
 
 Manual enrollment and consumer access share a signing key. Removing it while
@@ -53,6 +71,66 @@ The app hides removal for active profiles and rechecks secure storage before
 deleting a manual key. A failed check leaves the key intact. Leaving the
 enrollment page clears invitations, proofs and displayed IDs. A reply from
 the old page cannot repopulate a new page.
+
+### Where an explicit tap becomes a connection
+
+The boundary is the call to `vpn/bind`. A server can start the clock before
+the phone receives its response. The account gate records the session and
+owner immediately before sending. The coordinator keeps the selected action
+in memory. It does not save a second credential or retry a bind on resume.
+
+| Example | Expected result |
+|---|---|
+| The user opens Statistics while the offer is loading | Cancel the lookup's pending action. No bind or free window. |
+| The user opens enrollment after bind is sent | Install the response. Continue the original Connect without changing the page. |
+| The phone leaves the foreground before the response | Keep the installation. Wait for the foreground and recheck session, account, valid access and time remaining. |
+| Two resume events arrive in one frame | The first schedules dispatch. A second event cannot invoke the same callback twice. |
+| The user changes accounts or the credential expires | Do not start the tunnel with that response. |
+| The operating system kills the process | The in-memory tap is gone. A fresh tap must check existing access. The free timer on the server continues. |
+
+The ten-minute intent lifetime is a cap, never an entitlement. Permission is
+still required before the first free bind. Native installation, a native
+Connect call, and verified protection are three separate outcomes.
+
+During a cooldown the server's next-window timer remains visible and the
+Connect action is disabled. An existing linked key cannot create a second
+guest account. A server response of `already_linked` presents Sign in.
+A transient device verification failure offers retry. The account service's
+ownership, payment and free-time rules are unchanged.
+
+After a failed empty directory read, Home retries after 3, 6, 12, 24, 48 and
+then 60 seconds, subject to foreground and tunnel policy. A retry reads
+availability only. It cannot register a device or spend a free window.
+
+### Developer and release trust
+
+VS Code uses `tool/debug-gateway.json`, which contains only the previously
+verified public CA. Update it from an independently approved public certificate
+when trust changes. Never copy a CA from an untrusted server response.
+The development setting does not change the production release configuration.
+
+Production and review builds require 180 days of remaining CA validity and
+30 days on each leaf in the public default group. The public IP-specific
+records must match that group. The offline tester fixture retains a seven-day
+CA minimum. A failure means the affected issuer or gateway must be investigated.
+A test fixture must never be substituted in a distribution build.
+
+Run the preflight before building. Repeat it on the actual exported IPA,
+including archives made directly with Flutter or Xcode. Those commands can
+bypass the consumer build wrapper.
+
+```sh
+FORTIS_ENV=production sh tool/build-consumer.sh check "$CA_PEM" "$CA_SHA256"
+python3 -B tool/check-gateway-trust.py "$CA_PEM" "$CA_SHA256" --ipa "$IPA"
+sh tool/check-ios-binding.sh "$IPA"
+```
+
+The guard checks the published catalogue and presence of the approved CA
+inside the Flutter payload. Verify the certificate each gateway serves
+separately with a real DTLS connection. Existing apps pin an exact leaf
+and a built-in CA. Reissuing certificates without coordinating cached clients
+can break reconnect. A new root requires app distribution and a staged
+gateway transition. This check performs no key generation or rotation.
 
 ### How to check a release
 
@@ -371,7 +449,7 @@ to see its own history and select it again to restore both transfer rates.
 The tray still uses one minute of samples. The live panel does not write its
 samples to disk or read back the separate seven-day usage summaries.
 
-The [dashboard footer](../lib/app_stats_footer.dart) shows App CPU and App Memory
+The [dashboard footer](../lib/app_stats_footer.dart) shows CPU and Memory
 on one line. Connected sessions reuse tunnel updates, including the packet
 provider on Apple devices. While disconnected, the foreground app samples its
 own process every five seconds. These idle samples stay out of usage history.
@@ -415,3 +493,10 @@ The dashboard may show one optional FortisNet card after successful registration
 For example, a new iOS installation may receive a welcome message. If the app restores the same key later, it can receive only campaigns that include restores. The server chooses the audience. The app sends its locale language, region and numeric Flutter build only when invited. A missing build excludes campaigns that require a specific version. An image is part of the response, so displaying it never requires another server.
 
 Follow `registerInstallation` in `lib/device_registration.dart`, then `startDevice` and `fetchAdvert` in `lib/account.dart`. Rendering lives in `lib/registration_advert.dart` and `lib/account_view.dart`. The optional request uses its own client so a failed advert cannot sign the user out. Run `flutter test test/device_first_test.dart test/registration_advert_test.dart` to check the invitation and card behavior.
+
+## Stage 3.17 acceptance examples
+
+- On a tablet in landscape, the server and status list can scroll. Disconnect stays outside that list and the device tab. Exercise both tabs with safe areas and text sizes up to 3×.
+- With two hours left on a free cooldown, a pending card purchase still shows Check payment. One tap checks the provider once. A confirmed purchase can continue the original connection. An unpaid waiting account cannot start a new free window.
+- A device previously linked elsewhere can be unlinked while the app is in the background. Returning makes Connect available to try again. Ownership is verified on the next tap. No registration happens simply because the app resumed.
+- Pause during guest registration and the profile can still finish saving. A fresh tap is required before opening VPN permission or starting a free period. Pause after the bind was submitted and the app finishes the same connection once on return.

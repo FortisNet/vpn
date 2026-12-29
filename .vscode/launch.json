@@ -13,7 +13,8 @@
         "customTool": "${workspaceFolder}/tool/flutter-macos-debug"
       },
       "toolArgs": [
-        "--dart-define=FORTIS_ACCOUNT=true"
+        "--dart-define=FORTIS_ACCOUNT=true",
+        "--dart-define-from-file=tool/debug-gateway.json"
       ]
     }
   ]

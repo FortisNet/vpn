@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fortis_vpn/ios_vpn.dart';
+import 'package:fortis_vpn/journey_strings.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -20,6 +21,7 @@ import 'direct_product.dart';
 class _Offers extends AccountClient {
   final offer = Completer<Map<String, dynamic>>();
   int reads = 0, registrations = 0;
+  bool linked = false;
   @override
   Future<Map<String, dynamic>> request(
     String path, [
@@ -27,6 +29,11 @@ class _Offers extends AccountClient {
   ]) {
     if (path == 'vpn/device/begin') {
       registrations++;
+      if (linked) {
+        return Future.error(
+          const AccountFailure('Device already linked.', 'already_linked'),
+        );
+      }
       return Future.error(
         const AccountFailure('Device verification unavailable. Try again.'),
       );
@@ -143,7 +150,7 @@ void main() {
     final globe = t.widget<NetworkGlobe>(find.byType(NetworkGlobe));
     globe.onSelect(globe.nodes.first);
     await t.pumpAndSettle();
-    expect(find.text('Try 1 hour free · London'), findsOneWidget);
+    expect(find.text('Connect to London'), findsOneWidget);
   }, skip: !directProduct);
 
   for (final width in [320.0, 390.0]) {
@@ -161,13 +168,33 @@ void main() {
       expect(find.text('Enrollment controls'), findsOneWidget);
     });
   }
+  test('Polish device, reservation and registration actions', () {
+    const text = JourneyStrings(Locale('pl'));
+    expect(text.localize('No reservation'), 'Brak rezerwacji');
+    expect(text.localize('Reserved until'), 'Rezerwacja do');
+    expect(text.localize('Create recovery code'), 'Utwórz kod odzyskiwania');
+    expect(text.localize('Rename device'), 'Zmień nazwę urządzenia');
+    expect(text.localize('Check payment'), 'Sprawdź płatność');
+    expect(
+      text.localize('Tap Connect to continue. No free time was used.'),
+      contains('Połącz'),
+    );
+  });
   testWidgets('Polish mobile navigation', (t) async {
     t.platformDispatcher.localesTestValue = const [Locale('pl')];
     addTearDown(t.platformDispatcher.clearLocalesTestValue);
     await home(t);
-    await t.tap(find.text('Bez logowania'));
+    await t.tap(find.text('Niezalogowany'));
     await t.pumpAndSettle();
     await t.tap(find.text('Nie teraz'));
+    await t.pumpAndSettle();
+    await open(t, 'Moje konto', cog: 'Konto i dzienniki');
+    expect(find.text('Chroń swoje połączenie'), findsOneWidget);
+    expect(find.text('Przejdź do logowania'), findsOneWidget);
+    await t.tap(find.text('Ustawienia'));
+    await t.pumpAndSettle();
+    expect(find.text('Ukryj publiczny adres IP'), findsOneWidget);
+    await t.tap(find.byTooltip('Zamknij panel konta'));
     await t.pumpAndSettle();
     await open(t, 'Statystyki', cog: 'Konto i dzienniki');
     expect(find.text('Sieć'), findsOneWidget);
@@ -291,6 +318,36 @@ void main() {
     expect(find.textContaining('Slot 3'), findsNothing);
   });
 
+  testWidgets(
+    'free offer is on demand for Quick Connect and country, Cancel spends nothing',
+    (t) async {
+      final api = await home(t);
+      api.offer.complete({
+        'deviceFirst': true,
+        'devicePlatforms': [Platform.operatingSystem],
+        'free': {'firstMinutes': 60, 'minutes': 15, 'everyMinutes': 180},
+      });
+      await t.pumpAndSettle();
+      expect(find.textContaining('Eligible new devices'), findsNothing);
+      for (final action in ['Quick Connect', 'United Kingdom', 'London']) {
+        if (action == 'London') {
+          await t.tap(find.byTooltip('Expand United Kingdom'));
+          await t.pumpAndSettle();
+        }
+        expect(find.text(action), findsOneWidget, reason: action);
+        await t.tap(find.text(action));
+        await t.pumpAndSettle();
+        expect(find.text('Use 1 hour free?'), findsOneWidget);
+        expect(find.textContaining('15 min every 3 hours'), findsOneWidget);
+        expect(find.textContaining('not signed in'), findsOneWidget);
+        await t.tap(find.text('Cancel'));
+        await t.pumpAndSettle();
+        expect(api.registrations, 0);
+        expect(find.byType(AlertDialog), findsNothing);
+      }
+    },
+    skip: !directProduct,
+  );
   testWidgets('guest registration retries inline using the same installation', (
     t,
   ) async {
@@ -311,8 +368,15 @@ void main() {
       'devicePlatforms': [Platform.operatingSystem],
       'free': {'firstMinutes': 60},
     });
+    Future<void> confirm() async {
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
+      await t.pumpAndSettle();
+    }
+
     for (final label in ['Quick Connect', 'Retry connection']) {
       await t.tap(find.text(label));
+      await confirm();
       await t.pumpAndSettle();
       expect(find.byType(Drawer), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
@@ -322,10 +386,32 @@ void main() {
       );
     }
     expect(api.registrations, 2);
+    api.linked = true;
+    await t.tap(find.text('Retry connection'));
+    await confirm();
+    await t.pumpAndSettle();
+    expect(find.text('Retry connection'), findsNothing);
+    await t.tap(find.text('Sign in'));
+    await t.pumpAndSettle();
+    expect(find.text('Continue and sign in'), findsOneWidget);
+    expect(find.text('Set up this device'), findsNothing);
+    expect(api.registrations, 3);
+    await t.tap(find.byTooltip('Close account'));
+    await t.pumpAndSettle();
     expect(api.reads, 1);
     expect(
       await AccountGate.canForget(t.element(find.byType(MobileDashboard))),
       isFalse,
     );
+    api.linked = false;
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(api.registrations, 3);
+    expect(find.text('Sign in'), findsNothing);
+    await t.tap(find.byType(FilledButton).first);
+    await confirm();
+    await t.pumpAndSettle();
+    expect(api.registrations, 4);
   }, skip: !directProduct);
 }
