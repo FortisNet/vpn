@@ -20,12 +20,15 @@ class DiagnosticEvent {
     this.sent,
     this.received,
     this.native = false,
+    this.requestInfo,
+    this.responseInfo,
   });
   final DateTime time = DateTime.now().toUtc();
   final DateTime? start;
   final String operation, result;
   final int? id, status, elapsed, sent, received;
   final bool native;
+  final String? requestInfo, responseInfo;
 
   String get summary => [
     if (id == null) operation else '#$id $operation',
@@ -33,7 +36,13 @@ class DiagnosticEvent {
     if (result.isNotEmpty) result,
     if (elapsed != null) '$elapsed ms',
   ].join(' · ');
-  String get line => '${time.toIso8601String()}  $summary';
+  String get line => [
+    '${time.toIso8601String()}  $summary',
+    if (sent != null) 'sent $sent B',
+    if (received != null) 'received $received B',
+    if (requestInfo != null) 'request $requestInfo',
+    if (responseInfo != null) 'response $responseInfo',
+  ].join(' · ');
   bool get isRequest =>
       operation.startsWith('GET ') ||
       operation.startsWith('POST ') ||
@@ -70,6 +79,8 @@ class DiagnosticEvent {
       if (result.isNotEmpty) 'Result': result == 'started' ? 'Started' : result,
       if (sent != null) 'Request body': '$sent bytes',
       if (received != null) 'Response body': '$received bytes',
+      'Request fields': ?requestInfo,
+      'Response summary': ?responseInfo,
       if (operation == 'FortisWire' && result.contains('handshake'))
         'Next check': 'Check the active tunnel extension and gateway admission logs. An HTTP 200 lease alone does not establish a tunnel.',
     };
@@ -107,6 +118,21 @@ class Diagnostics extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<T> registration<T>(
+    RegistrationStep step,
+    Future<T> Function() run,
+  ) async {
+    final trace = Trace._(this, step.label);
+    try {
+      final value = await run();
+      trace.success();
+      return value;
+    } catch (error) {
+      trace.failure(error);
+      rethrow;
+    }
+  }
+
   Trace trialStart() => Trace._(this, 'Free start tap to verified gateway');
 
   Trace account(String path, bool post) {
@@ -122,6 +148,8 @@ class Diagnostics extends ChangeNotifier {
           'notifications/push',
           'vpn/payment-status',
           'vpn/purchase-check',
+          'vpn/device/begin',
+          'vpn/device/finish',
           'vpn/device/advert',
           'vpn/device/backup',
           'vpn/device/backup-confirm',
@@ -211,8 +239,23 @@ class Diagnostics extends ChangeNotifier {
   Trace probe() => Trace._(this, 'HEAD example.com');
   Trace _native(String method) => Trace._(
     this,
-    'VPN ${const {"status", "connect", "disconnect", "switch", "install", "gateways", "bundledIssuer", "activateAccount", "recoverAccount", "renewAccount", "request", "enroll", "forget", "scope", "revocationID", "lastFailure", "start", "stop"}.contains(method) ? method : "operation"}',
+    'VPN ${const {"accountProof", "prepareVpn", "productExpiry", "status", "connect", "disconnect", "switch", "install", "gateways", "bundledIssuer", "activateAccount", "recoverAccount", "renewAccount", "request", "enroll", "forget", "scope", "revocationID", "lastFailure", "start", "stop"}.contains(method) ? method : "operation"}',
   );
+}
+
+enum RegistrationStep {
+  read('Read device binding'),
+  create('Create device binding'),
+  save('Save device binding'),
+  register('Register device'),
+  session('Save guest session');
+
+  const RegistrationStep(this.label);
+  final String label;
+}
+
+class MissingDeviceBinding implements Exception {
+  const MissingDeviceBinding();
 }
 
 class Trace {
@@ -221,6 +264,65 @@ class Trace {
   final String _label;
   final _watch = Stopwatch()..start();
   int? status, sent, received;
+  String? _requestInfo, _responseInfo;
+
+  // Copy only known field names and fixed outcomes. Never retain a map,
+  // a server-supplied message, or any part of the actual proof or session.
+  void requestFields(Map<String, dynamic> body) {
+    final keys = switch (_label) {
+      'POST account /v1/vpn/device/begin' => const [
+        'platform',
+        'device',
+        'binding',
+      ],
+      'POST account /v1/vpn/device/finish' => const [
+        'device',
+        'proof',
+        'challenge',
+        'binding',
+        'evidence',
+      ],
+      _ => const <String>[],
+    };
+    if (keys.isNotEmpty) _requestInfo = keys.where(body.containsKey).join(', ');
+  }
+
+  void responseFields(Map<String, dynamic> body) {
+    final error = body['error'];
+    if (error is String &&
+        const {
+          'already_linked',
+          'binding_changed',
+          'hybrid_required',
+          'attestation_required',
+          'device_retired',
+          'missing_identity',
+          'profile_recovered',
+          'gateway_full',
+          'free_busy',
+          'invalid_challenge',
+          'invalid_proof',
+        }.contains(error)) {
+      _responseInfo = error;
+    } else if (_label == 'POST account /v1/vpn/device/begin' && status == 200) {
+      final policy = switch (body['attestation']) {
+        'local' => 'local',
+        'signed' => 'signed',
+        'attested' => 'attested',
+        _ => 'unknown',
+      };
+      _responseInfo =
+          'challenge ${body["challenge"] is String ? "present" : "missing"}, policy $policy';
+    } else if (_label == 'POST account /v1/vpn/device/finish' &&
+        status == 200) {
+      _responseInfo =
+          'VPN service ${body["service"] == "vpn" ? "yes" : "no"}, session ${body["session"] is String ? "present" : "missing"}';
+    } else if (_label == 'GET account /v1/vpn/offer' && status == 200) {
+      _responseInfo =
+          'device first ${body["deviceFirst"] == true}, free offer ${body["free"] is Map}';
+    }
+  }
+
   final int _id;
   late final DateTime _start;
   bool _done = false;
@@ -244,6 +346,8 @@ class Trace {
         start: _start,
         status: status,
         elapsed: _watch.elapsedMilliseconds,
+        requestInfo: _requestInfo,
+        responseInfo: _responseInfo,
         sent: sent,
         received: received,
       ),
@@ -252,6 +356,10 @@ class Trace {
 
   void success() => _finish('OK');
   void failure(Object error) => _finish(switch (error) {
+    MissingDeviceBinding() => 'failed · native binding unavailable',
+    PlatformException(code: 'key') => 'failed · device key unavailable',
+    PlatformException() => 'failed · platform error',
+    StateError() => 'failed · invalid state',
     TimeoutException() => 'timeout',
     TlsException() => 'TLS failed',
     SocketException() => 'network error',

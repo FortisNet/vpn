@@ -7,6 +7,72 @@ import 'package:fortis_vpn/log_drawer.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('registration logs field names and fixed responses only', () {
+    final log = Diagnostics();
+    log.account('vpn/device/begin?secret=SECRET', true)
+      ..requestFields({
+        'device': 'SECRET',
+        'binding': 'SECRET',
+        'SECRET': 'SECRET',
+      })
+      ..status = 200
+      ..sent = 123
+      ..received = 45
+      ..responseFields({'challenge': 'SECRET', 'attestation': 'signed'})
+      ..success();
+    expect(log.events.first.details['Request fields'], 'device, binding');
+    expect(
+      log.events.first.details['Response summary'],
+      'challenge present, policy signed',
+    );
+    log.account('vpn/device/finish', true)
+      ..requestFields({
+        'device': 'SECRET',
+        'challenge': 'SECRET',
+        'proof': 'SECRET',
+        'evidence': 'SECRET',
+      })
+      ..status = 200
+      ..responseFields({'service': 'vpn', 'session': 'SECRET'})
+      ..success();
+    expect(
+      log.events.first.details['Response summary'],
+      'VPN service yes, session present',
+    );
+    for (final code in ['already_linked', 'SECRET']) {
+      log.account('vpn/device/finish', true)
+        ..status = 409
+        ..responseFields({'error': code, 'message': 'SECRET'})
+        ..failure(Exception('SECRET'));
+    }
+    final saved = log.export();
+    expect(saved, contains('vpn/device/begin · HTTP 200'));
+    expect(saved, contains('sent 123 B · received 45 B'));
+    expect(saved, contains('vpn/device/finish · HTTP 409'));
+    expect(saved, contains('already_linked'));
+    expect(saved, isNot(contains('SECRET')));
+    expect(
+      log.events.map((e) => e.details).toString(),
+      isNot(contains('SECRET')),
+    );
+  });
+
+  test('binding failure before HTTP is actionable and propagates', () async {
+    final log = Diagnostics();
+    await expectLater(
+      log.registration(RegistrationStep.create, () async {
+        throw const MissingDeviceBinding();
+      }),
+      throwsA(isA<MissingDeviceBinding>()),
+    );
+    expect(log.events.first.failed, isTrue);
+    expect(
+      log.export(),
+      contains('Create device binding · failed · native binding unavailable'),
+    );
+    expect(log.events.any((e) => e.isRequest), isFalse);
+  });
+
   testWidgets(
     'request details follow the matching completion and redact secrets',
     (tester) async {

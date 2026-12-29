@@ -1,9 +1,28 @@
+import CryptoKit
 import NetworkExtension
 import Foundation
 import Testing
 @testable import Runner
 
 struct RunnerTests {
+  // Resolve by name just like Dart FFI. A direct call could force the linker
+  // to keep a function which would otherwise be missing at runtime.
+  @Test func deviceBindingIsCallable() throws {
+    let handle = try #require(dlopen(nil, RTLD_NOW))
+    defer { dlclose(handle) }
+    let address = try #require(dlsym(handle, "fortis_device_bind_v1"))
+    typealias Bind = @convention(c) (UnsafePointer<UInt8>, UnsafeMutablePointer<UInt8>,
+                                    UnsafeMutablePointer<UInt8>, Int32) -> Int32
+    let bind = unsafeBitCast(address, to: Bind.self)
+    let der = Array(P256.Signing.PrivateKey().publicKey.derRepresentation)
+    try #require(der.count == 91)
+    var identity = [UInt8](repeating: 0, count: 718)
+    var proof = [UInt8](repeating: 0, count: 576)
+    let result = bind(der, &identity, &proof, 1)
+    #expect(result == 1)
+    #expect(proof.first == 1)
+  }
+
   @Test func weightedFailover() throws {
     let raw = #"{"clientIp":"192.0.2.1","version":1,"serverTime":100,"nodes":[{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-2","ipv4":"192.0.2.2","cpuPercent":10,"gatewayCost":5300},{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-3","ipv4":"192.0.2.3","cpuPercent":45,"gatewayCost":2600},{"location":"London, UK","vpnReady":true,"lastSeen":100,"availableSlots":10,"id":"lon-4","ipv4":"192.0.2.4","cpuPercent":1,"gatewayCost":200}]}"#
     let directory = try JSONDecoder().decode(GatewayDirectory.self, from: Data(raw.utf8))
