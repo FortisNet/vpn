@@ -53,3 +53,7 @@ jobs:
           print(next(r["identifier"] for r in runtimes if r["isAvailable"] and r["name"].startswith("iOS 26.")))')
           export FORTIS_IOS_RUNTIME
           sh tool/test-ios-isolated.sh
+      - name: Check device registration after iOS archive stripping
+        run: |
+          flutter build ipa --release --no-pub --no-codesign --dart-define=FORTIS_GATEWAY_CA=fixture
+          sh tool/check-ios-binding.sh build/ios/archive/Runner.xcarchive
