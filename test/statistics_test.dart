@@ -11,10 +11,15 @@ import 'account_devices_test.dart' show DeviceApi;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/Service/client_history.dart';
+import 'package:fortis_vpn/Service/resource_history.dart';
+import 'package:fortis_vpn/resource_sheet.dart';
 import 'package:fortis_vpn/Service/network_statistics.dart';
 import 'package:fortis_vpn/statistics_panel.dart';
+import 'package:fortis_vpn/palette.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'section_tabs_checks.dart';
 
 String report({int checks = 2, String period = '1d'}) => jsonEncode({
   'version': 2,
@@ -83,6 +88,90 @@ void main() {
   });
 
   testWidgets(
+    'transfer preview tracks two hours, clearing and disabled history',
+    (t) async {
+      var taps = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ClientTransferPreview(history: store, onTap: () => taps++),
+          ),
+        ),
+      );
+      expect(find.textContaining('No samples yet'), findsOneWidget);
+      store.record(down: 1024, up: 512, elapsedMs: 1000);
+      now = now.add(const Duration(minutes: 119));
+      store.record(down: 1024, up: 512, elapsedMs: 1000);
+      await t.pump();
+      expect(find.textContaining('2.0 KiB'), findsOneWidget);
+      expect(find.textContaining('1.0 KiB'), findsOneWidget);
+      await t.tap(find.byType(ClientTransferPreview));
+      expect(taps, 1);
+      now = now.add(const Duration(minutes: 1));
+      store.record(down: 2048, up: 512, elapsedMs: 1000);
+      await t.pump();
+      expect(find.textContaining('3.0 KiB'), findsOneWidget);
+      await t.runAsync(() => store.setEnabled(false));
+      await t.pump();
+      expect(find.textContaining('3.0 KiB'), findsNothing);
+      expect(find.textContaining('History is off'), findsOneWidget);
+      await t.tap(find.byType(ClientTransferPreview));
+      expect(taps, 2);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('all footer charts scrub the same minute and expire while idle', (
+    t,
+  ) async {
+    final resources = ResourceHistory(clock: () => now);
+    addTearDown(resources.dispose);
+    // Keep the store's file flush and retention timers on its real clock.
+    await t.runAsync(() async {
+      resources.record(23, 1048576);
+      store.record(down: 1024, up: 512, elapsedMs: 1000);
+      store.record(down: 1024, up: 512, elapsedMs: 1000);
+      now = now.add(const Duration(minutes: 119));
+      resources.record(7, 3145728);
+      store.record(down: 4096, up: 1024, elapsedMs: 1000);
+    });
+    var taps = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ResourceCharts(
+            resources,
+            transfer: (minute, selected) => ClientTransferPreview(
+              history: store,
+              minute: minute,
+              selected: selected,
+              onTap: () => taps++,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('6.0 KiB'), findsOneWidget);
+    final chart = find.byType(ClientTransferPreview);
+    final finger = await t.startGesture(t.getCenter(chart));
+    await finger.moveBy(const Offset(-40, 0));
+    await finger.moveTo(t.getTopLeft(chart) + const Offset(0, 24));
+    await t.pump();
+    expect(find.text('CPU  23.0%'), findsOneWidget);
+    expect(find.text('Memory  1.0 MiB'), findsOneWidget);
+    expect(find.textContaining('2.0 KiB'), findsOneWidget);
+    await finger.up();
+    await t.pump();
+    expect(taps, 0);
+    expect(find.textContaining('6.0 KiB'), findsOneWidget);
+    now = now.add(const Duration(minutes: 1));
+    await t.pump(const Duration(minutes: 1));
+    expect(find.textContaining('4.0 KiB'), findsOneWidget);
+    expect(store.entries.fold<int>(0, (sum, b) => sum + b.down), 6144);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
     'statistics tabs share size and center at normal and large text',
     (t) async {
       for (final width in [320.0, 390.0, 750.0]) {
@@ -103,29 +192,7 @@ void main() {
               ),
             ),
           );
-          final panel = t.getRect(find.byType(StatisticsPanel));
-          final tabs = find.descendant(
-            of: find.byType(StatisticsPanel),
-            matching: find.byType(InkWell),
-          );
-          expect(tabs, findsNWidgets(3));
-          final first = t.getSize(tabs.first);
-          expect(first.height, greaterThanOrEqualTo(48));
-          for (var i = 0; i < 3; i++) {
-            final tab = t.getRect(tabs.at(i));
-            expect(tab.width, closeTo(first.width, .01));
-            expect(tab.height, first.height);
-            expect(
-              tab.center.dx,
-              closeTo(panel.left + width * (i + .5) / 3, .01),
-            );
-            final label = find.descendant(
-              of: tabs.at(i),
-              matching: find.byType(Text),
-            );
-            expect(t.getCenter(label).dx, closeTo(tab.center.dx, .01));
-            expect(t.getCenter(label).dy, closeTo(tab.center.dy, .01));
-          }
+          expectSectionTabs(t, count: 3, selected: 0, width: width);
         }
       }
     },
@@ -377,6 +444,141 @@ void main() {
     });
   }
 
+  final picker = find.byKey(const ValueKey('statistics-period'));
+
+  testWidgets('My Client uses only the four device history ranges', (t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatisticsPanel(history: store, globe: const Text('Map')),
+        ),
+      ),
+    );
+    await t.tap(find.text('My Client'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(picker);
+    expect(t.widget<DropdownButton<String>>(picker).value, '7d');
+    expect(find.text('12 hours'), findsNothing);
+    await t.tap(picker);
+    await t.pumpAndSettle();
+    expect(find.text('1 hour'), findsOneWidget);
+    expect(find.text('1 day'), findsOneWidget);
+    expect(find.text('30 days'), findsNothing);
+    await t.tap(find.text('12 hours'));
+    await t.pumpAndSettle();
+    expect(t.widget<DropdownButton<String>>(picker).value, '12h');
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('network filter and card gaps follow the same theme margin', (
+    t,
+  ) async {
+    for (final theme in [
+      AppTheme.cards,
+      const CardThemeData(margin: EdgeInsets.only(top: 20)),
+    ]) {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(cardTheme: theme),
+          home: Scaffold(
+            body: StatisticsPanel(
+              history: store,
+              globe: const Text('Map'),
+              fetch: (_) async => NetworkStatistics.parse(report()),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('The network'));
+      await t.pumpAndSettle();
+      final filters = t.getRect(find.byKey(const ValueKey('network-filters')));
+      final chart = t.getRect(find.byKey(const ValueKey('network-chart')));
+      final summary = t.getRect(find.byKey(const ValueKey('network-summary')));
+      final top = t.getTopLeft(find.byType(ListView)).dy;
+      expect(filters.top - top, theme.margin!.vertical);
+      expect(chart.top - filters.bottom, theme.margin!.vertical);
+      expect(summary.top - chart.bottom, theme.margin!.vertical);
+      await t.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('My Client uses one theme gap above and between cards', (
+    t,
+  ) async {
+    for (final theme in [
+      AppTheme.cards,
+      const CardThemeData(margin: EdgeInsets.only(top: 20)),
+    ]) {
+      for (final showStatus in [true, false]) {
+        await t.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(cardTheme: theme),
+            home: Scaffold(
+              body: StatisticsPanel(
+                history: store,
+                globe: const Text('Map'),
+                startOnClient: true,
+                protection: showStatus ? const Text('VPN disconnected') : null,
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final top = t.getTopLeft(find.byType(ListView)).dy;
+        final identity = t.getRect(
+          find.byKey(const ValueKey('client-identity')),
+        );
+        if (showStatus) {
+          final status = t.getRect(
+            find.byKey(const ValueKey('client-protection')),
+          );
+          expect(status.top - top, theme.margin!.vertical);
+          expect(identity.top - status.bottom, theme.margin!.vertical);
+        } else {
+          expect(identity.top - top, theme.margin!.vertical);
+        }
+        await t.pumpWidget(const SizedBox.shrink());
+      }
+    }
+  });
+
+  testWidgets('network filters stay side by side on a narrow phone', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 640);
+    addTearDown(t.view.reset);
+    final initial = Completer<NetworkStatistics>();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatisticsPanel(
+            history: store,
+            globe: const Text('Map'),
+            fetch: (_) => initial.future,
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('The network'));
+    await t.pump();
+    final country = find.byKey(const ValueKey('statistics-country'));
+    final before = t.getRect(country);
+    expect(before.right, lessThan(t.getRect(picker).left));
+    expect(before.center.dy, t.getCenter(picker).dy);
+    expect(find.text('Network overview'), findsNothing);
+    expect(find.byTooltip('Refresh statistics'), findsNothing);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    initial.complete(NetworkStatistics.parse(report()));
+    await t.pumpAndSettle();
+    expect(t.getRect(country), before);
+    await t.tap(country);
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('United Kingdom').last);
+    await t.pumpAndSettle();
+    expect(t.getRect(country), before);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('slow earlier request cannot replace a newer time range', (
     t,
   ) async {
@@ -396,7 +598,11 @@ void main() {
     );
     await t.tap(find.text('The network'));
     await t.pump();
-    await t.tap(find.text('1 hour'));
+    expect(t.widget<DropdownButton<String>>(picker).value, '1d');
+    await t.tap(picker);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('1 hour').last);
     await t.pumpAndSettle();
     expect(find.text('1 hour'), findsNWidgets(2));
     initial.completeError(const FormatException());
@@ -450,7 +656,9 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Availability · 50.0%'), findsOneWidget);
     expect(calls, 1);
-    await t.tap(find.text('All time'));
+    await t.tap(picker);
+    await t.pumpAndSettle();
+    await t.tap(find.text('All time').last);
     await t.pumpAndSettle();
     expect(find.text('All time'), findsNWidgets(2));
     await t.pump(const Duration(minutes: 15));

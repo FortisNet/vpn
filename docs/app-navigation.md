@@ -3,12 +3,72 @@
 ## Mobile home and settings
 
 The consumer iOS and Android home screen keeps the connection controls,
-server search and list together. Tap the footer beside CPU and memory to
-check the account. A device-only profile shows **Not signed in**, even if
+server search and list together. Tap the account button on the right of the
+footer to check the account. Taps and swipes starting on that button never
+move the chart panel. A device-only profile shows **Not signed in**, even if
 the device has VPN access. **Not now** dismisses the sign-in question.
 **Sign in** starts pairing or resumes a pending approval. Guests review the
-link before it is applied. **Signed in** opens the account drawer directly.
+link before it is applied. **Signed in** opens the profile page directly.
 While a saved session is being checked, **Account** opens its current status.
+
+### Visible IP
+
+Tap **Visible IP** for a snapshot of the addresses seen by FortisNet. With
+the VPN off, both rows show the same address. After connecting, **Original
+IP** shows the last address observed before connecting, which may be from
+a different network if you switched from Wi-Fi to mobile data. **Visible IP**
+comes from the latest directory response. The app only describes a verified
+VPN exit when the observed address matches the verified gateway.
+
+Opening the popup makes no network request. The app keeps the original
+address in memory only. If it started with the VPN already running, the
+original address may be unavailable. The app never connects around the
+tunnel to discover it. The tablet eye control also masks the popup.
+
+### Search servers
+
+The **Servers** field filters the loaded directory on the device. Typing does
+not contact a gateway or connect the VPN. The refresh icon reloads the list
+and keeps the query. Search ignores case and accepts several words in any
+order. Each word must match the same server. For example, `UK lon` shows
+London in the United Kingdom. Matching text is highlighted, and a country
+code such as `GB` highlights the country name. With **Hide public IP** on,
+addresses are excluded from both the results and the search itself.
+
+Matching countries open automatically. Collapse a result to hide its cities
+without changing the filter. Clear the search with **×** to restore the
+countries you had expanded before searching. The country action still picks
+a gateway for that country. Tap a specific server row to choose that server.
+
+### CPU and memory history
+
+Drag the center handle up or tap **CPU** or **Memory** to show all three charts.
+They share one time axis covering the current minute and the previous 119
+minutes. Drag horizontally across any chart to inspect the same minute in
+all three. Release to return to live readings and two-hour transfer totals.
+Pull the header down, tap it again, or tap the dimmed area to close the panel.
+
+**Data transferred** adds up downloads (teal) and uploads (blue) for each
+minute using the same counters as **Statistics → My Client**. For example,
+at 14:05 the chart covers 12:06 through 14:05, including the partial current
+minute. At 14:06 it drops 12:06, even if there is no new traffic.
+
+Tap the transfer chart to open **My Client** with its usual seven-day view.
+Back returns to the dashboard with the slider closed. Turning off usage
+history clears the transfer chart and My Client history. The shortcut
+still works. The slider never reconstructs minute data from saved 15-minute
+totals.
+
+The footer shows live readings. CPU and Memory take the first available
+reading each minute, even when the panel is closed. Peak means the
+highest recorded sample in the displayed period. CPU can exceed 100% when
+more than one core is used. Memory is shown in MiB. While connected, the iOS
+reading includes the packet tunnel.
+
+Each footer chart keeps at most 120 samples in RAM. Disconnecting and switching
+servers preserve the history. Closing the app process clears it. If the OS
+suspends sampling, the charts leave a gap. For example, if the phone sleeps
+from 10:10 to 10:25, the panel will not imply that CPU usage fell to zero.
 
 ### Starting a free window
 
@@ -26,14 +86,59 @@ The countdown uses the account clock. Local time and date labels are for display
 A disconnect does not pause the timer. At zero the app requests fresh account
 state. The countdown itself never grants access.
 
+### Dashboard notices
+
+The iOS simulator can fail to read VPN status. When native iOS reports
+`simulatorUnavailable`, the header says **VPN status unavailable** and a warning
+card explains that tunnel testing requires an iPhone. A fresh status reading
+replaces the warning when the simulator can report status again.
+
+Use the optional [DashboardNotice](../lib/dashboard_notice.dart) on
+`MobileDashboard` for one notice above the device controls. The screen owns
+when it appears and supplies localized text. Use `NoticeKind.warning` for a
+limitation. An informational card can offer an action, for example:
+
+```dart
+DashboardNotice(
+  message: updateMessage,
+  action: (label: updateLabel, onPressed: openStore),
+)
+```
+
+The card only renders the message and calls the supplied action on tap.
+[AppUpdates](../lib/Service/app_updates.dart) checks the installed release
+with the account API at launch, on resume and every 15 minutes while active.
+A recommendation can be dismissed until the policy changes or the app restarts.
+A mandatory update blocks new connections while preserving Disconnect. Only
+tapping Update opens the fixed store or website link. A confirmed minimum
+can survive an outage for up to 24 hours on the same build. A successful
+policy rollback clears it on the next check.
+
 ### Navigation
 
+- **Profile** beside the cog opens **My Account** or **My VPN** directly.
+
 - **Cog → Statistics** pushes a page with **The Globe**, **The network**
-  and **My Client**. Selecting a marker returns to the servers. A selection
+  and **My Client**. Drag the globe with one finger to rotate it. Spread two
+  fingers to zoom in or pinch to zoom out (0.5× to 3×). The + and − buttons
+  use the same limits. Reset restores the initial zoom and orientation.
+  Selecting a marker returns to the servers. A selection
   is a preference and never authorizes a connection.
-- **Cog → Device enrollment** opens manual invitation and credential
-  controls. Free users do not need an invitation. Disconnect before changing
-  enrollment. Back returns to the same running dashboard.
+  **The network** places the country and time range side by side. It refreshes
+  automatically every 15 minutes while open. The time range defaults
+  to one day and offers eight ranges. **My Client** defaults to seven days
+  and offers one hour, 12 hours, one day and seven days.
+- **Cog → About us** introduces FortisNet and the VPN. Each card has a
+  **Read more** link to its website. **Privacy** and **Terms** below the cards
+  open the VPN policies. If the browser cannot open, copy the address from
+  the dialog. Back returns to the dashboard.
+- **Cog → Logs** opens a full diagnostic page. Back returns to the dashboard.
+- **My Account → Devices → Manual device setup → Open setup** opens the invitation and profile controls. Use the profile icon beside the cog.
+  Guests see **My VPN** and can open Devices without signing in. Expanding the
+  card only shows instructions. An administrator might send you an invitation
+  to connect to a managed gateway. Only use profiles from a trusted source.
+  Disconnect before changing the configuration. Back clears private input and
+  returns to the dashboard. For regular free or paid access, use Connect instead.
 - The production build uses `FORTIS_ENV=production` with
   `tool/build-consumer.sh`. The tester warning appears only in the cog
   menu of explicitly marked tester builds. Changing the banner alone does
@@ -54,12 +159,12 @@ preference. Only the native VPN client can confirm the tunnel.
    explicitly requires an account follows the account flow.
 3. Open Statistics while a lookup is slow. The pending tap is cancelled.
    A late response cannot connect from the Statistics screen. If an account
-   action opens the drawer, the dashboard closes its own pushed page first.
+   action opens the profile page, Back returns to Statistics.
 4. Select London on the globe to return to Home. The free action now names
    London. Tap it separately to connect. A free period requires VPN permission
    and server acceptance. Disconnecting does not pause the period.
 
-The Statistics header follows the dashboard's verification state. Hide public
+The status card in **My Client** follows the dashboard's verification state. Hide public
 IP also hides the gateway in My Client. Tablets with at least 720 logical
 pixels of width and a shortest side above 600 keep the country and device
 sidebar at normal text sizes. Above 1.4× text at 14 points, tablets use the scrollable phone layout. Phone layouts use the cog menu. The globe markers and period choices
@@ -150,20 +255,85 @@ reader announcements. Keep account and gateway credentials out of reports.
 
 ## Support and diagnostics
 
-Choose **Help Desk** below **Logs** in the cog menu. **Visit website**
+Choose **Help Desk** below **Logs** in the cog menu to open a dedicated page.
+Back returns to the dashboard. **Visit website**
 opens [vpn.fortisnet.io](https://vpn.fortisnet.io/). **Send email** opens
 a draft to `support@fortisnet.io` without attaching account details or logs.
 If the browser or email app cannot open, copy the link or address from the
-dialog. The caption at the bottom of the menu shows the app version and
+corresponding card. Returning from either external app keeps Help Desk open.
+The caption at the bottom of the menu shows the app version and
 build number supplied by Flutter at build time.
 
-Open the cog, select **Logs**, then click any row. A request that is still
-running updates in place when the matching request ID completes. The detail
-window shows UTC times, the route template, method, HTTP status, duration and
-available payload sizes. Native events may supply only a result and duration.
-Use the copy icon for a single entry or **Save logs** for the session summary.
-Headers, request and response contents, query parameters, device identifiers,
-addresses and tokens are intentionally excluded. The app keeps 500 events in
+### Inspect a connection
+
+Choose **Cog → Logs** to open a full page. Back returns to the dashboard.
+The app keeps the last 500 raw events from this session. An operation may use two
+events. The list joins start and finish by local request ID, so an operation appears
+only once. Native events without IDs remain separate. The newest events appear first.
+
+1. Select **Failures** to find unsuccessful operations. Search for a route such as
+   `vpn/bind`, a status such as `503`, or a local request number such as `#12`.
+   Search also accepts a full displayed endpoint or several terms in any order.
+   For example, `POST bind 503` matches one operation containing all three terms.
+   A bare number matches a request ID or HTTP status. Prefix it with `#` for
+   an exact ID. Only sanitized details and previews are searchable.
+   Matching text is highlighted in the list and in the detail sheet. If the
+   match is inside a preview or **More**, that section opens automatically.
+   Copy and export keep the original sanitized text without highlighting.
+   The counts reflect the search. One native HTTP operation can match both filters.
+2. Tap a row to open its bottom sheet. Swipe left or tap **Next** for the
+   following row, usually an older event. Swipe right or tap **Back** to return.
+   The counter follows the filtered list as it was when opened. New arrivals
+   cannot move the selected card. Scroll vertically for UTC times, platform,
+   app release, service, HTTP category, timings and byte counts. Combined size
+   includes only the two measured bodies and excludes transport overhead.
+   Live details follow a pending operation until it finishes. For account
+   and gateway list requests, time to response headers includes connection setup,
+   upload and waiting for the server. Body time measures reading the complete reply.
+   A missing measurement means unknown.
+3. For example, if a request took 1,250 ms and headers arrived after 1,200 ms,
+   most of the wait came before reading the body. **Slow ≥ 1 s** highlights
+   completed operations that took at least one second. Use **Pending** to find
+   operations that have started without a recorded result.
+4. The list updates live as new events arrive. Use the copy icon for one entry
+   or **Save visible logs** for all matching operations, oldest first. The search
+   text itself is never exported. Clearing removes the entire session log, even
+   when the view is filtered, and requires confirmation.
+
+### Reading HTTP previews
+
+The sheet header shows the local request number, such as **#42**, beside
+the copy button on the right. Swipe down or tap outside to close the sheet. This identifies an operation in the app session. The centered number
+in the footer is the position within the filtered list.
+
+The full-width endpoint appears first and excludes private parameters.
+The six boxes below show method, duration, request start in the phone’s local time,
+HTTP response, result and measured response body size. A dash means no
+measurement is available.
+**More** expands the remaining attributes, including UTC timestamps, service,
+timing breakdowns and troubleshooting hints when available.
+
+The four HTTP sections show request headers, request body, response headers
+and response body. Tap a heading to expand its highlighted JSON. Each section
+remembers its own state as you swipe between requests. The copy icon beside
+a heading copies that section alone, even when collapsed. The icon in the
+sheet title copies the full masked entry. A request still in progress can show **Pending** until
+completion. **No body** means a body was absent or the method or status
+excludes one. **Unavailable** means the client did not collect that part.
+The app never repeats a request to fill a gap.
+
+[HttpPreview](../lib/http_preview.dart) formats a limited set of approved
+fields before they reach the session log. For example, a bind request can
+show `"connect": true` and `"proof": "[masked]"`. Authorization, cookies,
+IP addresses, query values, keys, tokens and arbitrary messages stay private.
+Unknown names are grouped under **other fields** or **other headers**.
+Arrays, nesting and field counts are bounded. Non-JSON and oversized text
+can be omitted. Apple tunnel events use numeric flags to report the
+presence of known fields without copying their values across the tunnel
+boundary. These are diagnostic previews, not complete wire captures.
+
+Copying one entry includes its masked preview. **Save visible logs** keeps
+the compact summary format and excludes previews. The app keeps 500 events in
 memory. A successful lease alone does not prove that a node accepted a tunnel.
 For that failure see [Mac extension selection](../DEVELOPMENT.md#when-the-lease-succeeds-but-london-rejects-admission).
 
@@ -182,31 +352,52 @@ The account shell and platform dashboards have separate widget trees.
 | Mac dashboard with Quick Connect | [DiscoveryDashboard](../lib/discovery_dashboard.dart), [ConnectionHeader](../lib/connection_header.dart) | Check the `discovery` flag and debug control path. A preview or link harness can bypass this dashboard. |
 | Android or iPhone | [AndroidLab](../lib/android_lab.dart), [IosVpnApp](../lib/ios_vpn.dart), [ServerAtlas](../lib/mobile_dashboard.dart) | Trace the platform callbacks supplied to the shared directory. A directory-only view can browse without a VPN controller. |
 | Tablet sidebar | [Tablet layout](../lib/tablet_dashboard.dart) | This file is part of the mobile dashboard library. Check both the available width and shortest side. |
-| Cog, login, device details, privacy or logs | [Account view](../lib/account_view.dart), [account state](../lib/account.dart), [log drawer](../lib/log_drawer.dart) | The cog opens My Account and Logs. The Mac dashboard registers Refresh with `bindDirectory`. Hide public IP is available under My Account before login. |
+| Cog, login, device details, privacy or logs | [Account view](../lib/account_view.dart), [account state](../lib/account.dart), [log page](../lib/log_page.dart) | The profile icon opens the profile page. The cog opens Settings. Logs is directly below Statistics on mobile. The Mac dashboard registers Refresh with `bindDirectory`. Hide public IP is available under Cog → Settings before login. |
 | Sample nodes or simulated connections | [Preview service](../lib/Service/preview_vpn_service.dart) | The preview also supplies local map coordinates. Its connection result cannot establish that internet traffic used a gateway. |
 
 ## My Account tabs
 
 [Customer journey diagrams](subscription-journey.md#choose-your-next-step) cover checkout, sharing, linking and replacement.
 
-The same drawer is titled **My VPN** for a device owner. [Guest actions](../lib/guest_access.dart) sign short-lived checkout and recovery challenges using the native device channel. Sharing presents a separate review and signs a registry revision. A shared installation only receives a limited access summary. Its session must never fetch payments or initiate store restoration. See [guest widget tests](../test/guest_direct_test.dart).
+The same profile page is titled **My VPN** for a device owner. [Guest actions](../lib/guest_access.dart) sign short-lived checkout and recovery challenges using the native device channel. Sharing presents a separate review and signs a registry revision. A shared installation only receives a limited access summary. Its session must never fetch payments or initiate store restoration. See [guest widget tests](../test/guest_direct_test.dart).
 
-The cog opens a drawer over the running dashboard. Each opening starts on
-**Subscriptions**. Opening My Account with a session fetches current account data.
+The profile icon pushes **My Account** on the standard navigation stack. It opens on **Subscriptions**. Use the Back arrow, Android system Back or iOS swipe-back to return to the previous screen. Before a session
+exists, [the signed-out tabs](../lib/account_intro.dart) work locally.
+
+- **Subscriptions** summarizes the available offer or existing-plan sign-in.
+  Tap the sentence for timing, privacy and recovery details. Setup and sign-in
+  remain visible when available.
+- **Payments** explains how to access receipts. It never requests billing
+  history without a session or treats private records as an empty history.
+- **Devices** shows **This device** with the platform and installed app release.
+  Viewing it does not register a key, start free access or use a device slot.
+  When a guest profile exists, its registered device row takes precedence.
+  If that row is missing, the local card remains available.
+- **Cog → Settings** opens a separate page for privacy and local history. Signed-in users can also manage alerts, recovery and sign-out here. Back returns to the dashboard.
+
+**Continue and sign in** and the footer sign-in action lead to the same
+[sign-in screen](../lib/account_sign_in.dart) inside the profile page. The tabs
+return after approval or cancellation. Closing the profile page preserves a pending
+code. Open My Account to resume without requesting another one. Only **New
+code** or changing the pairing method replaces the active request.
+
+While the profile page is open, the app checks browser approval every five seconds.
+Pending replies keep the same code, QR image, scroll position and buttons.
+Only the fixed-height countdown updates each second. Guest linking still
+requires an explicit review before the account changes.
+
+Opening My Account with a session fetches current account data.
 Pull down from the top of any tab to refresh, including by mouse drag on desktop.
 Opening Payments loads the newest receipts automatically. Switching tabs keeps
-the loaded pages. Pull down or reopen the drawer and select Payments to fetch fresh data.
+the loaded pages. Pull down or reopen the profile page and select Payments to fetch fresh data.
 The Subscriptions action bar stays outside the scrolling content. It shows only eligible server terms or products returned by the platform store.
-The tab selector stays above the scrolling content and
-wraps to two rows in narrow drawers. See `accountTabs` and `accountDrawer` in
-[account_view.dart](../lib/account_view.dart).
+My Account, Statistics and the tablet sidebar share [SectionTabs](../lib/section_tabs.dart). The selector stays above the scrolling content. Each tab takes an equal share of the row, and all tabs grow together when a label wraps. The account page reserves space below the tabs for the loading bar so the content stays in place during refresh.
 
 | Tab | Controls |
 | --- | --- |
 | Subscriptions | Sign in, check coverage, activate, renew, redeem a voucher, manage store subscriptions and link a guest profile. |
 | Payments | Receipts appear automatically. Recent store updates also appear here. |
-| Devices | Check reservations, manage registered devices, approve another device and inspect guest registration details. |
-| Settings | Hide public IP and control local history even before sign-in. Signed-in users can manage alerts, recovery and sign-out. |
+| Devices | Check reservations, manage registered devices, approve another device and inspect guest registration details. Mobile users can expand Manual device setup here. |
 
 ## Follow a click
 
@@ -313,7 +504,7 @@ silently. Check the request generation before applying a delayed result.
 network catches up. Saved status alone grants no access.
 
 The Mac sidebar pins warnings in `_SidebarNotice`. Account reminders remain
-clickable. If the IP is masked, check My Account settings first. For an
+clickable. If the IP is masked, check Cog → Settings first. For an
 unavailable profile, inspect activation and account state before blaming the
 directory. For stale charts compare [TrafficChart](../lib/traffic_chart.dart)
 and [DesktopTray](../lib/desktop_tray.dart). The Mac dashboard publishes tray
@@ -367,7 +558,7 @@ git diff --check
 | Moving list or lost search result | In the same suite, hold a refresh pending and compare row coordinates. Collapse a country, filter another city and tap the original marker. |
 | Zoom, clipping or repeated painting | [Globe tests](../test/dashboard_paint_test.dart) check pin selection, reset, repainting and the vertical zoom controls above Rotate east. |
 | Narrow or tablet layout | [Phone tests](../test/mobile_dashboard_test.dart) and [tablet tests](../test/tablet_dashboard_test.dart) cover browsing, expiry and choosing an IP. |
-| Drawer or login regression | [Device and drawer tests](../test/account_devices_test.dart) and [subscription tests](../test/subscription_journey_test.dart) exercise account state and resuming setup. |
+| Profile or login regression | [Device and profile page tests](../test/account_devices_test.dart) and [subscription tests](../test/subscription_journey_test.dart) exercise account state and resuming setup. |
 
 For Mac UI verification see [macOS debug reload](../DEVELOPMENT.md#macos-debug-reload).
 Use **Save and Hot Reload** after external Dart edits. The
@@ -468,7 +659,7 @@ while running and at next launch. No node IDs, addresses, destinations or
 account data are saved in this cache. Usage belongs to this installation across
 sign-ins. Nothing from it is sent to the server.
 
-**My Account → Settings → Save client statistics** defaults to on. Disabling
+**Cog → Settings → Save client statistics** defaults to on. Disabling
 clears memory and the cache, and persists the choice in secure storage.
 Re-enabling starts fresh. Run `flutter test test/statistics_test.dart` for the
 ring, recovery, opt-out and tab refresh tests.
@@ -480,7 +671,7 @@ The sidebar, phone and tablet use `AccountGate.primaryAction`. Disconnect takes 
 - [Automatic access](../lib/automatic_access.dart) checks current coverage, the session and the registered device. [AccountGate](../lib/account.dart) compares the SHA-256 digest of the public key with the existing device ID before automatic repair. The service verifies the signed challenge and enforces revocation, account ownership and limits. New enrollments remain subject to server approval. The app never substitutes a store receipt for identity proof.
 - [Server selection](../lib/Service/node_load.dart) prefers current measurements. When none exist, only live eligible entries compete using sustained load, gateway cost or available slots, age and stable address order. A saved entry can trigger a recheck. It cannot grant a route.
 - [Renewal dialog](../lib/renewal_dialog.dart) uses the account plan, independent of gateway availability. Eligible customers can see renewal options during the last seven days of trial or prepaid access. The app checks current eligibility again when the dialog closes. Store approval alone does not establish coverage.
-- An explicit connection request lasts at most ten minutes. Closing the drawer during checkout or cancelling a store purchase clears it. Verification and receipt processing can still complete. `continueRequest` consumes the callback once and waits for profile-change listeners before retrying the selected destination. The dashboard still requires an exit check to display protection.
+- An explicit connection request lasts at most ten minutes. Closing the profile page during checkout or cancelling a store purchase clears it. Verification and receipt processing can still complete. `continueRequest` consumes the callback once and waits for profile-change listeners before retrying the selected destination. The dashboard still requires an exit check to display protection.
 - Active tunnels keep the native renewal path. The foreground app checks on resume and every two minutes. For a disconnected direct profile with at most 285 seconds left and more than 30 seconds of additional coverage, it can request a replacement. It rechecks native status and expiry before installing a longer-lived credential. A transient refresh failure leaves the valid one in place. This is not a guarantee that a suspended app will wake up.
 - My Account → Devices → Advanced · Registration details holds guest identifiers. Keep recovery codes, payment tokens and device identifiers out of logs.
 
@@ -488,7 +679,7 @@ Use `flutter test --no-pub test/automatic_access_test.dart test/node_load_test.d
 
 ## After device registration
 
-The dashboard may show one optional FortisNet card after successful registration. Tap **×** to dismiss it. A card with an arrow opens **My VPN**. On screens shorter than 680 logical pixels, look in the scrollable account drawer instead. This keeps the dashboard controls available in landscape. The card expires automatically within ten minutes. Reopening the app or pressing Connect does not request another card.
+The dashboard may show one optional FortisNet card after successful registration. Tap **×** to dismiss it. A card with an arrow opens **My VPN**. On screens shorter than 680 logical pixels, look in the scrollable profile page instead. This keeps the dashboard controls available in landscape. The card expires automatically within ten minutes. Reopening the app or pressing Connect does not request another card.
 
 For example, a new iOS installation may receive a welcome message. If the app restores the same key later, it can receive only campaigns that include restores. The server chooses the audience. The app sends its locale language, region and numeric Flutter build only when invited. A missing build excludes campaigns that require a specific version. An image is part of the response, so displaying it never requires another server.
 

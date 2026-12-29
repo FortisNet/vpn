@@ -17,13 +17,23 @@ On 29 December 2026 the London gateway and monitor certificates were replaced in
 
 ## Daily operator flow
 
-The operator's macOS LaunchAgent io.fortisnet.london-renewal runs at 09:10 local time. It requires this user to be logged in, the Mac online, pinned SSH access to the four configured hosts, Homebrew Python and OpenSSL, and the private approval key under ~/.fortisnet/gateway-renewal. The agent uses a private copy of [renew-london.py](../tool/renew-london.py). Keep the key out of repositories, logs, support bundles and the IPA. Secure a separate encrypted backup. Loss of this single approver would require a trust-update release. This is a single operator signing setup with no independent approval quorum.
+The operator's macOS LaunchAgent io.fortisnet.london-renewal runs at login (including when the job is loaded) and at 09:10 local time. A login after 09:10 therefore still checks the current inventory. It requires this user to be logged in, the Mac online, pinned SSH access to the four configured hosts, Homebrew Python and OpenSSL, and the private approval key under ~/.fortisnet/gateway-renewal. The agent uses a private copy of [renew-london.py](../tool/renew-london.py). Keep the key out of repositories, logs, support bundles and the IPA. Secure a separate encrypted backup. Loss of this single approver would require a trust-update release. This is a single operator signing setup with no independent approval quorum.
 
 The checker compares all three public records with the last successful local record. It compares the deployed identities with approved public-key hashes, checks the publisher's monitor policy, slot 32, both health records and expiry dates. With more than 45 days remaining on all leaves and monitor leases and more than 240 days on the CA it exits without restarting anything.
 
 When due it stages certificates on the issuer using fixed names and key purposes. Gateway and monitor leaves last 120 days. CA renewal retains the same key and lasts 1,095 days. The operator validates the issued leaves, then signs the mixed and final inventories. Only London A is changed first. London B stays available with its existing pin. After the first successful authenticated test, the job publishes the mixed record and tests both gateways. It repeats for B, publishes the final record and updates issuer and registry files. London Caddy has its admin endpoint disabled, so publication validates and briefly restarts the web container. Existing capacity configuration stays unchanged.
 
-A fresh check must confirm gateway, forwarding, DNS and exit after restart. A node with reported active customers is skipped by failing that run. This is a point-in-time guard. A connection can race the check. Plan a maintenance window for busy gateways. The job stops on disagreement or failure and attempts a local macOS notification. It does not automatically roll back a partially changed deployment. If the Mac is unavailable there is no independent remote scheduler.
+A fresh check must confirm gateway, forwarding, DNS and exit after restart. A node with reported active customers is skipped by failing that run. This is a point-in-time guard. A connection can race the check. Plan a maintenance window for busy gateways. The job stops on disagreement or failure and attempts a local macOS notification. It does not automatically roll back a partially changed deployment. Only this Mac renews certificates. The independent alarm below can still run if the Mac is off.
+
+## Independent expiry alarm and recovery
+
+[London gateway expiry](https://github.com/FortisNet/vpn/actions/workflows/london-expiry.yml) runs daily at 12:37 UTC and on manual dispatch. It checks the signed public list, both London member URLs, server chains and deadlines without any operator credentials. It fails within 45 days of list or server expiry or 240 days of CA expiry. An unreachable or inconsistent catalogue also fails. Inspect the Actions log and run the operator check below. The alarm cannot see private monitor leases or prove the live VPN handshake. Failed-run notifications depend on the operator’s GitHub Actions notification settings. Check those settings when transferring ownership of the schedule.
+
+The operator backup is an encrypted PKCS#8 file at `~/.fortisnet/recovery/london-approval.pk8.pem` with owner-only permissions. The random password is stored separately in the login Keychain under **FortisNet London approval backup**. Keep an offline copy of the encrypted file and escrow the password separately. A local copy alone only covers accidental loss of the original key. Never put either in Git or an issue. To check a recovered copy, use the interactive password prompt and compare the public output with the approver in the client before restoring anything.
+
+```sh
+openssl pkey -in ~/.fortisnet/recovery/london-approval.pk8.pem -pubout
+```
 
 ## Verify or investigate
 

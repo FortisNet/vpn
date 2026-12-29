@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 /// An advert has no authority over the VPN. Its only possible destination is
-/// this app's own account drawer. Never interpret content as HTML or a URL.
+/// this app's own profile page. Never interpret content as HTML or a URL.
 class RegistrationAdvert {
   RegistrationAdvert._(
     this.title,

@@ -1,4 +1,5 @@
 import 'Service/client_history.dart';
+import 'Service/app_updates.dart';
 import 'statistics_panel.dart';
 import 'country_label.dart';
 
@@ -42,6 +43,11 @@ void main() {
   runApp(
     accountEnabled && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)
         ? AccountGate(
+            // The public policy check never needs the signed-in session.
+            createUpdates: (storage) => AppUpdates(
+              () => AccountClient().request('vpn/app-update'),
+              storage,
+            ),
             directDistribution: const bool.hasEnvironment('FORTIS_DIRECT_DISTRIBUTION')
                 ? const bool.fromEnvironment('FORTIS_DIRECT_DISTRIBUTION')
                 : kDebugMode && Platform.isMacOS,
@@ -75,6 +81,8 @@ class FortisVpnApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = ThemeData(
       brightness: Brightness.dark,
+      cardTheme: AppTheme.cards,
+      bottomSheetTheme: AppTheme.sheets,
       colorScheme: const ColorScheme.dark(
         primary: Palette.accent,
         onPrimary: Palette.darkInk,

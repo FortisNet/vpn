@@ -30,7 +30,7 @@ extension _AutomaticAccess on _AccountGateState {
     return voucherAvailable(data) ? 'Use voucher' : 'My Account';
   }
 
-  // Only an explicit connection intent may continue without an open drawer.
+  // Only an explicit connection intent may continue without an open profile page.
   // A directory failure alone cannot authorize or register a new identity.
   Future<void> prepareConnection({required bool missing}) async {
     if (busy || preparing || !requested) return;

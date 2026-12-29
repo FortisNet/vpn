@@ -26,6 +26,9 @@ class _ProtectionLabel extends StatelessWidget {
             child: Text(
               switch (status) {
                 _Protection.verified => strings.protectedStatus,
+                _Protection.unavailable => strings.localize(
+                  'VPN status unavailable',
+                ),
                 _Protection.disconnected => strings.localize(
                   'VPN disconnected',
                 ),
@@ -39,7 +42,8 @@ class _ProtectionLabel extends StatelessWidget {
                 color: switch (status) {
                   _Protection.verified => Palette.accent,
                   _Protection.disconnected => const Color(0xffff627c),
-                  _Protection.unverified => Palette.muted,
+                  _Protection.unverified ||
+                  _Protection.unavailable => Palette.muted,
                 },
                 fontWeight: FontWeight.w600,
                 fontSize: 13,
@@ -64,108 +68,127 @@ String delegationUrl(String code) {
 enum _AccountTab {
   subscriptions('Subscriptions'),
   payments('Payments'),
-  devices('Devices'),
-  settings('Settings');
+  devices('Devices');
 
   const _AccountTab(this.label);
   final String label;
 }
 
-enum _MenuDestination {
-  account,
-  statistics,
-  enrollment,
-  refresh,
-  logs,
-  helpDesk,
-}
+enum _MenuDestination { statistics, refresh, logs, settings, helpDesk, about }
 
-const _helpEmail = 'support@fortisnet.io';
-const _buildName = String.fromEnvironment('FLUTTER_BUILD_NAME');
-const _buildNumber = String.fromEnvironment('FLUTTER_BUILD_NUMBER');
+const _buildName = AppRelease.version;
+const _buildNumber = AppRelease.build;
+
+// Both routes use the account gate's live session. Pushing a page must not
+// create a second owner for sign-in, purchases or the VPN connection.
+class _AccountPages extends InheritedWidget {
+  const _AccountPages({required this.account, required super.child});
+  final _AccountGateState account;
+
+  static _AccountGateState of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_AccountPages>()!.account;
+
+  static Widget profile(BuildContext context) =>
+      of(context).profilePage(context);
+  static Widget settings(BuildContext context) =>
+      of(context).settingsPage(context);
+
+  @override
+  bool updateShouldNotify(_AccountPages oldWidget) => true;
+}
 
 extension _View on _AccountGateState {
   // AccountGate owns MaterialApp. Resolve the locale below that app.
-  JourneyStrings get drawerStrings =>
+  JourneyStrings get accountStrings =>
       JourneyStrings.of(navigator.currentContext ?? context);
-  String drawerText(String label) => drawerStrings.localize(label);
-  Future<void> _openHelpDesk(BuildContext context) async {
-    final website = Uri.https('vpn.fortisnet.io', '/');
-    final email = Uri(scheme: 'mailto', path: _helpEmail);
-    Uri? failed;
-    bool opening = false;
-    await showDialog<void>(
-      context: context,
-      builder: (dialog) => StatefulBuilder(
-        builder: (context, update) {
-          Future<void> open(Uri target) async {
-            if (opening) return;
-            update(() {
-              opening = true;
-              failed = null;
-            });
-            try {
-              await external(target);
-              if (context.mounted) Navigator.pop(context);
-            } catch (_) {
-              if (!context.mounted) return;
-              update(() {
-                opening = false;
-                failed = target;
-              });
-            }
-          }
+  String accountText(String label) => accountStrings.localize(label);
 
-          return AlertDialog(
-            title: Text(drawerText('Help Desk')),
-            scrollable: true,
-            insetPadding: const EdgeInsets.all(20),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Visit vpn.fortisnet.io to learn more about Fortis VPN, '
-                  'or email our support team for help.',
-                ),
-                const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  onPressed: opening ? null : () => open(website),
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: Text(drawerText('Visit website')),
-                ),
-                const SizedBox(height: 8),
-                FilledButton.icon(
-                  onPressed: opening ? null : () => open(email),
-                  icon: const Icon(Icons.mail_outline, size: 18),
-                  label: Text(drawerText('Send email')),
-                ),
-                if (failed != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    failed == website
-                        ? 'Could not open a browser. Copy the link instead.'
-                        : 'Could not open an email app. Copy the address instead.',
-                  ),
-                ],
-                CopyableValue(
-                  failed == website ? website.toString() : _helpEmail,
-                  label: failed == website ? 'website link' : 'email address',
-                  style: const TextStyle(
-                    color: Palette.secondary,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: Text(drawerText('Close')),
-              ),
-            ],
-          );
-        },
+  Widget _updateCard(BuildContext context, AppUpdate update) {
+    final pl = JourneyStrings.of(context).polish;
+    final target = update.target!;
+    final text = update.required
+        ? pl
+              ? 'Połączenie wymaga wersji $target lub nowszej.'
+              : 'Update to $target or later to connect.'
+        : pl
+        ? 'Opcjonalna aktualizacja · $target'
+        : 'Optional update available · $target';
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: 1036,
+        maxHeight: MediaQuery.sizeOf(context).height * .28,
+      ),
+      child: SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: DashboardNotice(
+          kind: update.required ? NoticeKind.warning : NoticeKind.information,
+          message: text,
+          onDismiss: update.required ? null : updates!.dismiss,
+          action: (
+            label: pl ? 'Zaktualizuj aplikację' : 'Update app',
+            onPressed: () async {
+              try {
+                await external(update.link);
+              } catch (_) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(accountText('Unable to open the browser.')),
+                    ),
+                  );
+                }
+              }
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Keep invitation fields on their own route so leaving setup clears
+  // sensitive input, even if the profile page stays mounted.
+  Widget _manualSetupCard(BuildContext context) => Card(
+    color: Palette.surface,
+    child: ExpansionTile(
+      title: Text(accountText('Manual device setup')),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      children: [
+        Text(
+          accountText(
+            'Use this only if a VPN administrator gave you an invitation or a signed profile. When you connect with this profile, your VPN traffic goes through their gateway.',
+          ),
+        ),
+        SizedBox(height: AppTheme.cardGap(context)),
+        Text(
+          accountText(
+            'For free access or a FortisNet subscription, tap Connect on the home screen. The app registers this device automatically.',
+          ),
+        ),
+        SizedBox(height: AppTheme.cardGap(context)),
+        Text(
+          accountText(
+            'Disconnect before changing the setup. Only use invitations or profiles from someone you trust.',
+          ),
+        ),
+        SizedBox(height: AppTheme.cardGap(context)),
+        FilledButton(
+          onPressed: () {
+            closeAccount();
+            openMobile?.call(MobilePage.enrollment);
+          },
+          child: Text(accountText('Open setup')),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _openAbout(BuildContext context) async {
+    AccountGate.leaveDashboard(context);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AboutUsPage(openExternal: external),
       ),
     );
   }
@@ -250,6 +273,10 @@ extension _View on _AccountGateState {
     }
   }
 
+  // Keep the dashboard overlay below pushed pages.
+  Widget _dashboardBody({required List<Widget> children}) =>
+      Overlay.wrap(child: Column(children: children));
+
   Widget accountApp() => MaterialApp(
     builder: (_, child) => ClientProfile(details: clientDetails, child: child!),
     navigatorKey: navigator,
@@ -258,6 +285,7 @@ extension _View on _AccountGateState {
     debugShowCheckedModeBanner: false,
     theme: ThemeData.dark().copyWith(
       scaffoldBackgroundColor: Palette.background,
+      cardTheme: AppTheme.cards,
       colorScheme: const ColorScheme.dark(
         primary: Palette.accent,
         surface: Palette.surface,
@@ -268,27 +296,7 @@ extension _View on _AccountGateState {
     ),
     home: Builder(
       builder: (context) => Scaffold(
-        key: shell,
-        endDrawerEnableOpenDragGesture: false,
-        onEndDrawerChanged: (open) {
-          if (!open) {
-            stopWatchingPayment();
-            _paymentsRequested = false;
-            if (!connection.submitted &&
-                (pair == null || api.session != null)) {
-              resumeConnection = null;
-            }
-            if (requested) {
-              pollApproval();
-            } else {
-              pairingTimer?.cancel();
-            }
-          } else {
-            pollApproval();
-          }
-        },
-        endDrawer: showingLogs ? const LogDrawer() : accountDrawer(context),
-        body: Column(
+        body: _dashboardBody(
           children: [
             Material(
               color: Palette.sidebar,
@@ -306,22 +314,33 @@ extension _View on _AccountGateState {
                           },
                         ),
                       ),
+                      IconButton(
+                        tooltip: accountText(guest ? 'My VPN' : 'My Account'),
+                        icon: const Icon(Icons.person_outline, size: 22),
+                        onPressed: openAccount,
+                      ),
                       PopupMenuButton<_MenuDestination>(
-                        tooltip: JourneyStrings.of(context)
-                            .localize('Account and logs'),
+                        tooltip: accountText('Settings'),
                         icon: const Icon(Icons.settings_outlined, size: 20),
                         position: PopupMenuPosition.under,
                         onSelected: (destination) => switch (destination) {
-                          _MenuDestination.account => openAccount(),
                           _MenuDestination.statistics => openMobile?.call(
                             MobilePage.statistics,
                           ),
-                          _MenuDestination.enrollment => openMobile?.call(
-                            MobilePage.enrollment,
+                          _MenuDestination.logs => openSupportPage(
+                            context,
+                            MobilePage.logs,
+                          ),
+                          _MenuDestination.settings => openSupportPage(
+                            context,
+                            MobilePage.settings,
                           ),
                           _MenuDestination.refresh => refreshDirectory?.call(),
-                          _MenuDestination.logs => openLogs(),
-                          _MenuDestination.helpDesk => _openHelpDesk(context),
+                          _MenuDestination.about => _openAbout(context),
+                          _MenuDestination.helpDesk => openSupportPage(
+                            context,
+                            MobilePage.helpDesk,
+                          ),
                         },
                         itemBuilder: (menu) {
                           final tr = JourneyStrings.of(menu).localize;
@@ -335,45 +354,26 @@ extension _View on _AccountGateState {
                               children: [
                                 Icon(icon),
                                 const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(tr(label)),
-                                      if (destination ==
-                                          _MenuDestination.helpDesk)
-                                        const Text(
-                                          _helpEmail,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Palette.secondary,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
+                                Expanded(child: Text(tr(label))),
                               ],
                             ),
                           );
                           return [
-                            if (openMobile != null) ...[
+                            if (openMobile != null)
                               item(
                                 _MenuDestination.statistics,
                                 Icons.bar_chart,
                                 'Statistics',
                               ),
-                              item(
-                                _MenuDestination.enrollment,
-                                Icons.phonelink_setup,
-                                'Device enrollment',
-                              ),
-                            ],
                             item(
-                              _MenuDestination.account,
-                              Icons.person_outline,
-                              drawerText(guest ? 'My VPN' : 'My Account'),
+                              _MenuDestination.logs,
+                              Icons.receipt_long_outlined,
+                              'Logs',
+                            ),
+                            item(
+                              _MenuDestination.settings,
+                              Icons.tune,
+                              'Settings',
                             ),
                             if (refreshDirectory != null)
                               item(
@@ -382,14 +382,14 @@ extension _View on _AccountGateState {
                                 'Refresh',
                               ),
                             item(
-                              _MenuDestination.logs,
-                              Icons.receipt_long_outlined,
-                              'Logs',
-                            ),
-                            item(
                               _MenuDestination.helpDesk,
                               Icons.support_agent_outlined,
                               'Help Desk',
+                            ),
+                            item(
+                              _MenuDestination.about,
+                              Icons.info_outline,
+                              'About us',
                             ),
                             if (const bool.fromEnvironment('FORTIS_TESTER'))
                               PopupMenuItem(
@@ -423,6 +423,8 @@ extension _View on _AccountGateState {
                 ),
               ),
             ),
+            if (updates?.notice case final update? when update.target != null)
+              _updateCard(context, update),
             if (guestFeedback != null && !busy)
               Padding(
                 padding: const EdgeInsets.symmetric(
@@ -456,7 +458,7 @@ extension _View on _AccountGateState {
                     ),
                   ),
                   IconButton(
-                    tooltip: drawerText('Dismiss welcome'),
+                    tooltip: accountText('Dismiss welcome'),
                     onPressed: () => run(() async {
                       welcomeDismissed = true;
                       await _AccountGateState.storage.write(
@@ -508,11 +510,15 @@ extension _View on _AccountGateState {
                       : preparing
                       ? (ip: preferred)
                       : null,
-                  primary: primaryAction,
+                  primary: updates?.blocked == true
+                      ? updates!.initial
+                            ? 'Checking for updates…'
+                            : 'Update required to connect.'
+                      : primaryAction,
                   notice: refreshDirectory == null ? null : accountNotice,
                   activationVersion: activationVersion,
                   personal: personalAccount,
-                  waiting: waitingForWindow,
+                  waiting: waitingForWindow || updates?.blocked == true,
                   mobileTimer:
                       openMobile != null &&
                           api.session != null &&
@@ -546,46 +552,6 @@ extension _View on _AccountGateState {
     ),
   );
 
-  Widget accountTabs(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final columns =
-          constraints.maxWidth >=
-              440 * MediaQuery.textScalerOf(context).scale(14) / 14
-          ? 4
-          : 2;
-      return Wrap(
-        children: [
-          for (final tab in _AccountTab.values)
-            SizedBox(
-              width: constraints.maxWidth / columns,
-              child: Semantics(
-                selected: accountTab == tab,
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(0, 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    foregroundColor: accountTab == tab
-                        ? Palette.accent
-                        : Palette.secondary,
-                    backgroundColor: accountTab == tab
-                        ? Palette.surface
-                        : Colors.transparent,
-                    shape: const RoundedRectangleBorder(),
-                  ),
-                  onPressed: () => selectAccountTab(tab),
-                  child: Text(
-                    JourneyStrings.of(context).localize(tab.label),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      );
-    },
-  );
-
   Widget emptyAccountList(BuildContext context, IconData icon, String label) =>
       Column(
         mainAxisSize: MainAxisSize.min,
@@ -611,11 +577,11 @@ extension _View on _AccountGateState {
         plan != null &&
         switch (accountTab) {
           _AccountTab.payments => payments?.isEmpty == true,
-          _AccountTab.devices => plan!.devices.isEmpty,
+          _AccountTab.devices => !guest && plan!.devices.isEmpty,
           _ => false,
         };
     Widget scrollView(Widget content) => SingleChildScrollView(
-      key: ValueKey((accountTab, pair != null, signedIn)),
+      key: ValueKey((accountTab, signedIn)),
       physics: signedIn ? const AlwaysScrollableScrollPhysics() : null,
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
       child: content,
@@ -649,306 +615,312 @@ extension _View on _AccountGateState {
     );
   }
 
-  Widget accountDrawer(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    // Below 640 logical pixels the minimum takes priority, up to the viewport.
-    final drawerWidth = 320.0.clamp(width / 2, width).toDouble();
-    return Drawer(
-      width: drawerWidth,
-      backgroundColor: Palette.background,
-      semanticLabel: drawerText(guest ? 'My VPN' : 'My Account'),
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.shield_outlined,
-                    color: Palette.accent,
-                    size: 32,
+  Widget profilePage(BuildContext context) {
+    final approval = pair;
+    final signingIn = approval != null || _requestingCode;
+    final title = accountText(
+      signingIn
+          ? 'Sign in'
+          : guest
+          ? 'My VPN'
+          : 'My Account',
+    );
+    return Scaffold(
+      key: const ValueKey('profile-page'),
+      appBar: AppBar(
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              children: [
+                if (!signingIn)
+                  SectionTabs(
+                    labels: [for (final tab in _AccountTab.values) tab.label],
+                    selectedIndex: accountTab.index,
+                    onSelected: (i) => selectAccountTab(_AccountTab.values[i]),
                   ),
-                  const SizedBox(width: 10),
+                SizedBox(
+                  key: const ValueKey('account-refresh-slot'),
+                  width: double.infinity,
+                  height: 4,
+                  child: busy && approval == null
+                      ? const LinearProgressIndicator(
+                          color: Palette.accent,
+                          backgroundColor: Palette.line,
+                        )
+                      : null,
+                ),
+                if (signingIn)
                   Expanded(
-                    child: Text(
-                      drawerText(guest ? 'My VPN' : 'My Account'),
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: drawerText('Close account'),
-                    onPressed: closeAccount,
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-            ),
-            accountTabs(context),
-            SizedBox(
-              key: const ValueKey('account-refresh-slot'),
-              width: double.infinity,
-              height: 4,
-              child: busy
-                  ? const LinearProgressIndicator(
-                      color: Palette.accent,
-                      backgroundColor: Palette.line,
-                    )
-                  : const Align(
-                      alignment: Alignment.topCenter,
-                      child: Divider(height: 1, color: Palette.line),
-                    ),
-            ),
-            Expanded(
-              child: accountScroll(
-                context,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: 16),
-                    if (advert != null &&
-                        advertSession == api.session &&
-                        MediaQuery.sizeOf(context).height < 680)
-                      registrationCard(),
-                    if (needsRecovery)
-                      FilledButton(
-                        onPressed: busy ? null : recoverAccess,
-                        child: Text(drawerText('Recover access')),
-                      ),
-                    if (stale)
-                      Text(
-                        drawerText(
-                          'Sync failed. Account details may be out of date.',
-                        ),
-                        style: TextStyle(color: Palette.muted),
-                      ),
-                    if (recoveryWarning != null)
-                      ListTile(
-                        title: Text(recoveryWarning!),
-                        trailing: IconButton(
-                          tooltip: drawerText('Dismiss security alert'),
-                          icon: const Icon(Icons.close),
-                          onPressed: dismissRecoveryWarning,
-                        ),
-                      ),
-                    if (message.isNotEmpty)
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          JourneyStrings.of(context).localize(message),
-                          style: const TextStyle(color: Palette.muted),
-                        ),
-                      ),
-                    if (accountTab == _AccountTab.settings) ...[
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(drawerText('Hide public IP')),
-                        subtitle: Text(
-                          drawerText('Mask your address on the dashboard.'),
-                        ),
-                        value: hidden,
-                        onChanged: busy ? null : setIpHidden,
-                      ),
-                      if (reconnect == true)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            drawerText(
-                              'Turn off legacy automatic reconnection',
-                            ),
+                    child: approval != null
+                        ? _signInView(approval)
+                        : Center(
+                            child: Text(accountText('Getting a sign-in code…')),
                           ),
-                          subtitle: Text(
-                            drawerText(
-                              'Tap to retry. Connect On Demand stays on so protection restarts after a reboot.',
-                            ),
-                          ),
-                          onTap: busy
-                              ? null
-                              : () => run(() => setReconnect(false)),
-                        ),
-                      const HistorySetting(),
-                      Wrap(
+                  )
+                else
+                  Expanded(
+                    child: accountScroll(
+                      context,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final page in const ['Privacy', 'Terms'])
-                            TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => run(
-                                      () => external(
-                                        Uri.https(
-                                          'vpn.fortisnet.io',
-                                          '/${page.toLowerCase()}.html',
-                                        ),
-                                      ),
-                                    ),
-                              child: Text(drawerText('VPN $page')),
+                          const SizedBox(height: 16),
+                          if (advert != null &&
+                              advertSession == api.session &&
+                              MediaQuery.sizeOf(context).height < 680)
+                            registrationCard(),
+                          if (needsRecovery)
+                            FilledButton(
+                              onPressed: busy ? null : recoverAccess,
+                              child: Text(accountText('Recover access')),
                             ),
-                        ],
-                      ),
-
-                      if (plan case final data?) ...[
-                        if (pushProvider != null &&
-                            (data.pushChannels.contains(pushProvider) ||
-                                data.pushChannel == pushProvider))
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => run(
-                                    () => changePush(
-                                      data.pushChannel != pushProvider,
-                                    ),
-                                  ),
-                            child: Text(
-                              data.pushChannel == pushProvider
-                                  ? drawerText('Disable subscription alerts')
-                                  : drawerText('Enable subscription alerts'),
-                            ),
-                          ),
-
-                        if (!guest && !data.shared) ...management(data),
-                      ] else if (api.session != null)
-                        securityLink(
-                          'Delete FortisNet account',
-                          'delete-account',
-                        ),
-                      if (api.session != null)
-                        TextButton(
-                          onPressed: busy ? null : () => run(logout),
-                          child: Text(drawerText('Sign out')),
-                        ),
-                    ] else if (api.session == null)
-                      ...signInPanel()
-                    else if (plan case final data?) ...[
-                      if (accountTab == _AccountTab.subscriptions) ...[
-                        if (data.shared) ...[
-                          summary(context, data),
-                          Text(
-                            drawerText(
-                              'Shared VPN access. Purchases and recovery are managed on the original device.',
-                            ),
-                          ),
-                        ] else if (guest && pair != null) ...[
-                          ...signInPanel(),
-                          TextButton(
-                            onPressed: busy ? null : cancelLink,
-                            child: Text(drawerText('Cancel linking')),
-                          ),
-                        ] else ...[
-                          ...subscription(context, data),
-                          ...storeManagement(data),
-                          if (data.deviceProfile case final profile?)
-                            ...deviceGuide(context, data, profile),
-                        ],
-                      ] else if (accountTab == _AccountTab.devices) ...[
-                        if (data.devices.isEmpty) ...[
-                          emptyAccountList(
-                            context,
-                            Icons.devices_outlined,
-                            'No Devices',
-                          ),
-                          const SizedBox(height: 20),
-                        ] else ...[
-                          if (!stale &&
-                              data.devices.length >=
-                                  data.registrationLimit) ...[
+                          if (stale)
                             Text(
-                              drawerText(
-                                'Device limit reached. Remove an unused device before adding another.',
+                              accountText(
+                                'Sync failed. Account details may be out of date.',
                               ),
                               style: TextStyle(color: Palette.muted),
                             ),
-                            const SizedBox(height: 12),
-                          ],
-                          ...reservationStatus(data),
-                          for (final d in data.devices)
-                            deviceRow(context, d, data.actions),
-                        ],
-                        if (!data.shared)
-                          TextButton(
-                            onPressed: busy ? null : () => run(showEvents),
-                            child: Text(drawerText('Recent security activity')),
-                          ),
-
-                        for (final id in data.sharedDevices)
-                          button(
-                            'Remove shared device · ${id.substring(0, 8)}',
-                            () => changeSharing(remove: id),
-                          ),
-                        if (!data.shared &&
-                            (!guest || data.supports('guestShare')))
-                          TextButton(
-                            onPressed: busy ? null : () => run(approveOther),
-                            child: Text(drawerText('Approve another device')),
-                          ),
-
-                        if (data.deviceProfile case final profile?)
-                          ...deviceGuide(
-                            context,
-                            data,
-                            profile,
-                            registrationOnly: true,
-                          ),
-                      ] else if (accountTab == _AccountTab.payments) ...[
-                        if (data.shared)
-                          Text(
-                            drawerText(
-                              'Only the plan owner can view payments.',
-                            ),
-                          )
-                        else if (payments?.isEmpty == true)
-                          emptyAccountList(
-                            context,
-                            Icons.receipt_long_outlined,
-                            'No Payments',
-                          )
-                        else
-                          ...paymentHistory(),
-                        if (data.notifications.isNotEmpty) ...[
-                          Text(
-                            'Recent store updates',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          for (final notice in data.notifications)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Text(
-                                '${notice.label}\nReceived ${date(context, notice.receivedAt)}',
+                          if (recoveryWarning != null)
+                            ListTile(
+                              title: Text(recoveryWarning!),
+                              trailing: IconButton(
+                                tooltip: accountText('Dismiss security alert'),
+                                icon: const Icon(Icons.close),
+                                onPressed: dismissRecoveryWarning,
                               ),
                             ),
+                          if (message.isNotEmpty)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                JourneyStrings.of(context).localize(message),
+                                style: const TextStyle(color: Palette.muted),
+                              ),
+                            ),
+                          if (api.session == null)
+                            ..._signedOutTab()
+                          else if (plan case final data?) ...[
+                            if (accountTab == _AccountTab.subscriptions) ...[
+                              if (data.shared) ...[
+                                summary(context, data),
+                                Text(
+                                  accountText(
+                                    'Shared VPN access. Purchases and recovery are managed on the original device.',
+                                  ),
+                                ),
+                              ] else ...[
+                                ...subscription(context, data),
+                                ...storeManagement(data),
+                                if (data.deviceProfile case final profile?)
+                                  ...deviceGuide(context, data, profile),
+                              ],
+                            ] else if (accountTab == _AccountTab.devices) ...[
+                              if (guest && !data.local) _localDeviceCard(),
+                              if (data.devices.isEmpty && !guest) ...[
+                                emptyAccountList(
+                                  context,
+                                  Icons.devices_outlined,
+                                  'No Devices',
+                                ),
+                                const SizedBox(height: 20),
+                              ] else ...[
+                                if (!stale &&
+                                    data.devices.length >=
+                                        data.registrationLimit) ...[
+                                  Text(
+                                    accountText(
+                                      'Device limit reached. Remove an unused device before adding another.',
+                                    ),
+                                    style: TextStyle(color: Palette.muted),
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
+                                ...reservationStatus(data),
+                                for (final d in data.devices)
+                                  deviceRow(context, d, data.actions),
+                              ],
+                              if (!data.shared)
+                                TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () => run(showEvents),
+                                  child: Text(
+                                    accountText('Recent security activity'),
+                                  ),
+                                ),
+
+                              for (final id in data.sharedDevices)
+                                button(
+                                  'Remove shared device · ${id.substring(0, 8)}',
+                                  () => changeSharing(remove: id),
+                                ),
+                              if (!data.shared &&
+                                  (!guest || data.supports('guestShare')))
+                                TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () => run(approveOther),
+                                  child: Text(
+                                    accountText('Approve another device'),
+                                  ),
+                                ),
+
+                              if (data.deviceProfile case final profile?)
+                                ...deviceGuide(
+                                  context,
+                                  data,
+                                  profile,
+                                  registrationOnly: true,
+                                ),
+                            ] else if (accountTab == _AccountTab.payments) ...[
+                              if (data.shared)
+                                Text(
+                                  accountText(
+                                    'Only the plan owner can view payments.',
+                                  ),
+                                )
+                              else if (payments?.isEmpty == true)
+                                emptyAccountList(
+                                  context,
+                                  Icons.receipt_long_outlined,
+                                  'No Payments',
+                                )
+                              else
+                                ...paymentHistory(),
+                              if (data.notifications.isNotEmpty) ...[
+                                Text(
+                                  'Recent store updates',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                                for (final notice in data.notifications)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      '${notice.label}\nReceived ${date(context, notice.receivedAt)}',
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ],
+                          if (accountTab == _AccountTab.devices &&
+                              openMobile != null)
+                            _manualSetupCard(context),
                         ],
-                      ],
-                    ],
-                  ],
-                ),
-              ),
+                      ),
+                    ),
+                  ),
+                if (!signingIn &&
+                    accountTab == _AccountTab.subscriptions &&
+                    api.session != null &&
+                    plan != null)
+                  subscriptionBar(context, plan!),
+              ],
             ),
-            if (accountTab == _AccountTab.subscriptions &&
-                api.session != null &&
-                pair == null &&
-                plan != null)
-              subscriptionBar(context, plan!),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget signInLink() {
-    final url = pair?['qr'] == true
-        ? Uri.parse(delegationUrl(pair!['code']))
-        : Uri.https(_host, '/', {'pair': 'vpn'});
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(child: button('Open FortisNet sign-in', () => external(url))),
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: CopyButton(text: url.toString(), label: 'sign-in link'),
+  Widget settingsPage(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(accountText('Settings'))),
+    body: SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: ListView(
+            padding: EdgeInsets.all(AppTheme.cardGap(context)),
+            children: [
+              SizedBox(
+                height: 4,
+                child: busy ? const LinearProgressIndicator() : null,
+              ),
+              if (message.isNotEmpty)
+                Semantics(liveRegion: true, child: Text(accountText(message))),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(accountText('Hide public IP')),
+                subtitle: Text(
+                  accountText('Mask your address on the dashboard.'),
+                ),
+                value: hidden,
+                onChanged: busy ? null : setIpHidden,
+              ),
+              if (reconnect == true)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    accountText('Turn off legacy automatic reconnection'),
+                  ),
+                  subtitle: Text(
+                    accountText(
+                      'Tap to retry. Connect On Demand stays on so protection restarts after a reboot.',
+                    ),
+                  ),
+                  onTap: busy ? null : () => run(() => setReconnect(false)),
+                ),
+              const HistorySetting(),
+              if (plan case final data?) ...[
+                if (pushProvider != null &&
+                    (data.pushChannels.contains(pushProvider) ||
+                        data.pushChannel == pushProvider))
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => run(
+                            () => changePush(data.pushChannel != pushProvider),
+                          ),
+                    child: Text(
+                      data.pushChannel == pushProvider
+                          ? accountText('Disable subscription alerts')
+                          : accountText('Enable subscription alerts'),
+                    ),
+                  ),
+
+                if (!guest && !data.shared) ...management(data),
+              ] else if (api.session != null)
+                securityLink('Delete FortisNet account', 'delete-account'),
+              if (api.session != null)
+                TextButton(
+                  onPressed: busy ? null : () => run(logout),
+                  child: Text(accountText('Sign out')),
+                ),
+            ],
+          ),
         ),
-      ],
+      ),
+    ),
+  );
+
+  Widget _signInView(Map<String, dynamic> approval) {
+    final code = approval['code'] as String;
+    final qr = approval['qr'] == true;
+    final linking = guest;
+    VoidCallback? action(Future<void> Function() fn) =>
+        busy && _approvalRead == null ? null : () => _signInAction(fn);
+    return _AccountSignIn(
+      key: ObjectKey(approval),
+      code: code,
+      qr: qr,
+      linking: linking,
+      remaining: () => pairingRemaining,
+      message: message,
+      onOpen: action(() => external(_AccountSignIn.link(code, qr))),
+      onFinish: action(redeem),
+      onNew: action(linking ? requestQr : signIn),
+      onQr: action(requestQr),
+      onCancel: action(linking ? () async => cancelLink() : cancelPairing),
     );
   }
 
@@ -976,7 +948,7 @@ extension _View on _AccountGateState {
     final proceed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text(drawerText('VPN plans')),
+        title: Text(accountText('VPN plans')),
         scrollable: true,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -997,16 +969,16 @@ extension _View on _AccountGateState {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: Text(drawerText('Cancel')),
+            child: Text(accountText('Cancel')),
           ),
           if (deviceSetupAvailable)
             TextButton(
               onPressed: () => Navigator.pop(dialog, false),
-              child: Text(drawerText('Set up this device')),
+              child: Text(accountText('Set up this device')),
             ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, true),
-            child: Text(drawerText('Sign in')),
+            child: Text(accountText('Sign in')),
           ),
         ],
       ),
@@ -1015,119 +987,6 @@ extension _View on _AccountGateState {
       await run(proceed ? signIn : startDevice);
     }
   }
-
-  List<Widget> signInPanel() => [
-    if (pair == null) ...[
-      Text(
-        drawerText('Protect your connection'),
-        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        linkRequired
-            ? drawerText(
-                'This device belongs to a FortisNet account. Sign in to continue.',
-              )
-            : devicePeriod != null
-            ? drawerStrings.polish
-                  ? drawerStrings.trialDetails(devicePeriod!)
-                  : 'No sign-in needed. Eligible new devices get $devicePeriod free. Time runs from the accepted request, even after disconnecting. No card or automatic renewal.'
-            : deviceSetupAvailable
-            ? drawerText(
-                'Set up this device to check access or recover an existing purchase. No personal account required.',
-              )
-            : drawerText(
-                'Create your account or sign in to use your existing plan.',
-              ),
-      ),
-      const SizedBox(height: 12),
-    ],
-    Text(
-      drawerText(
-        'FortisNet processes your account ID, purchase verification, device public key, IP address and gateway lease to grant VPN access. Your device private key stays on this device.',
-      ),
-    ),
-    if (pair == null) ...[
-      if (deviceSetupAvailable && !linkRequired)
-        button(
-          requested && devicePeriod != null ? 'Connect' : 'Set up this device',
-          startDevice,
-        ),
-      if (direct && purchasesEnabled && previewAvailable)
-        OutlinedButton.icon(
-          onPressed: busy ? null : previewSubscriptions,
-          icon: const Icon(Icons.shopping_bag_outlined),
-          label: Text(drawerText('Buy')),
-        ),
-      button('Continue and sign in', signIn),
-      if (directProduct) button('Pair with another device', requestQr),
-      Text(
-        drawerText(
-          'You can create an account in the browser. Return here after approval. No password is needed.',
-        ),
-      ),
-      Text(
-        drawerText(
-          'Use another passkey or your saved recovery code. Lost every device? Choose Recover account for manual review.',
-        ),
-      ),
-      securityLink('Recover account', 'recover'),
-      if (directProduct && _AccountGateState.hybridIdentity)
-        ExpansionTile(
-          title: Text(drawerText('Advanced · Device identity')),
-          children: [button('Replace local SQIsign identity', resetIdentity)],
-        ),
-    ] else ...[
-      CopyableValue(
-        pair!['code'],
-        label: 'pairing code',
-        style: const TextStyle(fontSize: 26, letterSpacing: 3),
-      ),
-      if (pair!['qr'] == true) ...[
-        signInLink(),
-        Center(
-          child: QrImageView(
-            data: delegationUrl(pair!['code']),
-            size: 192,
-            backgroundColor: Colors.white,
-            semanticsLabel: drawerText('Scan to approve this device'),
-          ),
-        ),
-        Text(
-          guest
-              ? drawerText(
-                  'Open the link here or scan it on another device. Sign in to your existing FortisNet account, compare the codes and approve with your passkey within five minutes. Return here to review the account before linking.',
-                )
-              : drawerText(
-                  'In My VPN on your original device, choose Devices → Approve another device and enter the code above. Or scan to approve with your FortisNet passkey within five minutes.',
-                ),
-        ),
-      ] else ...[
-        Text(
-          drawerText(
-            'Enter this code at account.fortisnet.io within five minutes. Never share it.',
-          ),
-        ),
-        signInLink(),
-        button('Show QR code instead', requestQr),
-      ],
-      if (!guest)
-        Text(
-          pairingRemaining.inSeconds > 0
-              ? drawerStrings.polish
-                    ? 'Pozostały czas · ${pairingRemaining.inSeconds ~/ 60}:${(pairingRemaining.inSeconds % 60).toString().padLeft(2, '0')}'
-                    : 'Approval time left · ${pairingRemaining.inSeconds ~/ 60}:${(pairingRemaining.inSeconds % 60).toString().padLeft(2, '0')}'
-              : drawerText('Approval expired. Request a new code.'),
-        ),
-      button(guest ? 'Review account link' : 'Finish sign-in', redeem),
-      button('New code', guest ? requestQr : signIn),
-      if (!guest)
-        TextButton(
-          onPressed: busy ? null : () => run(cancelPairing),
-          child: Text(drawerText('Cancel sign-in')),
-        ),
-    ],
-  ];
 
   bool mayOfferPlans(AccountPlan data) =>
       purchasesEnabled &&
@@ -1142,18 +1001,18 @@ extension _View on _AccountGateState {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text(drawerText('Log out of Fortis VPN?')),
+        title: Text(accountText('Log out of Fortis VPN?')),
         content: Text(
-          drawerText('You can sign in again to access your subscription.'),
+          accountText('You can sign in again to access your subscription.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: Text(drawerText('Cancel')),
+            child: Text(accountText('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, true),
-            child: Text(drawerText('Log out')),
+            child: Text(accountText('Log out')),
           ),
         ],
       ),
@@ -1202,7 +1061,7 @@ extension _View on _AccountGateState {
         );
         return AlertDialog(
           scrollable: true,
-          title: Text(drawerText('Choose a VPN plan')),
+          title: Text(accountText('Choose a VPN plan')),
           content: SizedBox(
             width: 360,
             child: Column(
@@ -1211,7 +1070,7 @@ extension _View on _AccountGateState {
               children: [
                 if (hasWebOffers(data))
                   Text(
-                    drawerText(
+                    accountText(
                       'Review the total and renewal terms before paying in your browser.',
                     ),
                   ),
@@ -1233,7 +1092,7 @@ extension _View on _AccountGateState {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog),
-              child: Text(drawerText('Cancel')),
+              child: Text(accountText('Cancel')),
             ),
           ],
         );
@@ -1321,7 +1180,7 @@ extension _View on _AccountGateState {
           ),
           onPressed: disabled ? null : action,
           icon: Icon(icon, size: 20),
-          label: Text(drawerText(label)),
+          label: Text(accountText(label)),
         );
     final buttons = <Widget>[
       if (!inlinePlans(data) &&
@@ -1381,7 +1240,7 @@ extension _View on _AccountGateState {
         planButton(term, () => selectPlan(data, term, api.session)),
       const SizedBox(height: 8),
       Text(
-        drawerText(
+        accountText(
           'Review and confirm your selected plan at account.fortisnet.io.',
         ),
       ),
@@ -1397,16 +1256,14 @@ extension _View on _AccountGateState {
             data.sources.contains('bitcoin') ||
             data.sources.contains('voucher')) &&
         pair == null) ...[
-      Text(
-        drawerText(
-          'Your subscription is on this device. Link a FortisNet account for recovery and use on other devices. A store receipt alone cannot recover a lost profile.',
-        ),
-      ),
+      _explanation('Link your account to protect this subscription.', [
+        'Your subscription is on this device. Link a FortisNet account for recovery and use on other devices. A store receipt alone cannot recover a lost profile.',
+      ]),
       button('Link account for recovery and sharing', requestQr),
     ],
     if (data.access['recoveryRequired'] == true && guest && !data.storeCoverage)
       Text(
-        drawerText(
+        accountText(
           'Your payment is recorded. Protect access before changing devices.',
         ),
       ),
@@ -1441,20 +1298,22 @@ extension _View on _AccountGateState {
     if (data.storeCoverage &&
         data.active(DateTime.now()) &&
         data.access['renewal'] == 'unknown')
-      Text(drawerText('Check your store for the next billing date.')),
+      Text(accountText('Check your store for the next billing date.')),
     if (data.storeCoverage && data.access['renewal'] == 'renewing')
-      Text(drawerText('Automatic renewal is on.')),
+      Text(accountText('Automatic renewal is on.')),
     if (data.storeCoverage && data.access['renewal'] == 'ending')
-      Text(drawerText('Automatic renewal is off.')),
+      Text(accountText('Automatic renewal is off.')),
     if (data.access['graceUntil'] case final String until)
       Text(
-        '${drawerText('Grace period ends')} ${date(context, DateTime.parse(until))}.',
+        '${accountText('Grace period ends')} ${date(context, DateTime.parse(until))}.',
       ),
     if (active) ...[
       const SizedBox(height: 12),
       if (!guest && data.free && data.billingLabel == null)
         Text(
-          drawerText('Your devices share one free timer. No automatic charge.'),
+          accountText(
+            'Your devices share one free timer. No automatic charge.',
+          ),
         ),
       if (!stale && !data.local)
         button(
@@ -1464,13 +1323,13 @@ extension _View on _AccountGateState {
       if (!stale && data.local && data.actions)
         TextButton(
           onPressed: busy ? null : repairProfile,
-          child: Text(drawerText('Retry device activation')),
+          child: Text(accountText('Retry device activation')),
         ),
     ],
     if (mayOfferPlans(data)) ...[
       if (direct && guest && data.supports('guestCheckout')) ...[
         Text(
-          drawerText(
+          accountText(
             'Buy on this device without signing up. Review the price and renewal terms before confirming.',
           ),
         ),
@@ -1484,14 +1343,14 @@ extension _View on _AccountGateState {
         button('View plans on FortisNet', checkout),
       if (store && !data.portalOnly && offers.isEmpty)
         Text(
-          drawerText('Subscriptions are currently unavailable in this store.'),
+          accountText('Subscriptions are currently unavailable in this store.'),
         ),
       if (store &&
           !data.portalOnly &&
           offers.isNotEmpty &&
           !data.supports('purchasePreflight'))
         Text(
-          drawerText(
+          accountText(
             'The account service needs an update before new purchases. Existing purchases can still be restored.',
           ),
         ),
@@ -1501,14 +1360,15 @@ extension _View on _AccountGateState {
           data.supports('purchasePreflight')) ...[
         ...storeTerms(),
         if (guest && data.supports('guestStorePurchase'))
-          Text(
-            drawerText(
+          _explanation(
+            'Already subscribed? Link your account first to avoid paying twice.',
+            [
               'Subscribe on this device without signing up. Already subscribed? Link your account first to avoid paying twice. Before reinstalling or changing phones, link your account for recovery.',
-            ),
+            ],
           ),
         if (guest && !data.supports('guestStorePurchase')) ...[
           Text(
-            drawerText(
+            accountText(
               'Guest checkout is unavailable for this profile. Link a passkey to buy a plan.',
             ),
           ),
@@ -1536,10 +1396,10 @@ extension _View on _AccountGateState {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            drawerText(label),
+            accountText(label),
             style: const TextStyle(color: Palette.secondary, fontSize: 13),
           ),
-          Text(drawerText(value)),
+          Text(accountText(value)),
         ],
       ),
     );
@@ -1549,7 +1409,7 @@ extension _View on _AccountGateState {
         tilePadding: EdgeInsets.zero,
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         leading: Icon(icon, color: Palette.accent),
-        title: Text(drawerText(title)),
+        title: Text(accountText(title)),
         children: items,
       ),
     );
@@ -1576,7 +1436,7 @@ extension _View on _AccountGateState {
               style: const TextStyle(fontSize: 12),
             ),
           Text(
-            drawerText(
+            accountText(
               'These identifiers are for support. Keep them private. The device signs a fresh challenge. The gateway checks a short-lived credential before routing traffic.',
             ),
           ),
@@ -1585,13 +1445,13 @@ extension _View on _AccountGateState {
     }
     return [
       Text(
-        drawerText('This device'),
+        accountText('This device'),
         style: Theme.of(context).textTheme.titleLarge,
       ),
       panel([
         if (data.window case final window?) ...[
           // The dashboard owns the live timer. Absolute dates stay
-          // accurate even if this drawer remains open for a long time.
+          // accurate even if this page remains open for a long time.
           if (window.state == 'ready')
             Text(
               JourneyStrings.of(context).windowText(
@@ -1617,32 +1477,33 @@ extension _View on _AccountGateState {
           if (profile.recoveryReady)
             button('Approve account recovery', showRecoveryApproval),
           Text(
-            drawerText(
+            accountText(
               'Save a recovery code or link a passkey now. Losing this installation without either can permanently lock you out. After linking, use the recovery settings for your account.',
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            drawerText(
+            accountText(
               'Restore purchases checks receipts for this profile. Use your linked account on other devices. Cancel recurring payments in your store. Signing out does not cancel billing.',
             ),
           ),
-        ]),
-        const SizedBox(height: 10),
-        Text(
-          drawerText(
-            'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Linking preserves the later wait for free time. You can also create an account for recovery and sharing across up to three approved devices.',
+          const SizedBox(height: 10),
+          Text(
+            accountText(
+              'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Linking preserves the later wait for free time. You can also create an account for recovery and sharing across up to three approved devices.',
+            ),
           ),
-        ),
+          const SizedBox(height: 8),
+          Text(
+            accountText(
+              'Replacing a device? Move a paid guest plan with two codes. For a linked account, use browser recovery.',
+            ),
+          ),
+        ]),
         if (pair == null &&
             !data.storeCoverage &&
             !data.sources.any(const {'card', 'bitcoin', 'voucher'}.contains))
           button('Link or create FortisNet account', requestQr),
-        Text(
-          drawerText(
-            'Replacing a device? Move a paid guest plan with two codes. For a linked account, use browser recovery.',
-          ),
-        ),
         if (data.supports('guestRecovery') &&
             !data.pendingCheckout &&
             data.access['paidCoverage'] != true &&
@@ -1652,7 +1513,7 @@ extension _View on _AccountGateState {
         TextButton(
           onPressed: busy ? null : () => run(guestBackup),
           child: Text(
-            drawerText(
+            accountText(
               profile.recoveryReady
                   ? 'Replace recovery code'
                   : 'Create recovery code',
@@ -1661,7 +1522,7 @@ extension _View on _AccountGateState {
         ),
         TextButton(
           onPressed: busy ? null : () => run(deleteGuest),
-          child: Text(drawerText('Delete device profile')),
+          child: Text(accountText('Delete device profile')),
         ),
       ]),
       const SizedBox(height: 16),
@@ -1671,15 +1532,15 @@ extension _View on _AccountGateState {
   List<Widget> paymentHistory() => [
     const SizedBox(height: 12),
     Text(
-      drawerText('VPN payment history'),
+      accountText('VPN payment history'),
       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
     ),
     const SizedBox(height: 8),
     if (payments == null)
       Text(
         busy
-            ? drawerText('Loading payments…')
-            : drawerText('Could not load payments. Pull down to retry.'),
+            ? accountText('Loading payments…')
+            : accountText('Could not load payments. Pull down to retry.'),
       )
     else
       for (final payment in payments!) PaymentCard(payment),
@@ -1687,7 +1548,7 @@ extension _View on _AccountGateState {
       TextButton.icon(
         icon: const Icon(Icons.receipt_long_outlined),
         onPressed: busy ? null : () => run(loadPayments),
-        label: Text(drawerText('Show older payments')),
+        label: Text(accountText('Show older payments')),
       ),
     const SizedBox(height: 12),
   ];
@@ -1698,7 +1559,7 @@ extension _View on _AccountGateState {
         : () => run(
             () => external(Uri.https(_host, '/').replace(fragment: fragment)),
           ),
-    child: Text(drawerText(label)),
+    child: Text(accountText(label)),
   );
 
   List<Widget> storeManagement(AccountPlan data) => [
@@ -1717,7 +1578,7 @@ extension _View on _AccountGateState {
                   ),
                 ),
           child: Text(
-            drawerText(
+            accountText(
               provider == 'apple'
                   ? 'Manage Apple subscription'
                   : 'Manage Google Play subscription',
@@ -1732,7 +1593,7 @@ extension _View on _AccountGateState {
             ? null
             : () => run(() => external(Uri.https(_host, '/'))),
         child: Text(
-          drawerText(
+          accountText(
             data.paymentIssue && direct
                 ? 'Update payment method'
                 : 'Manage FortisNet account',
@@ -1767,7 +1628,7 @@ extension _View on _AccountGateState {
     final count = data.reserved(DateTime.now());
     return [
       Text(
-        drawerStrings.polish
+        accountStrings.polish
             ? 'Zarezerwowane połączenia: $count / ${data.limit}'
             : '$count / ${data.limit} connections reserved',
       ),
@@ -1775,7 +1636,7 @@ extension _View on _AccountGateState {
       LinearProgressIndicator(value: data.limit > 0 ? count / data.limit : 0),
       const SizedBox(height: 8),
       Text(
-        drawerText(
+        accountText(
           directProduct && _AccountGateState.adaptiveSession
               ? 'A reservation can last up to an hour after disconnect.'
               : 'A reservation can last 15 minutes after disconnect.',
@@ -1804,10 +1665,13 @@ extension _View on _AccountGateState {
         active
             ? (london
                   ? 'London test · 138.68.172.190'
-                  : drawerText('FortisNet VPN · Active'))
+                  : accountText('FortisNet VPN · Active'))
             : data.eligible
-            ? drawerText('Free VPN access ready')
-            : drawerText('No active VPN access'),
+            ? accountText('Free VPN access ready')
+            : accountText(
+                data.endedPeriod(DateTime.now())?.label ??
+                    'No active VPN access',
+              ),
         style: TextStyle(
           color: active ? Palette.accent : Palette.muted,
           fontSize: 18,
@@ -1820,12 +1684,12 @@ extension _View on _AccountGateState {
         Text(
           data.sources
               .where(labels.containsKey)
-              .map((s) => drawerText(labels[s]!))
+              .map((s) => accountText(labels[s]!))
               .join(' · '),
         ),
       if (active)
         Text(
-          '${drawerText(data.free ? 'Free VPN until' : 'Access until')} ${date(context, data.expires!)}',
+          '${accountText(data.free ? 'Free VPN until' : 'Access until')} ${date(context, data.expires!)}',
         ),
       if ((active || data.paymentIssue) &&
           reminder != null &&
@@ -1863,7 +1727,7 @@ extension _View on _AccountGateState {
                 ),
                 if (d.local)
                   Text(
-                    drawerText('This device'),
+                    accountText('This device'),
                     style: TextStyle(color: Palette.accent),
                   ),
                 Text(
@@ -1876,25 +1740,25 @@ extension _View on _AccountGateState {
           if (actions ||
               (reserved && active && (london || plan?.portalOnly == false)))
             PopupMenuButton<String>(
-              tooltip: '${drawerText('Manage')} ${d.name}',
+              tooltip: '${accountText('Manage')} ${d.name}',
               enabled: !busy && !stale,
               onSelected: (value) => changeDevice(context, d, value),
               itemBuilder: (_) => [
                 if (actions)
                   PopupMenuItem(
                     value: 'rename',
-                    child: Text(drawerText('Rename')),
+                    child: Text(accountText('Rename')),
                   ),
                 if (reserved)
                   PopupMenuItem(
                     value: 'release',
-                    child: Text(drawerText('Release connection')),
+                    child: Text(accountText('Release connection')),
                   ),
                 if (actions)
                   PopupMenuItem(
                     value: 'request-revoke',
                     child: Text(
-                      drawerText('Revoke key'),
+                      accountText('Revoke key'),
                       style: TextStyle(color: Colors.redAccent),
                     ),
                   ),
@@ -1905,20 +1769,20 @@ extension _View on _AccountGateState {
       const SizedBox(height: 6),
       Text(
         reserved
-            ? '${drawerText('Reserved until')} ${date(context, d.until!)}'
-            : drawerText('No reservation'),
+            ? '${accountText('Reserved until')} ${date(context, d.until!)}'
+            : accountText('No reservation'),
         style: const TextStyle(color: Palette.secondary),
       ),
       if (approval?.id == d.id) ...[
         Text(
-          drawerText(
+          accountText(
             'Approve in the browser, then finish here within five minutes. This permanently retires the key.',
           ),
         ),
         button('Finish revocation', finishRevoke),
         TextButton(
           onPressed: busy ? null : cancelApproval,
-          child: Text(drawerText('Cancel request')),
+          child: Text(accountText('Cancel request')),
         ),
       ],
     ]);

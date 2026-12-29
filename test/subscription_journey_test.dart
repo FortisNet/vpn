@@ -343,6 +343,10 @@ void main() {
     ]) {
       expect(find.text(label), findsNothing);
     }
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Settings'));
     await t.pumpAndSettle();
     expect(find.text('Manage FortisNet account'), findsNothing);
@@ -445,7 +449,7 @@ void main() {
         }
         expect(connections, 0);
         if (cancel) {
-          await t.tap(find.byTooltip('Close account'));
+          await t.tap(find.byType(BackButton));
           await t.pumpAndSettle();
         }
         for (var i = 0; i < 2; i++) {

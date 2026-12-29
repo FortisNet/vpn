@@ -28,6 +28,7 @@ job = dict(
     }""",
     ],
     WorkingDirectory=str(state),
+    RunAtLoad=True,
     StartCalendarInterval=dict(Hour=9, Minute=10),
     EnvironmentVariables=dict(PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
     StandardOutPath=str(state / "renew.log"),
@@ -36,4 +37,3 @@ job = dict(
 target.write_bytes(plistlib.dumps(job))
 domain = "gui/" + str(os.getuid())
 subprocess.run(["launchctl", "bootstrap", domain, str(target)], check=True)
-subprocess.run(["launchctl", "kickstart", domain + "/" + label], check=True)

@@ -174,6 +174,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
 
   Timer? polling;
   String state = 'checking';
+  String? originIp;
   String? gateway;
   String? failure;
   final expanded = <String>{};
@@ -267,6 +268,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
       if (ip != null) failure = null;
       history.clear();
       if (next == 'connected' && state == 'connecting') history.established();
+      if (next == 'disconnected') originIp = null;
       state = next;
       gateway = ip;
       if (refreshIp) {
@@ -643,6 +645,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
     }
     _update(() {
       expiry?.cancel();
+      if (state == 'disconnected' && next != null && !AccountGate.hideIp(context)) {
+        originIp = next.clientIp;
+      }
       snapshot =
           next ??
           (widget.fetch == fetchDirectory && snapshot != null
@@ -792,6 +797,7 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                     verified: verified,
                     disconnected: state == 'disconnected',
                     publicIp: ip == '' ? null : ip,
+                    originIp: originIp,
                     hideIp: AccountGate.hideIp(context),
                     expanded: wide,
                     onToggle: () => setGlobe(!wide),
@@ -809,6 +815,8 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                         ? null
                         : active
                         ? disconnect
+                        : AccountGate.waiting(context)
+                        ? null
                         : ready || primary != null
                         ? quickConnect
                         : null,

@@ -48,7 +48,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(digest), findsNothing);
       expect(find.text('Show device ID for revocation'), findsNothing);
-      await tester.tap(find.text('Device enrollment'));
+      await tester.tap(find.text('Manual device setup'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Show device ID for revocation'));
       await tester.pumpAndSettle();
@@ -169,10 +169,10 @@ void main() {
         return calls.length == 1 ? 'enrollmentFailed' : 'installed';
       });
       await tester.pumpWidget(const IosVpnApp());
-      await tester.tap(find.text('Device enrollment'));
+      await tester.tap(find.text('Manual device setup'));
       await tester.pumpAndSettle();
       for (var attempt = 0; attempt < 2; attempt++) {
-        await tester.enterText(find.byType(TextField), 'private invitation');
+        await tester.enterText(find.widgetWithText(TextField, 'Invitation or signed profile'), 'private invitation');
         await tester.ensureVisible(find.text('Enroll this device'));
         await tester.tap(find.text('Enroll this device'));
         await tester.pumpAndSettle();
@@ -201,14 +201,14 @@ void main() {
       return 'installed';
     });
     await tester.pumpWidget(const IosVpnApp());
-    await tester.tap(find.text('Device enrollment'));
+    await tester.tap(find.text('Manual device setup'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'invitation');
+    await tester.enterText(find.widgetWithText(TextField, 'Invitation or signed profile'), 'invitation');
     await tester.ensureVisible(find.text('Create proof'));
     await tester.tap(find.text('Create proof'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Send the proof'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'signed profile');
+    await tester.enterText(find.widgetWithText(TextField, 'Invitation or signed profile'), 'signed profile');
     await tester.ensureVisible(find.text('Install profile'));
     await tester.tap(find.text('Install profile'));
     await tester.pumpAndSettle();
@@ -234,9 +234,9 @@ void main() {
       return 'forgotten';
     });
     await tester.pumpWidget(const IosVpnApp());
-    await tester.tap(find.text('Device enrollment'));
+    await tester.tap(find.text('Manual device setup'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'private invitation');
+    await tester.enterText(find.widgetWithText(TextField, 'Invitation or signed profile'), 'private invitation');
     await openRemoval(tester);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -261,7 +261,7 @@ void main() {
       return ++attempts == 1 ? 'cleanupFailed' : 'forgotten';
     });
     await tester.pumpWidget(const IosVpnApp());
-    await tester.tap(find.text('Device enrollment'));
+    await tester.tap(find.text('Manual device setup'));
     await tester.pumpAndSettle();
     await openRemoval(tester);
     await tester.tap(find.text('Remove profile'));
@@ -284,9 +284,9 @@ void main() {
         return 'connected';
       });
       await tester.pumpWidget(const IosVpnApp());
-      await tester.tap(find.text('Device enrollment'));
+      await tester.tap(find.text('Manual device setup'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'private invitation');
+      await tester.enterText(find.widgetWithText(TextField, 'Invitation or signed profile'), 'private invitation');
       await openRemoval(tester);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

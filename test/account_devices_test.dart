@@ -5,7 +5,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/account_plan.dart';
+import 'package:fortis_vpn/help_desk.dart';
+import 'package:fortis_vpn/section_tabs.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'section_tabs_checks.dart';
 
 class DeviceApi extends AccountClient {
   String label = 'Phone';
@@ -71,6 +75,112 @@ class DeviceApi extends AccountClient {
 }
 
 void main() {
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('signed-out tabs show local information at scale $scale', (t) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final api = DeviceApi();
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 640);
+      t.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(AccountGate(
+        client: api,
+        enablePurchases: false,
+        child: const Text('Home'),
+      ));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('My Account'));
+      await t.pumpAndSettle();
+      expectSectionTabs(t, count: 3, selected: 0, width: 320);
+      final summary = find.text('Sign in to use an existing VPN plan.');
+      final disclosure = find.textContaining('FortisNet processes');
+      expect(summary, findsOneWidget);
+      expect(disclosure, findsNothing);
+      await t.tap(summary);
+      await t.pumpAndSettle();
+      expect(disclosure, findsOneWidget);
+      await t.tap(summary);
+      await t.pumpAndSettle();
+      expect(disclosure, findsNothing);
+      await t.tap(find.text('Payments'));
+      await t.pumpAndSettle();
+      expect(summary, findsNothing);
+      expectSectionTabs(t, count: 3, selected: 1);
+      expect(find.text('Sign in to see your payment history.'), findsOneWidget);
+      expect(find.text('No Payments'), findsNothing);
+      await t.tap(find.text('Devices'));
+      await t.pumpAndSettle();
+      expectSectionTabs(t, count: 3, selected: 2);
+      expect(find.text('This device'), findsOneWidget);
+      expect(find.textContaining(' · Fortis VPN'), findsOneWidget);
+      expect(find.text('No Devices'), findsNothing);
+      expect(find.text('Sign in to see your payment history.'), findsNothing);
+      expect(find.text('Continue and sign in'), findsOneWidget);
+      expect(api.session, isNull);
+      expect(api.reads, 0);
+      expect(api.receiptReads, 0);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+
+  testWidgets('About us is public and opens the websites and legal links', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 610);
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(t.view.reset);
+    final opened = <Uri>[];
+    await t.pumpWidget(
+      AccountGate(
+        client: DeviceApi(),
+        openExternal: (url) async {
+          opened.add(url);
+          return url.path != '/terms';
+        },
+        child: const Text('Dashboard'),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('About us'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('About us'));
+    await t.pumpAndSettle();
+    expect(find.text('FortisNet VPN'), findsOneWidget);
+    expect(opened, isEmpty);
+    final more = find.text('Read more');
+    expect(more, findsNWidgets(2));
+    final privacy = find.text('Privacy');
+    final terms = find.text('Terms');
+    expect(t.getCenter(privacy).dy, t.getCenter(terms).dy);
+    expect(t.getCenter(privacy).dx, lessThan(t.getCenter(terms).dx));
+    for (final link in [more.first, more.last, privacy, terms]) {
+      await t.ensureVisible(link);
+      await t.pumpAndSettle();
+      await t.tap(link);
+      await t.pumpAndSettle();
+    }
+    expect(opened.map((u) => u.toString()), [
+      'https://fortisnet.io/',
+      'https://vpn.fortisnet.io/',
+      'https://vpn.fortisnet.io/privacy',
+      'https://vpn.fortisnet.io/terms',
+    ]);
+    expect(find.text('https://vpn.fortisnet.io/terms'), findsOneWidget);
+    expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    expect(find.text('Dashboard'), findsOneWidget);
+  });
+
   testWidgets('cog menu shows support below logs and the build caption last', (
     tester,
   ) async {
@@ -91,8 +201,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     for (var attempt = 0; attempt < 3; attempt++) {
-      await tester.tap(find.byTooltip('Account and logs'));
+      final profile = find.byTooltip('My Account');
+      final settings = find.byTooltip('Settings');
+      expect(tester.getCenter(profile).dy, tester.getCenter(settings).dy);
+      expect(tester.getCenter(profile).dx, lessThan(tester.getCenter(settings).dx));
+      await tester.tap(settings);
       await tester.pumpAndSettle();
+      expect(find.text('My Account'), findsNothing);
+      expect(find.text('My VPN'), findsNothing);
       final version = find.textContaining('Version ');
       expect(version, findsOneWidget);
       expect(
@@ -110,7 +226,8 @@ void main() {
       );
       double y(Finder item) => tester.getCenter(item).dy;
       expect(y(find.text('Help Desk')), greaterThan(y(find.text('Logs'))));
-      expect(y(version), greaterThan(y(find.text('support@fortisnet.io'))));
+      expect(find.text('support@fortisnet.io'), findsNothing);
+      expect(y(version), greaterThan(y(find.text('Help Desk'))));
       expect(
         tester.widget<PopupMenuDivider>(find.byType(PopupMenuDivider)).color,
         tester.widget<Text>(version).style!.color,
@@ -118,7 +235,9 @@ void main() {
       await tester.tap(find.text('Help Desk'));
       await tester.pumpAndSettle();
       expect(opened, hasLength(attempt));
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.text('Globe'), findsNothing);
       expect(find.textContaining('Visit vpn.fortisnet.io'), findsOneWidget);
       expect(find.text('support@fortisnet.io'), findsOneWidget);
       final web = attempt == 0;
@@ -128,18 +247,55 @@ void main() {
         opened.last.toString(),
         web ? 'https://vpn.fortisnet.io/' : 'mailto:support@fortisnet.io',
       );
-      expect(
-        find.byType(AlertDialog),
-        attempt < 2 ? findsNothing : findsOneWidget,
-      );
+      expect(find.text('Help Desk'), findsOneWidget);
+      if (attempt < 2) {
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.text('Globe'), findsOneWidget);
+      }
     }
     expect(find.textContaining('Could not open an email app'), findsOneWidget);
     await tester.tap(find.text('Visit website'));
     await tester.pumpAndSettle();
     expect(find.text('https://vpn.fortisnet.io/'), findsOneWidget);
-    expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
-    await tester.tap(find.text('Close'));
+    expect(find.textContaining('Could not open a browser'), findsOneWidget);
+    expect(find.byIcon(Icons.copy_outlined), findsNWidgets(2));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(find.text('Globe'), findsOneWidget);
+  });
+
+  testWidgets('Help Desk scrolls at large text and permits Back while opening', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 560);
+    addTearDown(t.view.reset);
+    final launch = Completer<void>();
+    await t.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(body: Builder(builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => HelpDeskPage(openExternal: (_) => launch.future),
+          )),
+          child: const Text('Open'),
+        ))),
+      ),
+    );
+    await t.tap(find.text('Open'));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Visit website'), 150);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Visit website'));
+    await t.pumpAndSettle();
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    launch.completeError(Exception('No browser'));
+    await t.pumpAndSettle();
+    expect(find.text('Open'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   test('restoring coverage cannot revive a withdrawn device proof', () {
@@ -164,7 +320,7 @@ void main() {
     expect(signupPeriod({'free':{'firstMinutes':60}}),isNull);
   });
   testWidgets(
-    'account slides from right, resizes with the window and leaves globe mounted',
+    'profile fills the route, resizes and returns to the same dashboard',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 800);
@@ -179,50 +335,54 @@ void main() {
       final globe = tester.element(find.text('Globe'));
       expect(find.text('Logs'), findsNothing);
       expect(find.text('My Account'), findsNothing);
-      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
+      expect(find.text('Advanced'), findsNothing);
+      expect(find.text('Manual device setup'), findsNothing);
       await tester.tap(find.text('Logs'));
       await tester.pumpAndSettle();
-      expect(find.text('Save logs'), findsOneWidget);
-      await tester.tap(find.byTooltip('Close logs'));
+      expect(find.byTooltip('Save visible logs'), findsOneWidget);
+      expect(find.byType(Drawer), findsNothing);
+      await tester.pageBack();
       await tester.pumpAndSettle();
       expect(tester.element(find.text('Globe')), same(globe));
-      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('My Account'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 70));
-      final drawer = find.byType(Drawer);
-      expect(tester.getTopLeft(drawer).dx, greaterThan(600));
-      await tester.pumpAndSettle();
-      expect(find.text('Hide public IP'), findsNothing);
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
       expect(find.text('Hide public IP'), findsOneWidget);
+      expect(find.text('Privacy'), findsNothing);
+      expect(find.text('Terms'), findsNothing);
       expect(find.text('Continue and sign in'), findsNothing);
-      for (final (width, expected) in [
-        (1200.0, 600.0),
-        (640.0, 320.0),
-        (390.0, 320.0),
-        (300.0, 300.0),
-      ]) {
+      expect(find.byType(Drawer), findsNothing);
+      expect(find.text('Manual device setup'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('My Account'));
+      await tester.pumpAndSettle();
+      final profile = find.byKey(const ValueKey('profile-page'));
+      expect(find.byType(Drawer), findsNothing);
+      expect(find.text('Globe'), findsNothing);
+      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.text('Hide public IP'), findsNothing);
+      expect(find.text('Settings'), findsNothing);
+      for (final width in [1200.0, 640.0, 390.0, 300.0]) {
         tester.view.physicalSize = Size(width, 800);
         await tester.pumpAndSettle();
-        expect(tester.getSize(drawer).width, expected);
+        expect(tester.getSize(profile).width, width);
         for (final tab in [
           'Subscriptions',
           'Payments',
           'Devices',
-          'Settings',
         ]) {
           expect(find.text(tab).hitTestable(), findsOneWidget);
         }
-        expect(tester.getTopRight(drawer).dx, width);
-        expect(tester.element(find.text('Globe')), same(globe));
+        expect(tester.getTopRight(profile).dx, width);
+        expect(tester.element(find.text('Globe', skipOffstage: false)), same(globe));
       }
-      await tester.tap(find.byTooltip('Close account'));
+      await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      expect(drawer, findsNothing);
+      expect(profile, findsNothing);
       expect(tester.element(find.text('Globe')), same(globe));
     },
   );
@@ -276,20 +436,18 @@ void main() {
     await tester.pumpAndSettle();
     var reads = api.reads;
     Future<void> open() async {
-      await tester.tap(find.byTooltip('Account and logs'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('My Account'));
+      await tester.tap(find.byTooltip('My Account'));
       await tester.pumpAndSettle();
       expect(api.reads, ++reads);
       expect(find.text('Refresh account'), findsNothing);
     }
 
     await open();
-    for (final tab in ['Subscriptions', 'Payments', 'Devices', 'Settings']) {
+    for (final tab in ['Subscriptions', 'Payments', 'Devices']) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
       expect(find.text('Back to VPN'), findsNothing);
-      expect(find.byTooltip('Close account').hitTestable(), findsOneWidget);
+      expect(find.byType(BackButton).hitTestable(), findsOneWidget);
       expect(api.reads, reads);
       if (tab == 'Payments') {
         expect(api.receiptReads, 1);
@@ -312,10 +470,10 @@ void main() {
       final body = find.byType(RefreshIndicator);
       final initial = tester.getRect(body);
       final bar = tester.getRect(slot);
-      expect(bar.width, tester.getSize(find.byType(Drawer)).width);
+      expect(bar.width, tester.getSize(body).width);
       expect(
         bar.top,
-        tester.getBottomLeft(find.widgetWithText(TextButton, 'Settings')).dy,
+        tester.getBottomLeft(find.byType(SectionTabs)).dy,
       );
       expect(bar.bottom, initial.top);
       expect(progress, findsNothing);
@@ -324,7 +482,7 @@ void main() {
       await tester.drag(
         find.byType(RefreshIndicator),
         const Offset(0, 420),
-        kind: tab == 'Settings'
+        kind: tab == 'Devices'
             ? PointerDeviceKind.mouse
             : PointerDeviceKind.touch,
       );
@@ -346,7 +504,7 @@ void main() {
     await tester.tap(find.text('Payments'));
     await tester.pumpAndSettle();
     expect(api.receiptReads, 2, reason: 'First view and pull only');
-    await tester.tap(find.byTooltip('Close account'));
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await open();
     api.receiptsOffline = true;
@@ -421,8 +579,7 @@ void main() {
     }
 
     if (find.text('Globe').evaluate().isNotEmpty) {
-      await click(find.byTooltip('Account and logs'));
-      await click(find.text('My Account'));
+      await click(find.byTooltip('My Account'));
     }
     expect(find.text('This device'), findsNothing);
     await click(find.text('Manage Apple subscription'));
@@ -463,7 +620,7 @@ void main() {
     expect(find.byIcon(Icons.devices_outlined), findsOneWidget);
     expect(find.textContaining('connections reserved'), findsNothing);
     expect(find.text('Approve another device'), findsOneWidget);
-    await click(find.byTooltip('Close account'));
+    await click(find.byType(BackButton));
     expect(
       find.textContaining('24 hours'),
       findsNothing,

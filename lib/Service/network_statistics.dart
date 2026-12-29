@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../diagnostics.dart';
+import 'app_release.dart';
 
 const networkWindows = <String, String>{
   '1h': '1 hour',
@@ -136,9 +137,10 @@ Future<NetworkStatistics> fetchStatistics(String period) async {
     final request = await http.getUrl(
       Uri.https('vpn.fortisnet.io', '/api/statistics/countries/$period'),
     );
-    request.followRedirects = false;
+    request.prepareFortisRequest();
+    trace.sending(request);
     final reply = await request.close();
-    trace.status = reply.statusCode;
+    trace.responding(reply);
     if (reply.statusCode != 200 ||
         reply.headers.contentType?.mimeType != 'application/json') {
       throw const FormatException('Statistics unavailable');
@@ -151,7 +153,10 @@ Future<NetworkStatistics> fetchStatistics(String period) async {
       bytes.addAll(part);
       trace.received = bytes.length;
     }
-    final result = NetworkStatistics.parse(utf8.decode(bytes));
+    trace.responseRead();
+    final text = utf8.decode(bytes);
+    trace.responseText(text);
+    final result = NetworkStatistics.parse(text);
     if (result.period != period) throw const FormatException();
     return result;
   }

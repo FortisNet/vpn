@@ -373,7 +373,7 @@ void main() {
       expect(checks, directProduct ? 0 : 1);
     },
   );
-  for (final interruption in ['none', 'drawer', 'store']) {
+  for (final interruption in ['none', 'profile page', 'store']) {
     final cancel = interruption != 'none';
     testWidgets(
       'expired guest, pending receipt, verified payment and profile recovery interruption=$interruption',
@@ -454,8 +454,8 @@ void main() {
           event(PurchaseStatus.canceled);
           await t.pumpAndSettle();
         }
-        if (interruption == 'drawer') {
-          await t.tap(find.byTooltip('Close account'));
+        if (interruption == 'profile page') {
+          await t.tap(find.byType(BackButton));
           await t.pumpAndSettle();
         }
         event(PurchaseStatus.purchased);

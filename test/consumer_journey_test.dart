@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'automatic_access_test.dart' show identity;
 import 'direct_product.dart';
+import 'manual_setup.dart';
 
 class _Account extends AccountClient with DirectGateway {
   bool approved = false, registered = false;
@@ -81,9 +82,7 @@ void main() {
         );
         await t.pumpAndSettle();
         expect(client.session, isNull);
-        await t.tap(find.byTooltip('Account and logs'));
-        await t.pumpAndSettle();
-        await t.tap(find.text('My Account'));
+        await t.tap(find.byTooltip('My Account'));
         await t.pumpAndSettle();
         expect(
           find.text('Cancel sign-in'),
@@ -120,20 +119,20 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.byType(MaterialApp), findsOneWidget);
-      expect(find.byTooltip('Account and logs'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
       // A tunnel that is down is explained by a read-only protection query.
       expect(calls, ['status', 'protection']);
       expect(find.text('Check iOS VPN status'), findsNothing);
       final id = find.text('Show device ID for revocation');
       expect(id, findsNothing);
-      expect(find.text('Device enrollment'), findsNothing);
+      expect(find.text('Manual device setup'), findsNothing);
       expect(find.byType(NetworkGlobe), findsNothing);
       await t.tap(find.text('Not signed in'));
       await t.pumpAndSettle();
       expect(find.text('Sign in to FortisNet?'), findsOneWidget);
       await t.tap(find.text('Not now'));
       await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Account and logs'));
+      await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await t.tap(find.text('Statistics'));
       await t.pumpAndSettle();
@@ -142,10 +141,15 @@ void main() {
       await t.pageBack();
       await t.pumpAndSettle();
       expect(find.byType(NetworkGlobe), findsNothing);
-      await t.tap(find.byTooltip('Account and logs'));
+      await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Device enrollment'));
+      expect(find.text('Manual device setup'), findsNothing);
+      expect(find.text('Advanced'), findsNothing);
+      expect(t.getCenter(find.text('Logs')).dy,
+          greaterThan(t.getCenter(find.text('Statistics')).dy));
+      await t.tapAt(const Offset(2, 2));
       await t.pumpAndSettle();
+      await openManualSetup(t);
       expect(id, findsOneWidget);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -224,7 +228,7 @@ void main() {
         await t.pumpAndSettle();
         expect(targets, isEmpty);
         if (close) {
-          await t.tap(find.byTooltip('Close account'));
+          await t.tap(find.byType(BackButton));
           await t.pumpAndSettle();
         }
         client.approved = true;

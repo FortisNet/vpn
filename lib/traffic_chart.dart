@@ -44,7 +44,8 @@ String formatAppMemory(int? bytes) =>
 
 /// The tray and peak readings use one minute. The interactive graph keeps an hour.
 class TrafficHistory {
-  TrafficHistory({this.recorder});
+  TrafficHistory({this.recorder, this.onResources});
+  final void Function(double? cpu, int? memory)? onResources;
   final ClientHistory? recorder;
   int? _historyRevision;
   int? _lossPermille, _jitterMs;
@@ -182,6 +183,7 @@ class TrafficHistory {
     final cpu = valid ? extra[0]! + (singleProcess ? 0 : extra[2]!) : null;
     memoryBytes = valid ? extra[1]! + (singleProcess ? 0 : extra[3]!) : null;
     cpuPercent = processCpuPercent(cpu, _cpuMicros, elapsed);
+    onResources?.call(cpuPercent, memoryBytes);
     final usage = recorder ?? ClientHistory.shared;
     if (_time != null && _historyRevision == usage.revision && usage.enabled) {
       usage.record(

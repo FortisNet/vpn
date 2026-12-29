@@ -6,6 +6,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'resource_history.dart';
+
+typedef MinuteTransfer = ({int minute, int down, int up});
+
 /// Numeric counters only. Never pass account, gateway or destination data here.
 class UsageBucket {
   UsageBucket(this.slot);
@@ -99,6 +103,28 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
   static const interval = 900000;
   int get slot => clock().millisecondsSinceEpoch ~/ interval;
   final _ring = List<UsageBucket?>.filled(capacity, null);
+  // Keep minute precision for the footer without changing the on-disk
+  // 15-minute history. A slot's timestamp distinguishes gaps from zero bytes.
+  final _minutes = List<MinuteTransfer?>.filled(ResourceHistory.capacity, null);
+
+  List<MinuteTransfer?> transferWindow(int endMinute) {
+    return List.generate(_minutes.length, (i) {
+      final minute = endMinute - _minutes.length + 1 + i;
+      final point = _minutes[minute % _minutes.length];
+      return point?.minute == minute ? point : null;
+    }, growable: false);
+  }
+
+  void _recordMinute(int minute, int down, int up) {
+    final index = minute % _minutes.length;
+    final previous = _minutes[index];
+    if (previous != null && previous.minute == minute) {
+      down += previous.down;
+      up += previous.up;
+    }
+    _minutes[index] = (minute: minute, down: down, up: up);
+  }
+
   bool enabled = false, ready = false, saving = false;
   String? warning;
   Future<void>? _startup;
@@ -173,7 +199,9 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
     if (!ready || !enabled || saving || elapsedMs <= 0 || down < 0 || up < 0) {
       return;
     }
-    final now = slot;
+    final timestamp = clock().millisecondsSinceEpoch;
+    _recordMinute(timestamp ~/ 60000, down, up);
+    final now = timestamp ~/ interval;
     final index = now % capacity;
     if (_ring[index]?.slot != now) {
       _ring[index] = UsageBucket(now);
@@ -263,6 +291,7 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
     _flushTimer = null;
     _expiry?.cancel();
     _ring.fillRange(0, capacity, null);
+    _minutes.fillRange(0, _minutes.length, null);
     _dirty = false;
     warning = null;
     notifyListeners();

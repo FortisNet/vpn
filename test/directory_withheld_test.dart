@@ -117,7 +117,7 @@ void main() {
   testWidgets('the user can still ask for the list', (tester) async {
     withheld = true;
     await mount(tester);
-    await tester.tap(find.text('Refresh'));
+    await tester.tap(find.byTooltip('Refresh'));
     await tester.pumpAndSettle();
     expect(fetches, 1);
   });
@@ -134,9 +134,7 @@ void main() {
     resume(tester);
     await tester.pumpAndSettle();
     expect(fetches, 1);
-    expect(
-      find.text('Connect checks availability · Saved list'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Connect checks availability'), findsNothing);
+    expect(find.byTooltip('Expand Japan'), findsOneWidget);
   });
 }

@@ -1,4 +1,5 @@
 import 'journey_strings.dart';
+import 'section_tabs.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -21,6 +22,7 @@ import 'Service/client_history.dart';
 import 'palette.dart';
 
 part 'client_identity.dart';
+part 'client_transfer.dart';
 
 const _muted = TextStyle(color: Palette.secondary, fontSize: 12, height: 1.4);
 const _heading = TextStyle(
@@ -35,13 +37,16 @@ class StatisticsPanel extends StatefulWidget {
     super.key,
     required this.globe,
     this.showTabs = true,
+    this.startOnClient = false,
     this.fetch = fetchStatistics,
     this.history,
     this.gateway,
+    this.protection,
   });
+  final Widget? protection;
   final Widget globe;
   final String? gateway;
-  final bool showTabs;
+  final bool showTabs, startOnClient;
   final Future<NetworkStatistics> Function(String) fetch;
   final ClientHistory? history;
   @override
@@ -49,7 +54,7 @@ class StatisticsPanel extends StatefulWidget {
 }
 
 class _StatisticsPanelState extends State<StatisticsPanel> {
-  int index = 0;
+  late int index = widget.startOnClient ? 2 : 0;
 
   @override
   void initState() {
@@ -64,58 +69,10 @@ class _StatisticsPanelState extends State<StatisticsPanel> {
     return Column(
       children: [
         if (widget.showTabs)
-          LayoutBuilder(
-            builder: (context, box) {
-              final compact = box.maxWidth < 350;
-              // Equal columns and a shared height keep wrapped labels centered.
-              return Table(
-                defaultVerticalAlignment:
-                    TableCellVerticalAlignment.intrinsicHeight,
-                children: [
-                  TableRow(
-                    children: [
-                      for (var i = 0; i < _tabs.length; i++)
-                        Semantics(
-                          selected: i == active,
-                          button: true,
-                          child: InkWell(
-                            onTap: () => setState(() => index = i),
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 48),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 3,
-                                vertical: 6,
-                              ),
-                              alignment: Alignment.center,
-                              foregroundDecoration: BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(
-                                    width: 2,
-                                    color: active == i
-                                        ? Palette.accent
-                                        : Palette.line,
-                                  ),
-                                ),
-                              ),
-                              child: Text(
-                                JourneyStrings.of(context).localize(_tabs[i]),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: compact ? 11 : 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: active == i
-                                      ? Palette.accent
-                                      : Palette.secondary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              );
-            },
+          SectionTabs(
+            labels: _tabs,
+            selectedIndex: active,
+            onSelected: (i) => setState(() => index = i),
           ),
         Expanded(
           child: Stack(
@@ -128,6 +85,7 @@ class _StatisticsPanelState extends State<StatisticsPanel> {
               if (active == 1) _NetworkView(fetch: widget.fetch),
               if (active == 2)
                 ClientStatistics(
+                  protection: widget.protection,
                   gateway: widget.gateway,
                   history: widget.history ?? ClientHistory.shared,
                 ),
@@ -154,17 +112,20 @@ String _size(int bytes) {
   return '${number.toStringAsFixed(unit == 0 ? 0 : 1)} ${units[unit]}';
 }
 
-Widget _card(List<Widget> items) => Container(
-  margin: const EdgeInsets.only(top: 12),
-  padding: const EdgeInsets.all(14),
-  decoration: BoxDecoration(
-    color: Palette.surface,
-    border: Border.all(color: Palette.line),
-    borderRadius: BorderRadius.circular(14),
-  ),
-  child: Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: items,
+Widget _card(BuildContext context, List<Widget> items, {Key? key}) => Padding(
+  padding: AppTheme.cardMargin(context),
+  child: Container(
+    key: key,
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: Palette.surface,
+      border: Border.all(color: Palette.line),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: items,
+    ),
   ),
 );
 
@@ -207,6 +168,72 @@ Widget _metrics(Map<String, String> values) => LayoutBuilder(
 );
 
 Widget _periods(
+  BuildContext context,
+  Map<String, String> choices,
+  String selected,
+  ValueChanged<String> change,
+) => Semantics(
+  label: JourneyStrings.of(context).localize('Time range'),
+  child: _picker(
+    key: const ValueKey('statistics-period'),
+    value: selected,
+    labels: choices.map(
+      (key, label) => MapEntry(key, JourneyStrings.of(context).localize(label)),
+    ),
+    onChanged: change,
+    icon: Icons.schedule,
+  ),
+);
+
+Widget _picker({
+  Key? key,
+  required String value,
+  required Map<String, String> labels,
+  required ValueChanged<String>? onChanged,
+  double? menuWidth,
+  IconData? icon,
+}) => Container(
+  padding: const EdgeInsets.symmetric(horizontal: 8),
+  decoration: BoxDecoration(
+    color: Palette.sidebar,
+    borderRadius: BorderRadius.circular(10),
+    border: Border.all(color: Palette.line),
+  ),
+  child: DropdownButtonHideUnderline(
+    child: DropdownButton<String>(
+      key: key,
+      menuWidth: menuWidth,
+      value: value,
+      isExpanded: true,
+      dropdownColor: Palette.sidebar,
+      style: const TextStyle(fontSize: 14, color: Palette.text),
+      items: [
+        for (final item in labels.entries)
+          DropdownMenuItem(
+            value: item.key,
+            child: Row(
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 18, color: Palette.secondary),
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                  child: Text(item.value, overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+          ),
+      ],
+      onChanged: onChanged == null
+          ? null
+          : (key) {
+              if (key != null) onChanged(key);
+            },
+    ),
+  ),
+);
+
+Widget _metricChips(
   BuildContext context,
   Map<String, String> choices,
   String selected,
@@ -321,80 +348,78 @@ class _NetworkViewState extends State<_NetworkView> {
         ? country
         : 'world';
     final group = stats?.groups[selected];
+    final error = Text(
+      strings.localize('Could not refresh network statistics. Try again.'),
+      style: const TextStyle(color: Palette.muted),
+    );
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: EdgeInsets.symmetric(vertical: AppTheme.cardGap(context)),
       children: [
-        Row(
+        Stack(
           children: [
-            Expanded(
-              child: Text(
-                JourneyStrings.of(context).localize('Network overview'),
-                style: _heading,
+            Row(
+              key: const ValueKey('network-filters'),
+              children: [
+                Expanded(
+                  flex: 11,
+                  child: Semantics(
+                    label: strings.localize('Country'),
+                    child: _picker(
+                      key: const ValueKey('statistics-country'),
+                      value: selected,
+                      menuWidth: 300,
+                      labels: {
+                        for (final code in ['world', ...countries])
+                          code: label(code),
+                      },
+                      onChanged: stats == null
+                          ? null
+                          : (code) => setState(() => country = code),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 9,
+                  child: _periods(context, networkWindows, period, (key) {
+                    if (key != period) {
+                      unawaited(load(key));
+                    } else if (failed && !loading) {
+                      unawaited(load());
+                    }
+                  }),
+                ),
+              ],
+            ),
+            if (loading)
+              const Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: LinearProgressIndicator(minHeight: 3),
               ),
-            ),
-            IconButton(
-              tooltip: strings.localize('Refresh statistics'),
-              onPressed: loading ? null : () => load(),
-              icon: const Icon(Icons.refresh, size: 19),
-            ),
           ],
         ),
-        _periods(context, networkWindows, period, (key) {
-          if (period != key) unawaited(load(key));
-        }),
-        SizedBox(
-          height: 3,
-          child: loading ? const LinearProgressIndicator() : null,
-        ),
-        if (failed)
-          Text(
-            JourneyStrings.of(context)
-                .localize('Could not refresh network statistics. Try again.'),
-            style: TextStyle(color: Palette.muted),
-          ),
+        if (failed && group == null) error,
         if (stats != null && group != null) ...[
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: Palette.sidebar,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Palette.line),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: selected,
-                isExpanded: true,
-                dropdownColor: Palette.sidebar,
-                style: const TextStyle(fontSize: 14, color: Palette.text),
-                items: [
-                  for (final code in ['world', ...countries])
-                    DropdownMenuItem(
-                      value: code,
-                      child: Text(label(code), overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: (code) {
-                  if (code != null) setState(() => country = code);
-                },
+          _card(context, [
+            if (failed) error,
+            if (selected != country)
+              Text(
+                JourneyStrings.of(context).localize(
+                  'Selected country unavailable. Showing all countries.',
+                ),
+                style: _muted,
               ),
-            ),
-          ),
-          if (selected != country)
-            Text(
-              JourneyStrings.of(context).localize(
-                'Selected country unavailable. Showing all countries.',
+            if (stats.stale)
+              Text(
+                JourneyStrings.of(context)
+                    .localize('Last sample is over 30 minutes old.'),
+                style: TextStyle(color: Palette.muted),
               ),
-              style: _muted,
-            ),
-          if (stats.stale)
-            Text(
-              JourneyStrings.of(context)
-                  .localize('Last sample is over 30 minutes old.'),
-              style: TextStyle(color: Palette.muted),
-            ),
-          _card([
-            _periods(
+            if (failed || selected != country || stats.stale)
+              const SizedBox(height: 8),
+            _metricChips(
               context,
               {
                 for (var i = 0; i < chartMetrics.length; i++)
@@ -424,8 +449,8 @@ class _NetworkViewState extends State<_NetworkView> {
                   : 'Updated ${_stamp(stats.sampledAt)} · Every 15 minutes',
               style: _muted,
             ),
-          ]),
-          _card([
+          ], key: const ValueKey('network-chart')),
+          _card(context, [
             Text(strings.localize(networkWindows[period]!), style: _heading),
             _metrics({
               'Gateways': '${group.nodes}',
@@ -437,14 +462,7 @@ class _NetworkViewState extends State<_NetworkView> {
               'Probe loss': _pct(group.loss),
               'Valid checks': '${group.checks} / ${group.attempts}',
             }),
-            const SizedBox(height: 10),
-            Text(
-              JourneyStrings.of(context).localize(
-                'Availability counts ready gateways among valid checks. Unmeasured intervals are blank.',
-              ),
-              style: _muted,
-            ),
-          ]),
+          ], key: const ValueKey('network-summary')),
         ],
       ],
     );
@@ -589,7 +607,13 @@ class HistorySetting extends StatelessWidget {
 }
 
 class ClientStatistics extends StatefulWidget {
-  const ClientStatistics({super.key, required this.history, this.gateway});
+  const ClientStatistics({
+    super.key,
+    required this.history,
+    this.gateway,
+    this.protection,
+  });
+  final Widget? protection;
   final String? gateway;
   final ClientHistory history;
   @override
@@ -597,36 +621,21 @@ class ClientStatistics extends StatefulWidget {
 }
 
 class _ClientStatisticsState extends State<ClientStatistics> {
-  String period = '7d';
+  String period = _clientDefaultPeriod;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.history,
     builder: (context, _) {
       final history = widget.history;
-      final now = history.slot;
-      final count = const {'1h': 4, '12h': 48, '1d': 96, '7d': 672}[period]!;
-      final total = UsageBucket(now);
-      final bars = List.generate(
-        period == '7d' ? 7 : math.min(count, 12),
-        (i) => UsageBucket(i),
-      );
-      for (final bucket in history.entries) {
-        final offset = now - bucket.slot;
-        if (offset >= count) continue;
-        total.add(bucket);
-        bars[bars.length - 1 - offset * bars.length ~/ count].add(bucket);
-      }
-      final peak = bars.fold<int>(1, (a, b) => math.max(a, b.down + b.up));
+      final usage = _ClientUsage(history, period);
+      final total = usage.total;
       final seconds = total.milliseconds ~/ 1000;
-      String barTime(int index) => _stamp(
-        DateTime.fromMillisecondsSinceEpoch(
-          (now + 1 - count + index * count ~/ bars.length) *
-              ClientHistory.interval,
-        ),
-      );
       return ListView(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        // The first card already provides the top gap, even without VPN status.
+        padding: EdgeInsets.only(bottom: AppTheme.cardGap(context)),
         children: [
+          if (widget.protection case final status?)
+            _card(context, [status], key: const ValueKey('client-protection')),
           _ClientIdentity(gateway: widget.gateway),
           const SizedBox(height: 16),
           Text(
@@ -646,9 +655,9 @@ class _ClientStatisticsState extends State<ClientStatistics> {
             const LinearProgressIndicator()
           else if (!history.enabled)
             Text(
-              JourneyStrings.of(
-                context,
-              ).localize('History is off. Enable it in My Account → Settings.'),
+              JourneyStrings.of(context).localize(
+                'History is off. Tap the cog and choose Settings to enable it.',
+              ),
               style: TextStyle(color: Palette.muted),
             )
           else ...[
@@ -663,7 +672,7 @@ class _ClientStatisticsState extends State<ClientStatistics> {
               (v) => setState(() => period = v),
             ),
             if (total.milliseconds == 0)
-              _card([
+              _card(context, [
                 Text(
                   JourneyStrings.of(context).localize(
                     'No samples yet. Connect to a VPN node to see your usage here.',
@@ -672,7 +681,7 @@ class _ClientStatisticsState extends State<ClientStatistics> {
                 ),
               ])
             else ...[
-              _card([
+              _card(context, [
                 Text(
                   JourneyStrings.of(context).localize('Data transferred'),
                   style: _heading,
@@ -684,45 +693,12 @@ class _ClientStatisticsState extends State<ClientStatistics> {
                       '${seconds ~/ 3600}h ${seconds ~/ 60 % 60}m ${seconds % 60}s',
                 }),
                 const SizedBox(height: 14),
-                SizedBox(
-                  height: 90,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      for (final b in bars)
-                        Expanded(
-                          child: Tooltip(
-                            message:
-                                '${barTime(b.slot)} · ↓ ${_size(b.down)} · ↑ ${_size(b.up)}',
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  Container(
-                                    height: 88 * b.up / peak,
-                                    color: const Color(0xff94baff),
-                                  ),
-                                  Container(
-                                    height: 88 * b.down / peak,
-                                    color: Palette.accent,
-                                  ),
-                                  Container(height: 1, color: Palette.line),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                _TransferBars(usage, height: 90),
                 const SizedBox(height: 6),
                 Text(
                   JourneyStrings.of(context).polish
-                      ? 'Od ${barTime(0)} · ${count * 15 ~/ bars.length} min na słupek'
-                      : 'From ${barTime(0)} · ${count * 15 ~/ bars.length} min per bar',
+                      ? 'Od ${usage.barTime(0)} · ${usage.minutesPerBar} min na słupek'
+                      : 'From ${usage.barTime(0)} · ${usage.minutesPerBar} min per bar',
                   style: _muted,
                 ),
                 Wrap(
@@ -743,7 +719,7 @@ class _ClientStatisticsState extends State<ClientStatistics> {
                   style: _muted,
                 ),
               ]),
-              _card([
+              _card(context, [
                 Text(
                   JourneyStrings.of(context).localize('Connection quality'),
                   style: _heading,

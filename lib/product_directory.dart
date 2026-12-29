@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'diagnostics.dart';
+import 'Service/app_release.dart';
 import 'gateway_trust.dart';
 
 // The web catalogue can select endpoints, never the trust anchor.
@@ -82,9 +83,10 @@ Future<Object?> gatewayGroup(String? preferred) async {
       '/v1/pins/${preferred ?? 'default'}.json',
     );
     final req = await http.getUrl(uri);
-    req.followRedirects = false;
+    req.prepareFortisRequest();
+    trace.sending(req);
     final response = await req.close();
-    trace.status = response.statusCode;
+    trace.responding(response);
     if (response.statusCode != 200) {
       throw const HttpException('Gateway pins unavailable');
     }
@@ -96,7 +98,10 @@ Future<Object?> gatewayGroup(String? preferred) async {
       bytes.addAll(chunk);
       trace.received = bytes.length;
     }
-    return jsonDecode(utf8.decode(bytes));
+    trace.responseRead();
+    final decoded = jsonDecode(utf8.decode(bytes));
+    trace.responseJson(decoded);
+    return decoded;
   }
 
   try {

@@ -32,8 +32,30 @@ const _radians = math.pi / 180;
 
 class _NetworkGlobeState extends State<NetworkGlobe> {
   static const _zoomLevels = [.5, .75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
-  static const _defaultZoom = 2;
-  int _zoomIndex = _defaultZoom;
+  double _zoom = 1;
+  double _startZoom = 1;
+  bool _animateZoom = false;
+
+  void _setZoom(double value, {bool animate = true}) {
+    final next = value.clamp(_zoomLevels.first, _zoomLevels.last);
+    if (next == _zoom && animate == _animateZoom) return;
+    setState(() {
+      _zoom = next;
+      _animateZoom = animate;
+    });
+  }
+
+  void _updateView(ScaleUpdateDetails details, double zoom) {
+    // Scale is relative to the start of the gesture. Ignore finger drift
+    // during a pinch so spreading the fingers cannot also rotate the globe.
+    if (details.pointerCount >= 2) {
+      _setZoom(_startZoom * details.scale, animate: false);
+    } else {
+      final delta = details.focalPointDelta;
+      _rotate(-delta.dx * .42 / zoom, delta.dy * .32 / zoom);
+    }
+  }
+
   double _latitude = _homeLatitude;
   double _longitude = _homeLongitude;
   late final Future<List<_Point>> _land = _loadLand();
@@ -84,8 +106,10 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
       );
     }
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: _zoomLevels[_zoomIndex]),
-      duration: const Duration(milliseconds: 180),
+      tween: Tween(end: _zoom),
+      duration: _animateZoom
+          ? const Duration(milliseconds: 180)
+          : Duration.zero,
       curve: Curves.easeOut,
       builder: (context, zoom, _) => LayoutBuilder(
         builder: (context, constraints) {
@@ -117,18 +141,16 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
             markers.add(_Marker(city, projected.position, position));
           }
 
-          return ClipRect(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.grab,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onPanUpdate: (details) => _rotate(
-                        -details.delta.dx * .42 / zoom,
-                        details.delta.dy * .32 / zoom,
-                      ),
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onScaleStart: (_) => _startZoom = zoom,
+            onScaleUpdate: (details) => _updateView(details, zoom),
+            child: ClipRect(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.grab,
                       child: FutureBuilder(
                         future: _land,
                         builder: (context, snapshot) => RepaintBoundary(
@@ -143,75 +165,84 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
                       ),
                     ),
                   ),
-                ),
-                for (final marker in markers)
-                  Positioned(
-                    left: marker.position.dx - 24,
-                    top: marker.position.dy - 24,
-                    child: _NodeMarker(
-                      node: marker.city.first,
-                      count: marker.city.length,
-                      selected: marker.city.any(
-                        (n) => n.id == widget.selected?.id,
-                      ),
-                      onSelect: () => widget.onSelect(marker.city.first),
-                    ),
-                  ),
-                if (widget.showControls)
-                  Positioned.fill(
-                    bottom: 6,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.bottomRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          _control(
-                            'Rotate west',
-                            Icons.chevron_left,
-                            () => _rotate(-35, 0),
-                          ),
-                          _control(
-                            'Reset globe view',
-                            Icons.my_location,
-                            () => setState(() {
-                              _zoomIndex = _defaultZoom;
-                              _latitude = _homeLatitude;
-                              _longitude = _homeLongitude;
-                            }),
-                          ),
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _control(
-                                'Zoom in',
-                                Icons.add,
-                                _zoomIndex == _zoomLevels.length - 1
-                                    ? null
-                                    : () => setState(() => _zoomIndex++),
-                              ),
-                              const SizedBox(height: 5),
-                              _control(
-                                'Zoom out',
-                                Icons.remove,
-                                _zoomIndex == 0
-                                    ? null
-                                    : () => setState(() => _zoomIndex--),
-                              ),
-                              const SizedBox(height: 5),
-                              _control(
-                                'Rotate east',
-                                Icons.chevron_right,
-                                () => _rotate(35, 0),
-                              ),
-                            ],
-                          ),
-                        ],
+                  for (final marker in markers)
+                    Positioned(
+                      left: marker.position.dx - 24,
+                      top: marker.position.dy - 24,
+                      child: _NodeMarker(
+                        node: marker.city.first,
+                        count: marker.city.length,
+                        selected: marker.city.any(
+                          (n) => n.id == widget.selected?.id,
+                        ),
+                        onSelect: () => widget.onSelect(marker.city.first),
                       ),
                     ),
-                  ),
-              ],
+                  if (widget.showControls)
+                    Positioned.fill(
+                      bottom: 6,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.bottomRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            _control(
+                              'Rotate west',
+                              Icons.chevron_left,
+                              () => _rotate(-35, 0),
+                            ),
+                            _control(
+                              'Reset globe view',
+                              Icons.my_location,
+                              () => setState(() {
+                                _zoom = 1;
+                                _animateZoom = true;
+                                _latitude = _homeLatitude;
+                                _longitude = _homeLongitude;
+                              }),
+                            ),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _control(
+                                  'Zoom in',
+                                  Icons.add,
+                                  _zoom >= _zoomLevels.last
+                                      ? null
+                                      : () => _setZoom(
+                                          _zoomLevels.firstWhere(
+                                            (level) => level > _zoom,
+                                          ),
+                                        ),
+                                ),
+                                const SizedBox(height: 5),
+                                _control(
+                                  'Zoom out',
+                                  Icons.remove,
+                                  _zoom <= _zoomLevels.first
+                                      ? null
+                                      : () => _setZoom(
+                                          _zoomLevels.lastWhere(
+                                            (level) => level < _zoom,
+                                          ),
+                                        ),
+                                ),
+                                const SizedBox(height: 5),
+                                _control(
+                                  'Rotate east',
+                                  Icons.chevron_right,
+                                  () => _rotate(35, 0),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           );
         },

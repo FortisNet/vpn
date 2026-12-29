@@ -8,6 +8,7 @@ class TabletVpn {
     this.verified = false,
     required this.busy,
     this.message,
+    this.showStatus = true,
     this.gateway,
     this.switchTo,
     this.degraded = false,
@@ -17,7 +18,7 @@ class TabletVpn {
   final VoidCallback disconnect;
   // Active includes permission, handshake and recovery. Only a verified
   // association may select a row or a marker.
-  final bool active, busy, verified;
+  final bool active, busy, verified, showStatus;
 
   RegisteredNode? connected(List<RegisteredNode> servers) =>
       connectedNode(servers, gateway: gateway, verified: active && verified);
@@ -51,6 +52,7 @@ class _TabletDashboard extends StatefulWidget {
     required this.servers,
     required this.points,
     required this.clientIp,
+    required this.originIp,
     required this.note,
     required this.fresh,
     required this.expanded,
@@ -70,7 +72,7 @@ class _TabletDashboard extends StatefulWidget {
   final Widget device;
   final List<RegisteredNode> servers;
   final List<VpnNode> points;
-  final String? clientIp, note;
+  final String? clientIp, originIp, note;
   final bool fresh;
   final Set<String> expanded;
   final ValueChanged<String> expandCountry;
@@ -82,6 +84,7 @@ class _TabletDashboard extends StatefulWidget {
 
 class _TabletDashboardState extends State<_TabletDashboard> {
   final search = TextEditingController();
+  final collapsedMatches = <String>{};
   final list = ScrollController();
   final _city = CityScroll();
   Set<String> get expanded => widget.expanded;
@@ -104,15 +107,18 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     setState(() {
       device = false;
       search.clear();
+      collapsedMatches.clear();
       if (server != null) expanded.add(country(server));
     });
     if (server != null) widget.onSelect(p);
     _city.reveal(p.id, list);
   }
 
-  Widget group(String name, List<RegisteredNode> servers) {
+  Widget group(String name, List<RegisteredNode> servers, ServerSearch filter) {
     final key = name;
-    final open = expanded.contains(key) || search.text.trim().isNotEmpty;
+    final open = filter.active
+        ? !collapsedMatches.contains(key)
+        : expanded.contains(key);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
@@ -122,13 +128,21 @@ class _TabletDashboardState extends State<_TabletDashboard> {
           children: [
             CountryHeader(
               name: name,
+              search: filter,
               selected: widget.connected?.country == name,
               nodes: widget.servers.where((s) => s.country == name).toList(),
               expanded: open,
               fresh: widget.fresh,
               onToggle: () {
+                if (filter.active) {
+                  setState(() {
+                    if (!collapsedMatches.add(key)) {
+                      collapsedMatches.remove(key);
+                    }
+                  });
+                  return;
+                }
                 setState(() {
-                  search.clear();
                   if (open) {
                     expanded.remove(key);
                   } else {
@@ -147,7 +161,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
             ),
             if (open) ...[
               for (final s in servers)
-                serverRow(s, widget.connected?.id == s.id),
+                serverRow(s, widget.connected?.id == s.id, filter),
             ],
           ],
         ),
@@ -155,7 +169,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     );
   }
 
-  Widget serverRow(RegisteredNode s, bool chosen) {
+  Widget serverRow(RegisteredNode s, bool chosen, ServerSearch filter) {
     final canStart =
         widget.canCheck &&
         s.canRecheck &&
@@ -178,7 +192,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      filter.label(
                         s.city,
                         style: const TextStyle(
                           fontSize: 12,
@@ -189,7 +203,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                         spacing: 8,
                         children: [
                           if (!AccountGate.hideIp(context))
-                            Text(
+                            filter.label(
                               s.ip,
                               style: const TextStyle(
                                 color: Palette.secondary,
@@ -245,13 +259,11 @@ class _TabletDashboardState extends State<_TabletDashboard> {
     final pins = widget.points;
     final node = widget.connected;
     final focus = node == null ? null : pin(node);
-    final query = search.text.trim().toLowerCase();
-    final live = byCountry(
-      widget.servers.where(
-        (s) =>
-            '${country(s)} ${s.location} ${s.ip}'.toLowerCase().contains(query),
-      ),
+    final filter = ServerSearch(
+      search.text,
+      hideIp: AccountGate.hideIp(context),
     );
+    final live = byCountry(widget.servers.where(filter.matches));
     return Row(
       children: [
         Container(
@@ -282,27 +294,10 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                 ],
               ),
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  for (final tab in [false, true])
-                    Expanded(
-                      child: TextButton(
-                        style: TextButton.styleFrom(
-                          backgroundColor: tab == device ? Palette.line : null,
-                          foregroundColor: tab == device
-                              ? Palette.accent
-                              : Palette.secondary,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () => setState(() => device = tab),
-                        child: Text(
-                          strings.localize(tab ? 'Device' : 'Countries'),
-                        ),
-                      ),
-                    ),
-                ],
+              SectionTabs(
+                labels: const ['Countries', 'Device'],
+                selectedIndex: device ? 1 : 0,
+                onSelected: (i) => setState(() => device = i == 1),
               ),
               const SizedBox(height: 16),
               if (device)
@@ -315,25 +310,9 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                   ),
                 )
               else ...[
-                TextField(
+                ServerSearchField(
                   controller: search,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: strings.localize('Country, city or IP'),
-                    hintStyle: muted,
-                    prefixIcon: const Icon(Icons.search),
-                    filled: true,
-                    fillColor: Palette.background,
-                    suffixIcon: query.isEmpty
-                        ? null
-                        : IconButton(
-                            onPressed: () => setState(search.clear),
-                            icon: const Icon(Icons.close),
-                          ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
+                  onChanged: () => setState(collapsedMatches.clear),
                 ),
                 const SizedBox(height: 16),
                 Expanded(
@@ -343,8 +322,9 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                         ScrollViewKeyboardDismissBehavior.onDrag,
                     children: [
                       const Divider(),
-                      if (!AccountGate.present(context) ||
-                          widget.vpn.message != 'Disconnected')
+                      if (widget.vpn.showStatus &&
+                          (!AccountGate.present(context) ||
+                              widget.vpn.message != 'Disconnected'))
                         Row(
                           children: [
                             const Icon(
@@ -372,13 +352,24 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              'Public IP   ${widget.clientIp == null
-                                  ? '—'
-                                  : revealIp
-                                  ? widget.clientIp
-                                  : '••• ••• ••• •••'}',
-                              style: muted,
+                            child: IpDetailsButton(
+                              visible: widget.clientIp,
+                              origin: widget.originIp,
+                              masked: !revealIp || AccountGate.hideIp(context),
+                              disconnected: !widget.vpn.active,
+                              verified:
+                                  widget.vpn.active &&
+                                  widget.vpn.verified &&
+                                  widget.clientIp != null &&
+                                  widget.vpn.gateway == widget.clientIp,
+                              child: Text(
+                                '${strings.localize('Visible IP')}   ${widget.clientIp == null
+                                    ? '—'
+                                    : revealIp
+                                    ? widget.clientIp
+                                    : '••• ••• ••• •••'}',
+                                style: muted,
+                              ),
                             ),
                           ),
                           IconButton(
@@ -399,7 +390,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                       ),
                       if (AccountGate.present(context) &&
                           !widget.vpn.active &&
-                          query.isEmpty) ...[
+                          !filter.active) ...[
                         const SizedBox(height: 8),
                         FilledButton(
                           onPressed: widget.quick,
@@ -437,7 +428,8 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                             style: muted,
                           ),
                         ),
-                      for (final e in live.entries) group(e.key, e.value),
+                      for (final e in live.entries)
+                        group(e.key, e.value, filter),
                       if (live.isEmpty && widget.servers.isNotEmpty)
                         Text(
                           strings.localize('No matching locations'),

@@ -1,6 +1,8 @@
+import 'Service/resource_history.dart';
 import 'app_stats_footer.dart';
 import 'traffic_chart.dart';
 import 'diagnostics.dart';
+import 'dashboard_notice.dart';
 import 'account.dart';
 import 'journey_strings.dart';
 
@@ -22,9 +24,11 @@ class IosVpnApp extends StatefulWidget {
 
 class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   static const channel = VpnChannel('fortiswire/ios');
-  final history = TrafficHistory();
+  final resources = ResourceHistory();
+  late final history = TrafficHistory(onResources: resources.record);
   final input = TextEditingController();
   String? message, proof, revocationID, gatewayIP;
+  String? simulatorWarning;
   bool switching = false;
   ConnectionStep? progress;
   String? targetIP;
@@ -172,6 +176,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    resources.dispose();
     timer?.cancel();
     channel.setMethodCallHandler(null);
     input.dispose();
@@ -396,11 +401,19 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         };
         if (status.state != IosTunnelState.connecting) targetIP = null;
       }
-      message = status.statusLine(
+      final line = status.statusLine(
         configuredShell: configuredShell,
         gatewayIP: gatewayIP,
         verifiedPeer: verifiedPeer,
       );
+      // Only a status read can establish or clear the simulator limitation.
+      // Enrollment and other commands can still report their own results.
+      if (action == 'status') {
+        simulatorWarning = status.state == IosTunnelState.simulatorUnavailable
+            ? line
+            : null;
+      }
+      message = status.state == IosTunnelState.simulatorUnavailable ? null : line;
     });
     if (connected && gatewayIP != null && verifiedPeer == null) {
       unawaited(checkExit(gatewayIP!));
@@ -418,13 +431,23 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    AccountGate.reportProtection(context, exitVerified, disconnected: !active);
+    AccountGate.reportProtection(
+      context, exitVerified, disconnected: !active,
+      unavailable: simulatorWarning != null,
+    );
     return dashboard(context);
   }
 
   Widget dashboard(BuildContext context) => MobileDashboard(
+    notice: simulatorWarning == null
+        ? null
+        : DashboardNotice(
+            kind: NoticeKind.warning,
+            message: JourneyStrings.of(context).localize(simulatorWarning!),
+          ),
     footer: (node, measuredAt, checking) => AppStatsFooter(
       active && gatewayIP != null ? history : null,
+      resources: resources,
       step: checking != null ? ConnectionStep.checking : progress,
       target: checking?.ip ?? targetIP,
       gateway: gatewayIP,
@@ -434,6 +457,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       hideIp: AccountGate.hideIp(context),
     ),
     tablet: TabletVpn(
+      showStatus: simulatorWarning == null || message != null,
       degraded: history.degraded,
       connect: (ip) => run('connect', gateway: ip),
       gateway: gatewayIP,

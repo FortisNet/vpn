@@ -1,3 +1,4 @@
+import 'server_search.dart';
 import 'journey_strings.dart';
 
 import 'dart:io' show Platform;
@@ -14,6 +15,7 @@ class CountryHeader extends StatefulWidget {
   const CountryHeader({
     super.key,
     required this.name,
+    this.search,
     required this.nodes,
     required this.onConnect,
     this.onToggle,
@@ -22,6 +24,7 @@ class CountryHeader extends StatefulWidget {
     this.fresh = true,
   });
   final String name;
+  final ServerSearch? search;
   final List<RegisteredNode> nodes;
   final VoidCallback? onToggle, onConnect;
   final bool expanded, fresh, selected;
@@ -86,6 +89,7 @@ class _CountryHeaderState extends State<CountryHeader> {
                             Expanded(
                               child: CountryLabel(
                                 widget.name,
+                                search: widget.search,
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w400,

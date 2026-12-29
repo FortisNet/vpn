@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' show TextField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/android_lab.dart';
+import 'mobile_lifecycle.dart';
 import 'package:fortis_vpn/mobile_dashboard.dart';
 
 void main() {
@@ -182,12 +183,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(reads, 3);
     expect(find.textContaining('Traffic blocked'), findsWidgets);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    backgroundApp(tester);
     status = 'down';
     await nativeChange(tester);
     await tester.pump(const Duration(minutes: 2));
     expect(reads, 3);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    foregroundApp(tester);
     await tester.pumpAndSettle();
     expect(reads, 4);
     expect(find.text('Disconnected'), findsOneWidget);
@@ -211,10 +212,10 @@ void main() {
       });
       await tester.pumpWidget(const AndroidLab());
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Device enrollment'));
-      await tester.tap(find.text('Device enrollment'));
+      await tester.ensureVisible(find.text('Manual device setup'));
+      await tester.tap(find.text('Manual device setup'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'app invite');
+      await tester.enterText(find.widgetWithText(TextField, 'App invitation'), 'app invite');
       await tester.ensureVisible(find.text('Enroll this device'));
       await tester.tap(find.text('Enroll this device'));
       await tester.pumpAndSettle();
@@ -241,7 +242,7 @@ void main() {
       scope = 'unconfigured';
       await tester.pumpWidget(const AndroidLab());
       await tester.pumpAndSettle();
-      expect(find.text('Device enrollment'), findsOneWidget);
+      expect(find.text('Manual device setup'), findsOneWidget);
       expect(find.text('Connect'), findsNothing);
       expect(find.textContaining('App-only'), findsNothing);
       expect(find.text('No device profile'), findsOneWidget);
@@ -426,12 +427,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('AES-128-GCM'), findsOneWidget);
     expect(find.text('HTTPS verified'), findsOneWidget);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    backgroundApp(tester);
     final baseline = polls;
     status = 'active/2/chacha';
     await tester.pump(const Duration(seconds: 20));
     expect(polls, baseline);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    foregroundApp(tester);
     await tester.pumpAndSettle();
     expect(find.text('ChaCha20-Poly1305'), findsOneWidget);
     expect(find.text('HTTPS verified'), findsNothing);
@@ -482,11 +483,11 @@ void main() {
     });
     await tester.pump(const Duration(milliseconds: 550));
     await tester.tap(find.text('Disconnect'));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    backgroundApp(tester);
     await tester.pump(const Duration(seconds: 4));
     expect(status, 'down');
     slow.complete('active/3/chacha');
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    foregroundApp(tester);
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
     expect(find.text('HTTPS verified'), findsNothing);

@@ -81,7 +81,7 @@ Hover over a reading for its definition. The visible dashboard normally requests
 
 ### Account, logs and help
 
-Open the cog menu and choose **My VPN** for a device profile or **My Account** for a linked account. The drawer refreshes account data when opened. Pull down on a tab to refresh again.
+Tap the profile icon beside the cog to open **My VPN** for a device profile or **My Account** for a linked account. The drawer refreshes account data when opened. Pull down on a tab to refresh again.
 
 | Tab | Use it to |
 | --- | --- |
@@ -90,7 +90,9 @@ Open the cog menu and choose **My VPN** for a device profile or **My Account** f
 | **Devices** | Identify this device, approve another installation or remove an old device. Removing a device can end its access. |
 | **Settings** | Manage IP visibility and local history. Hiding an IP masks it on screen. It does not change routing. |
 
-**Logs** keeps the latest 500 diagnostic events in memory. Select an event to inspect its time, operation, duration, result and available byte counts. Use **Save logs** to export a copy. The log omits raw request bodies, headers, addresses and credentials. Review any export before sharing it.
+**My Account → Settings → Manual device setup → Open setup** opens invitation and profile controls on mobile. Free access registers the device automatically.
+
+**Settings → Logs** keeps the latest 500 diagnostic events in memory. Each operation has one row that updates when it finishes. Search by ID, endpoint or result. Filter by failures, pending operations, slow operations (at least one second), HTTP or native VPN events. Pause the display to inspect a stable snapshot while recording continues. Tap a row for timings and available byte counts. **Save visible logs** exports the matching operations in chronological order. The log omits raw request bodies, headers, addresses and credentials. Review any export before sharing it.
 
 **Help Desk** opens a choice between [vpn.fortisnet.io](https://vpn.fortisnet.io/) and [support@fortisnet.io](mailto:support@fortisnet.io). The app never attaches logs automatically. Include the version and build number from the bottom of the cog menu, the platform, the time of the issue and the last visible connection step. Never send a private key, recovery code, sign-in link or voucher.
 
@@ -505,7 +507,7 @@ Start with [app navigation](docs/app-navigation.md) for UI behavior, [the connec
 | --- | --- |
 | Decide what the user clicked | [macOS dashboard](lib/discovery_dashboard.dart), [phone layout](lib/mobile_dashboard.dart) and [tablet layout](lib/tablet_dashboard.dart) |
 | Keep browsing, requested targets and verified connections separate | [Selection rules](lib/Service/gateway_selection.dart), [gateway ranking](lib/Service/node_load.dart) and [regional metadata](lib/Service/country_region.dart) |
-| Explain a connection or a failed request | [Progress steps](lib/connection_progress.dart), [diagnostic events](lib/diagnostics.dart) and [request details](lib/log_drawer.dart) |
+| Explain a connection or a failed request | [Progress steps](lib/connection_progress.dart), [diagnostic events](lib/diagnostics.dart) and [request details](lib/log_page.dart) |
 | Check billing, renewal or recovery | [Account drawer](lib/account_view.dart), [automatic access](lib/automatic_access.dart), [account API](https://github.com/FortisNet/account-page) and [Node OS issuer](https://github.com/FortisNet/node-os/tree/main/tools/fortiswire/service) |
 | Trace a health reading | [Node OS receipt](https://github.com/FortisNet/node-os/tree/main/tools/fortiswire/discovery) → [Node registration](https://github.com/FortisNet/node/tree/main/service-registration) → [directory](https://github.com/FortisNet/vpn-page/tree/main/directory) → [footer](lib/app_stats_footer.dart) |
 | Understand the charts | [Live metrics](lib/traffic_chart.dart), [interactive trend](lib/traffic_trend.dart) and [network and client statistics](lib/statistics_panel.dart) |

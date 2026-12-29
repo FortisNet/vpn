@@ -8,7 +8,7 @@ The Android and iOS app identifier is `io.fortisnet.vpn`. Android supports a deb
 
 ## Managed mobile enrollment
 
-The [mobile service guide](../node-os/docs/fortiswire-mobile-enrollment.md) explains provisioning, activation, rotation and recovery. An authenticated operator issues a short-lived app invitation. Use **Device enrollment** → **Enroll this device** on a disconnected, unprovisioned client. The app does not connect until requested. The fixed HTTPS endpoint requires separate provisioning. The emulator harness below still uses disposable file provisioning.
+The [mobile service guide](../node-os/docs/fortiswire-mobile-enrollment.md) explains provisioning, activation, rotation and recovery. An authenticated operator issues a short-lived app invitation. Use **My Account → Settings → Manual device setup → Open setup** → **Enroll this device** on a disconnected, unprovisioned client. The app does not connect until requested. The fixed HTTPS endpoint requires separate provisioning. The emulator harness below still uses disposable file provisioning.
 
 Android stores its signing and authentication keys under dedicated Keystore aliases. It authenticates the local profile record before loading it. A worker writes only public certificates to a temporary private directory and removes it after use. The signed slot controls the TUN address, gateway port and lease check. While reconnecting, the enrollment HTTPS request uses a validated underlying network. The app displays this exception before enrollment. The managed IPv4 path blocks IPv6. Keep distribution blocked pending physical-device qualification.
 
@@ -297,7 +297,7 @@ With the VPN active on FortisLab, run `python3 -B tool/sample-android.py` in a s
 
 Android and iOS use `https://vpn.fortisnet.io/api/enroll` for enrollment and renewal. For a trusted test issuer, build with `--dart-define=FORTISWIRE_ISSUER_SPKI=BASE64_DER_PUBLIC_KEY`. Obtain the public pin from the independently verified CA certificate using `openssl x509 -in ca.pem -pubkey -noout | openssl pkey -pubin -outform DER | openssl base64 -A`. Never put a private key in the app.
 
-Under **Device enrollment**, leave the invitation blank and tap **Enroll this device**. A build without a pin requires a private invitation. A supplied invitation takes precedence. The native client checks the automatic issuer pin before signing and verifies the returned profile. Connecting still requires explicit VPN permission. See the [test policy and server contract](../node-os/docs/fortiswire-mobile-enrollment.md#passwordless-enrollment-for-isolated-tests). Replace invitations issued for the former host before testing.
+Under **My Account → Settings → Manual device setup → Open setup**, leave the invitation blank and tap **Enroll this device**. A build without a pin requires a private invitation. A supplied invitation takes precedence. The native client checks the automatic issuer pin before signing and verifies the returned profile. Connecting still requires explicit VPN permission. See the [test policy and server contract](../node-os/docs/fortiswire-mobile-enrollment.md#passwordless-enrollment-for-isolated-tests). Replace invitations issued for the former host before testing.
 
 ## Native macOS VPN
 
@@ -402,7 +402,7 @@ The executable must match /gateway inside the guest. The launcher checks for the
 
 ### Capture connection diagnostics
 
-Restart the native app after building. Choose **⚙ → Logs** in the top bar. The **Hide public IP** switch is under **⚙ → My Account → Settings**, even before sign-in. Clear the history before reproducing a problem, close the drawer, and press **Connect** once. After the status settles, reopen **Logs** and choose **Save logs**. The view shows the newest events first. The exported UTF-8 file is chronological with UTC timestamps. Review it before sharing.
+Restart the native app after building. Choose **⚙ → Logs** in the top bar. The **Hide public IP** switch is under **My Account → Settings**, even before sign-in. Clear the history before reproducing a problem, return to the dashboard, and press **Connect** once. After the status settles, reopen **Logs**, pause live updates and choose **Save visible logs** with the search empty and **All** selected. The view shows the newest events first. The exported UTF-8 file is chronological with UTC timestamps. Review it before sharing.
 
 The app retains up to 500 events in memory. Request numbers pair starts with results. Account and directory requests include the method, sanitized route, HTTP status when available, and duration. The logger excludes request and response bodies, headers, query strings, IP addresses, credentials and user traffic. A successful directory response only confirms discovery. Check the tunnel state and exit verification separately.
 

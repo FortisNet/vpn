@@ -4,6 +4,8 @@ import 'package:fortis_vpn/mobile_dashboard.dart';
 import 'package:fortis_vpn/network_globe.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'section_tabs_checks.dart';
+
 void main() {
   const london = RegisteredNode(
     'uk1',
@@ -51,6 +53,35 @@ void main() {
     );
     await t.pumpAndSettle();
   }
+
+  testWidgets('larger tablet tabs keep independent selections', (t) async {
+    t.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await show(t, const Size(744, 1133));
+    expectSectionTabs(t, count: 2, selected: 0);
+    expectSectionTabs(t, count: 3, selected: 0);
+    await t.tap(find.text('Device'));
+    await t.pumpAndSettle();
+    expectSectionTabs(t, count: 2, selected: 1);
+    expectSectionTabs(t, count: 3, selected: 0);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('IP explanation respects the tablet visibility toggle', (t) async {
+    await show(t, const Size(744, 1133));
+    await t.tap(find.textContaining('Visible IP'));
+    await t.pumpAndSettle();
+    expect(find.text('Your IP addresses'), findsOneWidget);
+    expect(find.textContaining('192.0.2.12'), findsNothing);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Show public IP'));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Visible IP'));
+    await t.pumpAndSettle();
+    expect(find.text('192.0.2.12'), findsNWidgets(2));
+    expect(requests, isEmpty);
+  });
 
   testWidgets('only a different gateway in the same city can switch', (
     t,
@@ -172,8 +203,10 @@ void main() {
             .map((s) => s.id),
         [london.id, other.id],
       );
+      expectSectionTabs(t, count: 2, selected: 0);
       await t.tap(find.text('Device'));
       await t.pumpAndSettle();
+      expectSectionTabs(t, count: 2, selected: 1);
       expect(find.text('Enrollment settings'), findsOneWidget);
       expect(requests, [other.ip]);
       await t.pumpWidget(const SizedBox.shrink());

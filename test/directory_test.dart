@@ -206,6 +206,11 @@ void main() {
     expect(find.text('138.68.172.190'), findsOneWidget);
     expect(find.text('198.51.100.9'), findsOneWidget);
     expect(find.bySemanticsLabel('Copy public IP'), findsOneWidget);
+    await tester.tap(find.text('198.51.100.9'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your IP addresses'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     expect(find.byType(SelectableText), findsNothing);
     expect(find.text('Discovery only'), findsOneWidget);
     await tester.tap(find.text('Refresh'));

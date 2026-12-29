@@ -510,7 +510,7 @@ class IosStatus {
     IosTunnelState.unconfigured =>
       configuredShell
           ? 'Disconnected'
-          : 'No device profile. Open Device enrollment to get started.',
+          : 'No device profile. Open Manual device setup to get started.',
     IosTunnelState.disconnected => 'Disconnected',
     IosTunnelState.recovering =>
       'Traffic paused. Retrying up to four times. If this persists, disconnect and reconnect.',
@@ -527,7 +527,7 @@ class IosStatus {
     IosTunnelState.denied =>
       'iOS did not save the VPN configuration. Tap Connect again and allow VPN setup.',
     IosTunnelState.wrongGateway =>
-      'This device profile belongs to another server. Check Device enrollment.',
+      'This device profile belongs to another server. Check Manual device setup.',
     IosTunnelState.failed => 'iOS could not start the tunnel.',
     IosTunnelState.invalid =>
       'Check the enrollment data, certificate validity and access to the device key.',

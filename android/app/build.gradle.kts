@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "io.fortisnet.vpn"
+    buildFeatures { buildConfig = true }
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "28.2.13676358"
 

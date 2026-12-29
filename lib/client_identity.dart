@@ -41,7 +41,7 @@ class _ClientIdentity extends StatelessWidget {
       'linux' => 'Linux',
       _ => Platform.operatingSystem,
     };
-    return _card([
+    return _card(context, [
       Row(
         children: [
           Icon(Icons.devices_outlined, size: 20, color: Palette.accent),
@@ -101,7 +101,7 @@ class _ClientIdentity extends StatelessWidget {
           data: data,
         ),
       ),
-    ]);
+    ], key: const ValueKey('client-identity'));
   }
 }
 

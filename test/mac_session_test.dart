@@ -586,7 +586,7 @@ void main() {
         greaterThan(t.getBottomLeft(find.byType(TextField)).dy),
       );
       expect(t.widget<Text>(warning).style?.fontSize, 12);
-      await t.tap(find.byTooltip('Account and logs'));
+      await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await t.tap(find.text('Refresh'));
       await t.pumpAndSettle();
@@ -634,18 +634,20 @@ void main() {
       await t.pumpAndSettle();
 
       expect(find.text(one.ip), findsOneWidget);
-      await t.tap(find.byTooltip('Account and logs'));
+      await t.tap(find.byTooltip('My Account'));
       await t.pumpAndSettle();
-      await t.tap(find.text('My Account'));
-      await t.pumpAndSettle();
-      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Settings'), findsNothing);
       expect(find.text('Continue and sign in'), findsOneWidget);
+      await t.pumpAndSettle();
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await t.tap(find.text('Settings'));
       await t.pumpAndSettle();
       await t.tap(find.text('Hide public IP'));
       await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Close account'));
+      await t.pageBack();
       await t.pumpAndSettle();
       expect(find.text('198.51.100.50'), findsNothing);
       await t.tap(find.text('Quick Connect'));

@@ -121,7 +121,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 350));
   }
 
-  testWidgets('checkout polls only in the open foreground account drawer', (
+  testWidgets('checkout polls only in the open foreground profile page', (
     t,
   ) async {
     final api = DirectFixture()..hosted = true;
@@ -142,7 +142,7 @@ void main() {
     await t.pump(const Duration(seconds: 10));
     await t.pumpAndSettle();
     expect(api.reads, before + 14);
-    await t.tap(find.byTooltip('Close account'));
+    await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
     await t.pump(const Duration(seconds: 30));
     expect(api.reads, before + 14);

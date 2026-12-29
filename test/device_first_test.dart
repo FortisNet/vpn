@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'direct_product.dart';
 
 class DeviceAccount extends AccountClient {
+  bool listLocal = true;
   @override
   Future<Map<String, dynamic>> request(
     String path, [
@@ -23,7 +24,7 @@ class DeviceAccount extends AccountClient {
       'sources': ['trial'],
       'expires': '2035-04-04T12:00:00Z',
       'devices': [
-        {'digest': 'a' * 64, 'label': 'iPhone', 'thisDevice': true},
+        if (listLocal) {'digest': 'a' * 64, 'label': 'iPhone', 'thisDevice': true},
       ],
       'deviceAccount': <String, dynamic>{
         'platform': 'ios',
@@ -99,6 +100,26 @@ class RecoveryAccount extends DeviceAccount {
 }
 
 void main() {
+  for (final listed in [true, false]) {
+    testWidgets('guest sees one local device when listed is $listed', (t) async {
+      FlutterSecureStorage.setMockInitialValues({'fortis.vpn.session.v1': 'guest'});
+      await t.pumpWidget(AccountGate(
+        client: DeviceAccount()..listLocal = listed,
+        child: const Text('Home'),
+      ));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('My VPN'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Replacing a device?'), findsNothing);
+      await t.tap(find.text('Devices'));
+      await t.pumpAndSettle();
+      expect(find.text('This device'), findsOneWidget);
+      expect(find.text('No Devices'), findsNothing);
+      expect(find.textContaining(' · Fortis VPN'), listed ? findsNothing : findsOneWidget);
+      expect(find.text('Advanced · Registration details'), findsOneWidget);
+    });
+  }
+
   testWidgets('expired activation cannot loop on the same recovery code', (
     tester,
   ) async {
@@ -158,9 +179,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
       }
 
-      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.tap(find.byTooltip('My VPN'));
       await tester.pumpAndSettle();
-      await tap('My VPN');
       await tap('Create recovery code');
       await tap('Cancel');
       expect(api.confirmations, 0);
@@ -180,7 +200,7 @@ void main() {
       await tester.enterText(find.byType(TextField).last, api.code);
       await tester.pump();
       await tap('Activate code');
-      // The account drawer stays busy while the modal owns the operation.
+      // The profile page stays busy while the modal owns the operation.
       await tester.pump(const Duration(milliseconds: 200));
       expect(api.confirmations, 1);
       expect(find.textContaining('Activation unconfirmed'), findsOneWidget);
@@ -229,9 +249,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
       }
 
-      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.tap(find.byTooltip('My VPN'));
       await tester.pumpAndSettle();
-      await tap('My VPN');
       await tap('Link or create FortisNet account');
       await tap('Review account link');
       expect(find.textContaining(LinkAccount.target), findsOneWidget);
@@ -357,9 +376,8 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tester.tap(find.byTooltip('Account and logs'));
+      await tester.tap(find.byTooltip('My VPN'));
       await tester.pumpAndSettle();
-      await tap('My VPN');
       expect(find.text('Trial timeline'), findsNothing);
       await tap('Devices');
       await tap('Advanced · Registration details');
@@ -375,6 +393,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.text('Keep profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('My VPN'), findsOneWidget);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Globe'), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -102,6 +102,71 @@ void main() {
     },
   );
 
+  testWidgets(
+    'pinch zoom preserves orientation, taps and one-finger rotation',
+    (tester) async {
+      final node = previewLocations.first;
+      String? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkGlobe(
+              nodes: [node],
+              selected: null,
+              onSelect: (node) => chosen = node.id,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final globe = find.byType(NetworkGlobe);
+      final pin = find.byKey(ValueKey('globe-node-${node.id}'));
+      final origin = tester.getCenter(pin);
+      final center = tester.getCenter(globe);
+      Future<void> pinch(double start, double end) async {
+        final left = await tester.startGesture(center - Offset(start, 0));
+        final right = await tester.startGesture(center + Offset(start, 0));
+        for (var i = 1; i <= 5; i++) {
+          final offset = Offset(start + (end - start) * i / 5, 0);
+          await left.moveTo(center - offset);
+          await right.moveTo(center + offset);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await left.up();
+        await right.up();
+        await tester.pumpAndSettle();
+      }
+
+      await pinch(60, 100);
+      expect(tester.getCenter(pin).dx, greaterThan(origin.dx));
+      await pinch(100, 60);
+      expect((tester.getCenter(pin) - origin).distance, lessThan(0.01));
+      await pinch(30, 180);
+      expect(
+        tester
+            .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.add))
+            .onPressed,
+        isNull,
+      );
+      await pinch(180, 20);
+      expect(
+        tester
+            .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.remove))
+            .onPressed,
+        isNull,
+      );
+      expect(chosen, isNull);
+      await tester.tap(find.byTooltip('Reset globe view'));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(pin), origin);
+      await tester.tap(pin);
+      expect(chosen, node.id);
+      await tester.drag(globe, const Offset(65, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(pin), isNot(origin));
+    },
+  );
+
   testWidgets('plot is reused until a new observation or reset', (
     tester,
   ) async {

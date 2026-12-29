@@ -681,11 +681,40 @@ final class ExchangeLog: @unchecked Sendable {
   private let lock = NSLock()
   private var pending = [[Int]]()
 
-  func record(_ route: Int, _ status: Int, _ start: UInt64, _ complete: Bool) {
+  // The extension channel carries only fixed field-presence bits. Never
+  // forward keys from the wire or any actual header or JSON values.
+  static func fieldMask(_ data: Data?) -> Int {
+    guard let data, !data.isEmpty, data.count <= 65536,
+          let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return 0 }
+    // Keep this order in sync with HttpPreview.nativeBody.
+    let keys = ["device", "proof", "challenge", "slot", "gateway", "standby", "nonce",
+                "stamp", "id", "product", "ticket", "signature", "profile", "nodes"]
+    var mask = 0
+    var known = 0
+    for (index, key) in keys.enumerated() where object[key] != nil {
+      mask |= 1 << index
+      known += 1
+    }
+    if known < object.count { mask |= 1 << keys.count }
+    return mask
+  }
+
+  func record(_ route: Int, _ status: Int, _ start: UInt64, _ complete: Bool,
+              startedAt: Date, request: URLRequest, responseJSON: Bool, reply: Data?) {
     let elapsed = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+    let flags = [request.value(forHTTPHeaderField: "Content-Type") == "application/json",
+                 request.value(forHTTPHeaderField: "X-Fortis-App") != nil,
+                 request.value(forHTTPHeaderField: "X-Fortis-Platform") != nil,
+                 responseJSON]
+    var headers = 0
+    for (index, present) in flags.enumerated() where present { headers |= 1 << index }
+    let preview = [headers, Self.fieldMask(request.httpBody), Self.fieldMask(reply)]
     lock.lock()
     if pending.count >= 32 { pending.removeFirst() }
-    pending.append([route, status, elapsed, complete ? 1 : 0])
+    // Delivery to the app can be delayed. Send the original wall time
+    // separately from monotonic duration. A missing body has unknown size.
+    let timing = [Int(startedAt.timeIntervalSince1970 * 1000), reply?.count ?? -1]
+    pending.append([route, status, elapsed, complete ? 1 : 0] + preview + timing)
     lock.unlock()
     NotificationCenter.default.post(name: Self.updated, object: nil)
   }
@@ -701,6 +730,23 @@ final class ExchangeLog: @unchecked Sendable {
 
 final class DeviceExchange: NSObject, URLSessionTaskDelegate {
   static let endpoint = URL(string: "https://vpn.fortisnet.io/api/enroll")!
+
+  // The packet extension can renew when Flutter is not running. Both targets
+  // carry the release version and build in their own Info.plist.
+  static func apiRequest(_ url: URL) -> URLRequest {
+    var request = URLRequest(url: url)
+    let bundle = Bundle.main
+    let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    let release = version.flatMap { name in build.map { name + "+" + $0 } }
+    request.setValue(release ?? "unknown", forHTTPHeaderField: "X-Fortis-App")
+    #if os(macOS)
+    request.setValue("macos", forHTTPHeaderField: "X-Fortis-Platform")
+    #else
+    request.setValue("ios", forHTTPHeaderField: "X-Fortis-Platform")
+    #endif
+    return request
+  }
 
   func urlSession(_ session: URLSession, task: URLSessionTask,
                   willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -789,7 +835,7 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
   }
 
   static func post(_ body: Data, limit: Int, url: URL = endpoint) async throws -> Data {
-    var request = URLRequest(url: url)
+    var request = apiRequest(url)
     request.httpMethod = "POST"
     request.httpBody = body
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -802,18 +848,23 @@ final class DeviceExchange: NSObject, URLSessionTaskDelegate {
     config.timeoutIntervalForResource = url == endpoint ? 55 : 12
     let session = URLSession(configuration: config, delegate: DeviceExchange(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
+    let startedAt = Date()
     let start = DispatchTime.now().uptimeNanoseconds
     var status = 0
     var complete = false
-    defer { ExchangeLog.shared.record(url == endpoint ? 1 : 2, status, start, complete) }
+    let route = url == endpoint ? 1 : (url.path == "/v1/vpn/renew" ? 4 : 2)
+    var responseJSON = false
+    var data = Data()
+    defer { ExchangeLog.shared.record(route, status, start, complete, startedAt: startedAt, request: request,
+                                      responseJSON: responseJSON, reply: complete ? data : nil) }
     let (bytes, response) = try await session.bytes(for: request)
     status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    responseJSON = (response as? HTTPURLResponse)?.mimeType == "application/json"
     if url.path == "/v1/vpn/renew" && (status == 401 || status == 403) {
       throw ProductRenewal.Denied.access
     }
     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
           http.url == url, http.mimeType == "application/json" else { throw WireError.transport }
-    var data = Data()
     for try await byte in bytes {
       guard data.count < limit else { throw WireError.profile }
       data.append(byte)

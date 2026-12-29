@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fortis_vpn/ios_vpn.dart';
+import 'package:fortis_vpn/palette.dart';
 import 'package:fortis_vpn/journey_strings.dart';
 
 import 'package:flutter/services.dart';
@@ -11,12 +12,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/android_lab.dart';
 import 'package:fortis_vpn/app_stats_footer.dart';
+import 'package:fortis_vpn/resource_sheet.dart';
+import 'package:fortis_vpn/statistics_panel.dart';
 import 'package:fortis_vpn/mobile_dashboard.dart';
 import 'package:fortis_vpn/network_globe.dart';
 import 'package:fortis_vpn/Service/directory.dart';
+import 'package:fortis_vpn/Service/resource_history.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'direct_product.dart';
+import 'mobile_lifecycle.dart';
+import 'manual_setup.dart';
 
 class _Offers extends AccountClient {
   final offer = Completer<Map<String, dynamic>>();
@@ -47,8 +53,12 @@ class _Offers extends AccountClient {
 Future<void> open(
   WidgetTester t,
   String label, {
-  String cog = 'Account and logs',
+  String cog = 'Settings',
 }) async {
+  if (label == 'Manual device setup' ||
+      label == 'Ręczna konfiguracja urządzenia') {
+    return openManualSetup(t, polish: cog == 'Ustawienia');
+  }
   await t.tap(find.byTooltip(cog));
   await t.pumpAndSettle();
   await t.tap(find.text(label));
@@ -62,6 +72,7 @@ void main() {
     double width = 390,
     double scale = 1,
     bool connected = false,
+    ResourceHistory? resources,
   }) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = Size(width, 820);
@@ -77,7 +88,7 @@ void main() {
         child: MobileDashboard(
           controls: const [Text('Controls')],
           enrollment: const [Text('Enrollment controls')],
-          footer: (_, _, _) => const AppStatsFooter(null),
+          footer: (_, _, _) => AppStatsFooter(null, resources: resources),
           fetch: () async => const DirectorySnapshot('192.0.2.7', [
             RegisteredNode('uk', 'London, UK', '192.0.2.10', 1, true, false, 2),
           ]),
@@ -96,6 +107,116 @@ void main() {
     return api;
   }
 
+  testWidgets(
+    'transfer preview opens My Client directly and closes the overlay',
+    (t) async {
+      final history = ResourceHistory();
+      addTearDown(history.dispose);
+      await home(t, resources: history);
+      await t.tap(find.byKey(const ValueKey('resource-header')));
+      await t.pumpAndSettle();
+      expect(find.text('Data transferred'), findsOneWidget);
+      await t.tap(find.byType(ClientTransferPreview));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ClientStatistics), findsOneWidget);
+      expect(find.byType(NetworkGlobe), findsNothing);
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
+      expect(find.byType(ResourceCharts), findsNothing);
+      expect(find.byKey(const ValueKey('resource-backdrop')), findsNothing);
+      await open(t, 'Statistics');
+      expect(find.byType(NetworkGlobe), findsOneWidget);
+      expect(find.byType(ClientStatistics), findsNothing);
+    },
+  );
+
+  testWidgets('only My Client shows live protection in Statistics', (t) async {
+    await home(t);
+    await open(t, 'Statistics');
+    final ctx = t.element(find.byType(NetworkGlobe));
+    AccountGate.reportProtection(ctx, true, disconnected: false);
+    await t.pumpAndSettle();
+    expect(find.text('You are protected'), findsNothing);
+    expect(t.widget<AppBar>(find.byType(AppBar)).bottom, isNull);
+    await t.tap(find.text('My Client'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('You are protected'), findsOneWidget);
+    AccountGate.reportProtection(ctx, false, disconnected: true);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('VPN disconnected'), findsOneWidget);
+    await t.tap(find.text('The Globe'));
+    await t.pumpAndSettle();
+    expect(find.text('VPN disconnected'), findsNothing);
+  });
+
+  testWidgets(
+    'footer margins match and swiping preserves the separate account action',
+    (t) async {
+      final history = ResourceHistory();
+      addTearDown(history.dispose);
+      await home(t, resources: history);
+      final cpu = find.descendant(
+        of: find.byKey(const ValueKey('resource-header')),
+        matching: find.textContaining('CPU  '),
+      );
+      final account = find.text('Not signed in');
+      expect(t.getTopLeft(cpu).dx, 12);
+      expect(390 - t.getTopRight(account).dx, closeTo(12, 1));
+      expect(t.getTopLeft(find.textContaining('Memory  ')).dx, lessThan(110));
+      await t.drag(cpu, const Offset(0, 60));
+      await t.pumpAndSettle();
+      expect(find.byType(ResourceCharts), findsNothing);
+      await t.drag(cpu, const Offset(0, -90));
+      await t.pumpAndSettle();
+      expect(find.byType(ResourceCharts), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('resource-header')));
+      await t.pumpAndSettle();
+      await t.tap(account);
+      await t.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(ResourceCharts), findsNothing);
+    },
+  );
+
+  testWidgets('account gestures never move the slider after a downward drag', (
+    t,
+  ) async {
+    final history = ResourceHistory();
+    addTearDown(history.dispose);
+    await home(t, resources: history);
+    final header = find.byKey(const ValueKey('resource-header'));
+    final account = find.text('Not signed in');
+    final closed = t.getTopLeft(header);
+    await t.tap(header);
+    await t.pumpAndSettle();
+    await t.drag(header, const Offset(0, 210));
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(header), closed);
+    await t.tap(account);
+    await t.pumpAndSettle();
+    expect(find.text('Sign in to FortisNet?'), findsOneWidget);
+    expect(find.byType(ResourceCharts, skipOffstage: false), findsNothing);
+    await t.tap(find.text('Not now'));
+    await t.pumpAndSettle();
+    await t.drag(account, const Offset(0, -110));
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(header), closed);
+    expect(find.byType(ResourceCharts), findsNothing);
+  });
+
+  testWidgets('server search uses the card gap below Quick Connect', (t) async {
+    await home(t);
+    final button = find.widgetWithText(FilledButton, 'Quick Connect');
+    final field = find.byKey(const ValueKey('server-search-row'));
+    expect(
+      t.getTopLeft(field).dy - t.getBottomLeft(button).dy,
+      AppTheme.cardGap(t.element(field)),
+    );
+  });
+
   testWidgets('unavailable offer keeps Connect retryable without login', (
     t,
   ) async {
@@ -107,7 +228,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Could not check free access'), findsOneWidget);
     expect(find.text('Sign in to connect'), findsNothing);
-    expect(find.byType(Drawer), findsNothing);
+    expect(find.byKey(const ValueKey('profile-page')), findsNothing);
     await t.tap(find.text('Retry connection'));
     await t.pumpAndSettle();
     expect(api.reads, 2);
@@ -128,10 +249,14 @@ void main() {
       await t.pumpAndSettle();
       AccountGate.reportProtection(ctx, false, disconnected: true);
       await t.pumpAndSettle();
-      expect(find.text('VPN disconnected'), findsOneWidget);
+      expect(find.text('VPN disconnected'), findsNothing);
       AccountGate.showAccount(ctx);
       await t.pumpAndSettle();
-      expect(find.byTooltip('Close account').hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('profile-page')), findsOneWidget);
+      expect(find.byType(BackButton).hitTestable(), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byType(NetworkGlobe), findsOneWidget);
     },
     skip: !directProduct,
   );
@@ -164,7 +289,7 @@ void main() {
       await open(t, 'Statistics');
       await t.tap(find.byType(BackButton));
       await t.pumpAndSettle();
-      await open(t, 'Device enrollment');
+      await open(t, 'Manual device setup');
       expect(find.text('Enrollment controls'), findsOneWidget);
     });
   }
@@ -188,19 +313,42 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Nie teraz'));
     await t.pumpAndSettle();
-    await open(t, 'Moje konto', cog: 'Konto i dzienniki');
-    expect(find.text('Chroń swoje połączenie'), findsOneWidget);
+    await t.tap(find.byTooltip('Moje konto'));
+    await t.pumpAndSettle();
+    expect(find.text('Zaloguj się, aby skorzystać z wykupionego planu VPN.'), findsOneWidget);
+    await t.tap(find.text('Płatności'));
+    await t.pumpAndSettle();
+    expect(find.text('Zaloguj się, aby zobaczyć historię płatności.'), findsOneWidget);
+    await t.tap(find.text('Urządzenia'));
+    await t.pumpAndSettle();
+    expect(find.text('To urządzenie'), findsOneWidget);
     expect(find.text('Przejdź do logowania'), findsOneWidget);
-    await t.tap(find.text('Ustawienia'));
+    await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
+    await open(t, 'Ustawienia', cog: 'Ustawienia');
     expect(find.text('Ukryj publiczny adres IP'), findsOneWidget);
-    await t.tap(find.byTooltip('Zamknij panel konta'));
+    await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
-    await open(t, 'Statystyki', cog: 'Konto i dzienniki');
+    await open(t, 'O nas', cog: 'Ustawienia');
+    expect(find.text('Czytaj więcej'), findsNWidgets(2));
+    expect(find.text('Prywatność'), findsOneWidget);
+    expect(find.text('Warunki'), findsOneWidget);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    await open(t, 'Statystyki', cog: 'Ustawienia');
     expect(find.text('Sieć'), findsOneWidget);
     await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
-    await open(t, 'Rejestracja urządzenia', cog: 'Konto i dzienniki');
+    await open(t, 'Ręczna konfiguracja urządzenia', cog: 'Ustawienia');
+    expect(find.text('Enrollment controls'), findsOneWidget);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    await open(t, 'Dzienniki', cog: 'Ustawienia');
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Zapisz widoczne wpisy'), findsOneWidget);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('profile-page')), findsNothing);
   });
   testWidgets('tablet retains both panels', (t) async {
     await home(t, width: 1180);
@@ -221,15 +369,73 @@ void main() {
       AccountGate(client: _Offers(), child: const AndroidLab()),
     );
     await t.pumpAndSettle();
-    await open(t, 'Device enrollment');
+    await open(t, 'Manual device setup');
     await t.enterText(find.byType(TextField), 'private invitation');
     await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
-    await open(t, 'Device enrollment');
+    await open(t, 'Manual device setup');
     expect(
       t.widget<TextField>(find.byType(TextField)).controller!.text,
       isEmpty,
     );
+  });
+
+  testWidgets('IP popup compares observed addresses without making a request', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 820);
+    addTearDown(t.view.reset);
+    final connected = ValueNotifier(false);
+    addTearDown(connected.dispose);
+    var reads = 0;
+    await t.pumpWidget(AccountGate(
+      client: _Offers(),
+      withheld: () async => false,
+      child: ValueListenableBuilder(
+        valueListenable: connected,
+        builder: (_, active, _) => MobileDashboard(
+          controls: const [],
+          fetch: () async {
+            reads++;
+            return DirectorySnapshot(active ? '192.0.2.10' : '192.0.2.7', const [
+              RegisteredNode('uk', 'London, UK', '192.0.2.10', 1, true),
+            ]);
+          },
+          tablet: TabletVpn(active: active, verified: active, busy: false,
+            gateway: active ? '192.0.2.10' : null, connect: (_) {}, disconnect: () {}),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    final before = reads;
+    await t.tap(find.text('Visible IP · 192.0.2.7'));
+    await t.pumpAndSettle();
+    expect(find.text('192.0.2.7'), findsNWidgets(2));
+    expect(find.textContaining('With Fortis VPN off'), findsOneWidget);
+    expect(reads, before);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+    connected.value = true;
+    await t.pumpAndSettle();
+    final after = reads;
+    await t.tap(find.text('Visible IP · 192.0.2.10'));
+    await t.pumpAndSettle();
+    expect(find.text('192.0.2.7'), findsOneWidget);
+    expect(find.text('192.0.2.10'), findsOneWidget);
+    expect(find.textContaining('Websites you visit through the VPN'), findsOneWidget);
+    expect(reads, after);
+    backgroundApp(t);
+    foregroundApp(t);
+    await t.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('cold connected launch never invents an origin or claims an unmatched exit', (t) async {
+    await home(t, connected: true, width: 320, scale: 2);
+    await t.tap(find.text('Visible IP · 192.0.2.7'));
+    await t.pumpAndSettle();
+    expect(find.text('Not available'), findsOneWidget);
+    expect(find.textContaining('We could not confirm'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   for (final hidden in [false, true]) {
@@ -238,6 +444,10 @@ void main() {
         'fortis.vpn.hide-ip.v1': hidden.toString(),
       });
       await home(t, connected: true);
+      expect(
+        find.text('Visible IP · 192.0.2.7'),
+        hidden ? findsNothing : findsOneWidget,
+      );
       await open(t, 'Statistics');
       await t.tap(find.text('My Client'));
       await t.pump();
@@ -254,12 +464,9 @@ void main() {
     );
     await t.tap(find.text('The network'));
     await t.pumpAndSettle();
-    final periods = find.byType(ChoiceChip);
-    expect(periods, findsWidgets);
-    for (final chip in periods.evaluate()) {
-      expect(chip.size!.height, greaterThanOrEqualTo(48));
-      expect(chip.size!.width, greaterThanOrEqualTo(48));
-    }
+    final picker = find.byKey(const ValueKey('statistics-period'));
+    expect(t.getSize(picker).height, greaterThanOrEqualTo(48));
+    expect(t.getSize(picker).width, greaterThanOrEqualTo(48));
   });
   testWidgets(
     'Android failed removal does not suggest checking an invitation',
@@ -275,7 +482,7 @@ void main() {
         AccountGate(client: _Offers(), child: const AndroidLab()),
       );
       await t.pumpAndSettle();
-      await open(t, 'Device enrollment');
+      await open(t, 'Manual device setup');
       await t.tap(find.text('Forget this device'));
       await t.pumpAndSettle();
       await t.tap(find.text('Remove'));
@@ -305,15 +512,15 @@ void main() {
       AccountGate(client: _Offers(), child: const IosVpnApp()),
     );
     await t.pumpAndSettle();
-    await open(t, 'Device enrollment');
+    await open(t, 'Manual device setup');
     await t.tap(find.text('Show device ID for revocation'));
     await t.pump();
     expect(sent, isTrue);
-    await t.pageBack();
+    await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
     id.complete('3 ${'a' * 64}');
     await t.pumpAndSettle();
-    await open(t, 'Device enrollment');
+    await open(t, 'Manual device setup');
     expect(find.text('a' * 64), findsNothing);
     expect(find.textContaining('Slot 3'), findsNothing);
   });
@@ -378,7 +585,7 @@ void main() {
       await t.tap(find.text(label));
       await confirm();
       await t.pumpAndSettle();
-      expect(find.byType(Drawer), findsNothing);
+      expect(find.byKey(const ValueKey('profile-page')), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
       expect(
         find.textContaining('Device verification unavailable'),
@@ -396,7 +603,7 @@ void main() {
     expect(find.text('Continue and sign in'), findsOneWidget);
     expect(find.text('Set up this device'), findsNothing);
     expect(api.registrations, 3);
-    await t.tap(find.byTooltip('Close account'));
+    await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
     expect(api.reads, 1);
     expect(
@@ -404,8 +611,8 @@ void main() {
       isFalse,
     );
     api.linked = false;
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    backgroundApp(t);
+    foregroundApp(t);
     await t.pumpAndSettle();
     expect(api.registrations, 3);
     expect(find.text('Sign in'), findsNothing);

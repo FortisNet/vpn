@@ -1,3 +1,4 @@
+import 'Service/resource_history.dart';
 import 'app_stats_footer.dart';
 import 'traffic_chart.dart';
 import 'diagnostics.dart';
@@ -30,8 +31,9 @@ Future<bool> verifyWeb() async {
   try {
     final request = await client.headUrl(Uri.https('example.com', '/'));
     request.followRedirects = false;
+    trace.sending(request);
     final response = await request.close().timeout(const Duration(seconds: 6));
-    trace.status = response.statusCode;
+    trace.responding(response);
     trace.success();
     return response.statusCode == 200;
   } catch (error) {
@@ -286,7 +288,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   }
 
   String? cipher;
-  final history = TrafficHistory();
+  final resources = ResourceHistory();
+  late final history = TrafficHistory(onResources: resources.record);
   final usage = ValueNotifier<TunnelUsage?>(null);
   int lifecycle = 0;
 
@@ -541,6 +544,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    resources.dispose();
     channel.setMethodCallHandler(null);
     usage.dispose();
     invitation.dispose();
@@ -578,6 +582,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             valueListenable: usage,
             builder: (context, sample, _) => AppStatsFooter(
               sample == null ? null : history,
+              resources: resources,
               step: checking != null ? ConnectionStep.checking : progress,
               target: checking?.ip ?? targetIP,
               usage: sample == null
@@ -672,7 +677,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         ] else
           Text(
             JourneyStrings.of(context).localize(
-              'Device enrollment is unavailable for this VPN configuration.',
+              'Manual device setup is unavailable for this VPN configuration.',
             ),
           ),
       ],
@@ -740,7 +745,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           unconfigured || device == null
               ? (AccountGate.present(context)
                     ? 'Quick Connect chooses an available server. You can also choose a country.'
-                    : 'Open Device enrollment before connecting.')
+                    : 'Open Manual device setup before connecting.')
               : managed
               ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
               : device == true

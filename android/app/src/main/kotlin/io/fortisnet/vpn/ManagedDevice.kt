@@ -21,6 +21,13 @@ import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.net.ssl.HttpsURLConnection
 
+// Background renewals run without a Flutter engine. Read the same build
+// metadata that Gradle uses to package this variant.
+internal fun HttpsURLConnection.withAppRelease(): HttpsURLConnection = apply {
+    setRequestProperty("X-Fortis-App", "${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}")
+    setRequestProperty("X-Fortis-Platform", "android")
+}
+
 /** Independent from the emulator's file provisioning and Keystore aliases. */
 internal class ManagedDevice(private val context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "managed.v1"))
@@ -360,7 +367,7 @@ internal class ManagedDevice(private val context: Context) {
         // During reconnect the TUN cannot carry HTTPS. Bind just this request
         // to a validated underlying network, never the process or other apps.
         // An active session carries renewal and directory requests itself.
-        return (if (!ControlPath.underlying(underlying, FortisService.state, direct)) url.openConnection() else {
+        val connection = (if (!ControlPath.underlying(underlying, FortisService.state, direct)) url.openConnection() else {
             val manager = context.getSystemService(ConnectivityManager::class.java)
             // Android can list standby cellular before foreground Wi-Fi.
             // Snapshot each capability set once so handoffs cannot change ordering mid-sort.
@@ -377,6 +384,7 @@ internal class ManagedDevice(private val context: Context) {
                 ?: throw java.io.IOException("No underlying network")
             network.openConnection(url)
         }) as HttpsURLConnection
+        return connection.withAppRelease()
     }
 
     private fun post(body: ByteArray, renewing: Boolean, limit: Int, path: String = "enroll",

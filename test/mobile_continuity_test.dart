@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'automatic_access_test.dart' show Access, WindowApi, identity;
 import 'consumer_hardening_test.dart' show open;
+import 'mobile_lifecycle.dart';
 import 'direct_product.dart';
 
 const directory = DirectorySnapshot('192.0.2.2', [
@@ -27,10 +28,17 @@ class DelayedBind extends AccountClient {
   DelayedBind(this.free) : backend = free ? WindowApi() : Access();
   final bool free;
   final Access backend;
+  Object? pinsError;
+  Completer<void>? pendingPins;
   int binds = 0;
   final release = Completer<void>();
   @override
-  Future<Object?> pins(String? preferred) => backend.pins(preferred);
+  Future<Object?> pins(String? preferred) async {
+    if (pinsError case final error?) throw error;
+    await pendingPins?.future;
+    return backend.pins(preferred);
+  }
+
   @override
   Future<Map<String, dynamic>> request(
     String path, [
@@ -139,10 +147,16 @@ void main() {
   for (final free in [true, false]) {
     for (final route in [
       'Home',
+      'Logs',
       'Statistics',
-      'Device enrollment',
+      'Manual device setup',
       'Background',
       'Session changed',
+      if (free) ...[
+        'Rejected catalogue',
+        'Offline catalogue',
+        'Statistics during pins',
+      ],
     ]) {
       testWidgets('submitted bind free=$free, $route', (t) async {
         final device = base64Encode(identity);
@@ -151,6 +165,16 @@ void main() {
           ...savedBinding(device),
         });
         final api = DelayedBind(free);
+        if (route == 'Statistics during pins') {
+          api.pendingPins = Completer<void>();
+        }
+        api.pinsError = switch (route) {
+          'Rejected catalogue' => const FormatException(
+            'Invalid gateway trust update',
+          ),
+          'Offline catalogue' => const SocketException('offline'),
+          _ => null,
+        };
         final store = ProductStore();
         final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
         final messenger = t.binding.defaultBinaryMessenger;
@@ -189,20 +213,51 @@ void main() {
           await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
           await t.pumpAndSettle();
         }
+        if (api.pendingPins case final pending?) {
+          await open(t, 'Statistics');
+          pending.complete();
+          await t.pumpAndSettle();
+          await t.pageBack();
+          await t.pumpAndSettle();
+          expect(
+            find.textContaining('Tap Connect to continue'),
+            findsOneWidget,
+          );
+          expect(api.binds, 0);
+          expect(started, isEmpty);
+          return;
+        }
+        if (api.pinsError != null) {
+          await t.pumpAndSettle();
+          expect(
+            find.textContaining(
+              api.pinsError is FormatException
+                  ? 'Secure update failed'
+                  : 'Check connectivity',
+            ),
+            findsOneWidget,
+          );
+          expect(api.binds, 0);
+          expect(store.installs, 0);
+          expect(started, isEmpty);
+          return;
+        }
         await t.pump();
         expect(api.binds, 1);
-        if (route == 'Statistics' || route == 'Device enrollment') {
+        if (route == 'Statistics' ||
+            route == 'Manual device setup' ||
+            route == 'Logs') {
           await open(t, route);
         }
         if (route == 'Background') {
-          t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+          backgroundApp(t);
         }
         if (route == 'Session changed') api.session = 'changed';
         api.release.complete();
         await t.pump();
         if (route == 'Background') {
           expect(started, isEmpty);
-          t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          foregroundApp(t);
         }
         await t.pumpAndSettle();
         expect(started, route == 'Session changed' ? [] : ['192.0.2.3']);
@@ -295,7 +350,7 @@ void main() {
     expect(api.checks, 1);
     expect(api.binds, 0);
   });
-  testWidgets('cooldown has a disabled button and no subscription drawer', (
+  testWidgets('cooldown has a disabled button and no profile page', (
     t,
   ) async {
     FlutterSecureStorage.setMockInitialValues({
@@ -324,58 +379,70 @@ void main() {
     expect(t.widget<FilledButton>(button).onPressed, isNull);
     await t.tap(find.text('United Kingdom'));
     await t.pumpAndSettle();
-    expect(find.byType(Drawer), findsNothing);
+    expect(find.byKey(const ValueKey('profile-page')), findsNothing);
     expect(api.binds, 0);
   });
-  testWidgets('background registration saves identity but needs a new tap', (
-    t,
-  ) async {
-    final device = base64Encode(identity);
-    FlutterSecureStorage.setMockInitialValues(savedBinding(device));
-    final api = Registering();
-    final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
-    final messenger = t.binding.defaultBinaryMessenger;
-    var permissions = 0;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'accountProof') {
-        return {'device': device, 'proof': 'fixture'};
-      }
-      if (call.method == 'prepareVpn') permissions++;
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await t.pumpWidget(
-      AccountGate(
-        client: api,
-        withheld: () async => false,
-        child: MobileDashboard(
-          controls: const [],
-          fetch: () async => directory,
-          tablet: TabletVpn(
-            active: false,
-            busy: false,
-            connect: (_) => fail('unexpected start'),
-            disconnect: () {},
+  for (final route in ['Background', 'Statistics', 'Manual device setup']) {
+    testWidgets(
+      '$route during registration saves identity but needs a new tap',
+      (t) async {
+        final device = base64Encode(identity);
+        FlutterSecureStorage.setMockInitialValues(savedBinding(device));
+        final api = Registering();
+        final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+        final messenger = t.binding.defaultBinaryMessenger;
+        var permissions = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'accountProof') {
+            return {'device': device, 'proof': 'fixture'};
+          }
+          if (call.method == 'prepareVpn') permissions++;
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await t.pumpWidget(
+          AccountGate(
+            client: api,
+            withheld: () async => false,
+            child: MobileDashboard(
+              controls: const [],
+              fetch: () async => directory,
+              tablet: TabletVpn(
+                active: false,
+                busy: false,
+                connect: (_) => fail('unexpected start'),
+                disconnect: () {},
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.byType(FilledButton).first);
+        await t.pumpAndSettle();
+        await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
+        await t.pumpAndSettle();
+        expect(api.events, contains('vpn/device/finish'));
+        if (route == 'Background') {
+          backgroundApp(t);
+        } else {
+          await open(t, route);
+        }
+        api.finish.complete();
+        await t.pumpAndSettle();
+        if (route == 'Background') {
+          foregroundApp(t);
+        } else {
+          await t.pageBack();
+        }
+        await t.pumpAndSettle();
+        expect(find.textContaining('Tap Connect to continue'), findsOneWidget);
+        expect(api.session, 'G' * 43);
+        expect(permissions, 0);
+        expect(api.binds, 0);
+      },
+      skip: !directProduct,
     );
-    await t.pumpAndSettle();
-    await t.tap(find.byType(FilledButton).first);
-    await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
-    await t.pumpAndSettle();
-    expect(api.events, contains('vpn/device/finish'));
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    api.finish.complete();
-    await t.pumpAndSettle();
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await t.pumpAndSettle();
-    expect(find.textContaining('Tap Connect to continue'), findsOneWidget);
-    expect(api.session, 'G' * 43);
-    expect(permissions, 0);
-    expect(api.binds, 0);
-  }, skip: !directProduct);
+  }
   testWidgets('offline cold start retries the directory without connecting', (
     t,
   ) async {

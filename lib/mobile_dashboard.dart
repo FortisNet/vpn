@@ -1,6 +1,9 @@
 import 'journey_strings.dart';
+import 'ip_details.dart';
 import 'statistics_panel.dart';
+import 'section_tabs.dart';
 import 'account.dart';
+import 'dashboard_notice.dart';
 
 import 'dart:async';
 
@@ -14,6 +17,7 @@ import 'network_globe.dart';
 import 'palette.dart';
 import 'Service/node_load.dart';
 import 'country_header.dart';
+import 'server_search.dart';
 import 'city_scroll.dart';
 
 part 'tablet_dashboard.dart';
@@ -23,17 +27,26 @@ class MobileDashboard extends StatefulWidget {
   const MobileDashboard({
     super.key,
     required this.controls,
+    this.notice,
     this.enrollment = const [],
     this.clearEnrollment,
     this.tablet,
     this.footer,
     this.fetch = fetchDirectory,
   });
+  // The footer is also used outside the dashboard, where no route is bound.
+  static VoidCallback? clientAction(BuildContext context) {
+    final dashboard = context.findAncestorStateOfType<_MobileDashboardState>();
+    if (dashboard == null) return null;
+    return () => dashboard.openPage(MobilePage.myClient, from: context);
+  }
+
   final Widget Function(RegisteredNode?, DateTime?, ({String? ip})?)? footer;
   final Future<DirectorySnapshot> Function() fetch;
   final VoidCallback? clearEnrollment;
   final TabletVpn? tablet;
   final List<Widget> controls, enrollment;
+  final DashboardNotice? notice;
 
   @override
   State<MobileDashboard> createState() => _MobileDashboardState();
@@ -60,30 +73,21 @@ class _MobileDashboardState extends State<MobileDashboard> {
     });
   }
 
-  Future<void> openPage(MobilePage page) async {
+  Future<void> openPage(MobilePage page, {BuildContext? from}) async {
     if (!mounted) return;
-    final stats = page == MobilePage.statistics;
+    final stats = page != MobilePage.enrollment;
     AccountGate.leaveDashboard(context);
     final strings = JourneyStrings.of(context);
-    await Navigator.of(context).push(
+    await Navigator.of(from ?? context).push(
       MaterialPageRoute<void>(
         settings: RouteSettings(arguments: page),
         builder: (route) => Scaffold(
           appBar: AppBar(
             title: Text(
-              strings.localize(stats ? 'Statistics' : 'Device enrollment'),
+              strings.localize(stats ? 'Statistics' : 'Manual device setup'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            bottom: stats
-                ? PreferredSize(
-                    preferredSize: const Size.fromHeight(40),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                      child: AccountGate.protectionIndicator(context),
-                    ),
-                  )
-                : null,
           ),
           body: SafeArea(
             child: ListenableBuilder(
@@ -111,6 +115,8 @@ class _MobileDashboardState extends State<MobileDashboard> {
                     .whereType<VpnNode>()
                     .toList();
                 return StatisticsPanel(
+                  startOnClient: page == MobilePage.myClient,
+                  protection: AccountGate.protectionIndicator(context),
                   gateway: AccountGate.hideIp(context) ? null : connected?.ip,
                   globe: NetworkGlobe(
                     nodes: points,
@@ -154,6 +160,8 @@ class _MobileDashboardState extends State<MobileDashboard> {
 
   static final _theme = ThemeData(
     useMaterial3: true,
+    cardTheme: AppTheme.cards,
+    bottomSheetTheme: AppTheme.sheets,
     colorScheme: const ColorScheme.dark(
       primary: Palette.accent,
       onPrimary: Palette.darkInk,
@@ -187,64 +195,70 @@ class _MobileDashboardState extends State<MobileDashboard> {
               ),
             ),
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final wide = box.maxWidth >= 720;
-            final panel = Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ...widget.controls,
-                if (!mobileMenu && widget.enrollment.isNotEmpty)
-                  ExpansionTile(
-                    title: const Text('Device enrollment'),
-                    children: widget.enrollment,
-                  ),
-              ],
-            );
-            if (wide &&
-                tablet != null &&
-                // Use actual space after safe areas, account banners and footer.
-                box.maxHeight >= 520 &&
-                MediaQuery.sizeOf(context).shortestSide > 600 &&
-                MediaQuery.textScalerOf(context).scale(14) <= 19.6) {
-              return ServerAtlas(
+        child: _DashboardBody(
+          notice: widget.notice,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final wide = box.maxWidth >= 720;
+              final panel = Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ...widget.controls,
+                  if (!mobileMenu && widget.enrollment.isNotEmpty)
+                    ExpansionTile(
+                      title: const Text('Manual device setup'),
+                      children: widget.enrollment,
+                    ),
+                ],
+              );
+              if (wide &&
+                  tablet != null &&
+                  // Use actual space after safe areas, account banners and footer.
+                  box.maxHeight >= 520 &&
+                  MediaQuery.sizeOf(context).shortestSide > 600 &&
+                  MediaQuery.textScalerOf(context).scale(14) <= 19.6) {
+                return ServerAtlas(
+                  key: atlas,
+                  fetch: widget.fetch,
+                  tablet: tablet,
+                  devicePanel: panel,
+                  directory: directory,
+                  checking: checking,
+                );
+              }
+              final map = ServerAtlas(
                 key: atlas,
                 fetch: widget.fetch,
-                tablet: tablet,
-                devicePanel: panel,
+                separateStatistics: mobileMenu,
+                phone: tablet,
                 directory: directory,
                 checking: checking,
               );
-            }
-            final map = ServerAtlas(
-              key: atlas,
-              fetch: widget.fetch,
-              separateStatistics: mobileMenu,
-              phone: tablet,
-              directory: directory,
-              checking: checking,
-            );
-            return SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1000),
-                  child: wide && !mobileMenu
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: map),
-                            const SizedBox(width: 24),
-                            Expanded(child: panel),
-                          ],
-                        )
-                      : Column(
-                          children: [map, const SizedBox(height: 18), panel],
-                        ),
+              return SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 14,
                 ),
-              ),
-            );
-          },
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1000),
+                    child: wide && !mobileMenu
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: map),
+                              const SizedBox(width: 24),
+                              Expanded(child: panel),
+                            ],
+                          )
+                        : Column(
+                            children: [map, const SizedBox(height: 18), panel],
+                          ),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -255,6 +269,35 @@ class _MobileDashboardState extends State<MobileDashboard> {
       home: page,
     );
   }
+}
+
+/// Reserve space above both dashboard layouts. At large text sizes the
+/// notice scrolls independently so the connection controls stay reachable.
+class _DashboardBody extends StatelessWidget {
+  const _DashboardBody({required this.notice, required this.child});
+  final DashboardNotice? notice;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => Column(
+      children: [
+        if (notice case final card?)
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 1036,
+              maxHeight: box.maxHeight * .4,
+            ),
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: card,
+            ),
+          ),
+        Expanded(child: child),
+      ],
+    ),
+  );
 }
 
 class ServerAtlas extends StatefulWidget {
@@ -286,8 +329,8 @@ class ServerAtlas extends StatefulWidget {
 class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   List<RegisteredNode> servers = const [];
   RegisteredNode? explicitChoice;
-  String query = '';
-  bool searching = false;
+  final search = TextEditingController();
+  final collapsedMatches = <String>{};
   final expanded = <String>{};
   final statsRefresh = CountryStatsRefresh();
   final _city = CityScroll();
@@ -306,7 +349,6 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       servers = saved;
       widget.directory?.value = (servers, null);
       recheck = true;
-      note = 'Saved list · Connect checks availability';
     });
   }
 
@@ -439,6 +481,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   Future<void>? inFlight;
   bool loading = false, fresh = false;
   String? note, clientIp;
+  // Session-only comparison. Never start an extra request outside the tunnel.
+  String? originIp;
   Timer? expiry, polling;
   bool foreground = true;
   int epoch = 0;
@@ -460,6 +504,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   void didUpdateWidget(ServerAtlas oldWidget) {
     super.didUpdateWidget(oldWidget);
     final old = oldWidget.tablet ?? oldWidget.phone;
+    if (old?.active == true && vpn?.active != true) originIp = null;
     if (old?.gateway == vpn?.gateway && old?.active == vpn?.active) {
       if (foreground &&
           vpn?.active == true &&
@@ -499,6 +544,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    search.dispose();
     statsRefresh.cancel();
     warmup.cancel();
     offlineRetry?.cancel();
@@ -544,6 +590,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     bool automatic,
   ) async {
     final request = ++epoch;
+    var listingWasWithheld = false;
     statsRefresh.cancel();
     setState(() {
       recheck = false;
@@ -576,6 +623,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (!mounted || request != epoch) return;
       expiry?.cancel();
       clientIp = result.clientIp;
+      if (vpn?.active == false && vpn?.busy == false) {
+        originIp = AccountGate.hideIp(context) ? null : clientIp;
+      }
       warmup.observe(result, () {
         if (mounted && foreground && request == epoch) {
           unawaited(
@@ -620,11 +670,12 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       }
     } on DirectoryWithheld {
       if (request == epoch) {
-        // Old rows stay usable: Connect checks them again.
+        // Preserve the stale-directory checks even when saved rows need no caption.
+        listingWasWithheld = true;
         servers = [for (final n in servers) n.savedCopy];
         note = servers.isEmpty
             ? 'Not connected. Refresh to load servers.'
-            : 'Connect checks availability';
+            : null;
       }
     } on DirectoryRestricted {
       if (request == epoch) note = 'Restricted directory';
@@ -639,8 +690,10 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     } finally {
       if (mounted && request == epoch) {
         setState(() {
-          if (note != null) {
-            if (servers.isNotEmpty) note = '$note · Saved list';
+          if (listingWasWithheld || note != null) {
+            if (note != null && servers.isNotEmpty) {
+              note = '$note · Saved list';
+            }
             fresh = false;
             recheck = servers.any((n) => n.saved);
             clientIp = null;
@@ -664,33 +717,22 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         widget.directory?.value = (servers, widget.directory?.value.$2);
         recheck = servers.any((n) => n.saved);
         fresh = servers.any((n) => !n.saved);
-        if (!fresh) {
-          if (vpn?.active != true) {
-            note = 'Saved list · Connect checks availability';
-          }
-        } else {
-          scheduleExpiry(next);
-        }
+        if (fresh) scheduleExpiry(next);
       });
     });
   }
 
-  Widget searchButton() => IconButton(
-    tooltip: searching ? 'Close search' : 'Search servers',
-    icon: Icon(searching ? Icons.close : Icons.search, color: Palette.accent),
-    onPressed: () => setState(() {
-      searching = !searching;
-      query = '';
-    }),
-  );
+  bool isOpen(String country, ServerSearch filter) => filter.active
+      ? !collapsedMatches.contains(country)
+      : expanded.contains(country);
 
   void selectPoint(VpnNode point) {
     final node = servers.where((server) => server.id == point.id).firstOrNull;
     if (node == null) return;
     unawaited(refresh(background: true, country: point.country));
     setState(() {
-      searching = false;
-      query = '';
+      search.clear();
+      collapsedMatches.clear();
       expanded.add(point.country);
       if (AccountGate.present(context) && vpn?.active == false) {
         explicitChoice = node;
@@ -744,6 +786,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         servers: servers,
         points: points,
         clientIp: AccountGate.hideIp(context) ? null : clientIp,
+        originIp: AccountGate.hideIp(context) ? null : originIp,
         note: loading && servers.isEmpty ? 'Fetching servers…' : note,
         fresh: fresh,
         expanded: expanded,
@@ -751,13 +794,11 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         refresh: loading ? null : refresh,
       );
     }
-    final visible = servers
-        .where(
-          (s) => '${s.location} ${s.ip} ${directoryMarker(s)?.country ?? ''}'
-              .toLowerCase()
-              .contains(query),
-        )
-        .toList();
+    final filter = ServerSearch(
+      search.text,
+      hideIp: AccountGate.hideIp(context),
+    );
+    final visible = servers.where(filter.matches).toList();
     final focus = points.where((p) => p.id == connected?.id).firstOrNull;
     final strings = JourneyStrings.of(context);
     final phone = widget.phone;
@@ -776,7 +817,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               onPressed: phone.busy ? null : phone.disconnect,
               child: Text(strings.disconnect),
             ),
-          if (phone.message != 'Disconnected')
+          if (phone.showStatus && phone.message != 'Disconnected')
             Semantics(
               liveRegion: true,
               child: Text(
@@ -785,7 +826,28 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               ),
             ),
           if (clientIp != null && !AccountGate.hideIp(context))
-            Text('IP · $clientIp'),
+            IpDetailsButton(
+              visible: clientIp,
+              origin: originIp,
+              disconnected: !phone.active,
+              verified:
+                  phone.active && phone.verified && phone.gateway == clientIp,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${strings.localize('Visible IP')} · $clientIp',
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    Icons.info_outline,
+                    size: 17,
+                    color: Palette.secondary,
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 8),
           if (!phone.active)
             FilledButton(
@@ -815,23 +877,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             ),
         ],
         if (!widget.separateStatistics) ...[
-          Row(
-            children: [
-              if (!consumer)
+          if (!consumer)
+            Row(
+              children: [
                 Image.asset('assets/fortis_mark.png', width: 28, height: 28),
-              const SizedBox(width: 10),
-              if (consumer)
-                const Spacer()
-              else
+                const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
                     'FortisNet VPN',
                     style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
                   ),
                 ),
-              searchButton(),
-            ],
-          ),
+              ],
+            ),
           SizedBox(
             height: (MediaQuery.sizeOf(context).height * .30).clamp(180, 320),
             child: StatisticsPanel(
@@ -844,60 +902,52 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             ),
           ),
         ],
+        SizedBox(height: AppTheme.cardGap(context)),
         Row(
+          key: const ValueKey('server-search-row'),
           children: [
-            if (widget.separateStatistics) searchButton(),
             Expanded(
-              child: Text(
-                strings.localize('Servers'),
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              child: ServerSearchField(
+                controller: search,
+                onChanged: () => setState(collapsedMatches.clear),
               ),
             ),
-            if (MediaQuery.textScalerOf(context).scale(14) > 20)
-              IconButton(
-                tooltip: strings.localize('Refresh'),
-                onPressed: loading ? null : refresh,
-                icon: const Icon(Icons.refresh),
-              )
-            else
-              TextButton.icon(
-                onPressed: loading ? null : refresh,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: Text(
-                  strings.localize(loading ? 'Checking…' : 'Refresh'),
-                ),
-              ),
+            IconButton(
+              tooltip: strings.localize('Refresh'),
+              onPressed: loading ? null : refresh,
+              icon: const Icon(Icons.refresh),
+            ),
           ],
         ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: Text(
+        SizedBox(height: AppTheme.cardGap(context)),
+        if (note != null)
+          Text(
             consumer && note == 'Directory unavailable' && servers.isEmpty
                 ? strings.localize(
                     'No servers available. Check your connection and tap Refresh.',
                   )
-                : note ?? '',
+                : note!,
             style: const TextStyle(color: Palette.secondary),
-          ),
-        ),
-        if (searching)
-          TextField(
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: strings.localize('Country, city or IP'),
-            ),
-            onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
           ),
         if (visible.isEmpty && servers.isNotEmpty)
           Text(strings.localize('No matching servers')),
         for (final group in byCountry(visible).entries) ...[
           CountryHeader(
             name: group.key,
+            search: filter,
             selected: connected?.country == group.key,
             nodes: servers.where((s) => s.country == group.key).toList(),
             fresh: fresh,
-            expanded: expanded.contains(group.key),
+            expanded: isOpen(group.key, filter),
             onToggle: () {
+              if (filter.active) {
+                setState(() {
+                  if (!collapsedMatches.add(group.key)) {
+                    collapsedMatches.remove(group.key);
+                  }
+                });
+                return;
+              }
               setState(() {
                 if (!expanded.add(group.key)) expanded.remove(group.key);
               });
@@ -914,7 +964,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 ? () => connectCountry(group.key)
                 : null,
           ),
-          if (expanded.contains(group.key))
+          if (isOpen(group.key, filter))
             for (final s in group.value)
               CountryNodeRow(
                 key: _city.keyFor(s.id),
@@ -937,19 +987,20 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                     dense: true,
                     minVerticalPadding: 4,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                    title: Text(
+                    title: filter.label(
                       s.city,
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    subtitle: Text(
-                      AccountGate.hideIp(context)
+                    subtitle: filter.label(
+                      filter.hideIp ? '' : s.ip,
+                      suffix: filter.hideIp
                           ? (fresh ? s.loadLabel : strings.localize('Saved'))
                           : fresh
-                          ? '${s.ip} · ${s.loadLabel}'
-                          : s.ip,
+                          ? ' · ${s.loadLabel}'
+                          : '',
                       semanticsLabel: fresh
                           ? s.loadLabel
                           : strings.localize('Saved'),

@@ -131,7 +131,7 @@ sequenceDiagram
     New->>API: Request its own connection permission
 ```
 
-1. Choose **Pair with another device** on the new installation. The pairing code expires after five minutes. The app keeps the separate secret private.
+1. Choose **My Account → Continue and sign in** on the new installation. If only a numeric and letter code appears, choose **Show QR code instead**. The pairing code expires after five minutes. The app keeps the separate secret private.
 2. On the original installation open **My VPN → Devices → Approve another device**. Enter the 12-character code or paste the matching QR link. Compare both screens before approving. Scanning the browser link instead takes you to the personal passkey flow.
 3. Finish pairing and connect on the new device. It can check its access and use the VPN. It cannot see payments, purchase a plan, approve another device or recover the owner profile.
 4. To withdraw permission, choose **Remove shared device** on the original installation. The service removes the session and renewal eligibility. Existing gateway credentials may continue briefly while revocation propagates.
@@ -263,8 +263,8 @@ When **Emulate Payment** is enabled on the account page, all accounts can use it
 The tester build and tester service disable purchases. The review build is for a separate sandbox. Follow [the release guide](../RELEASE.md) to select the appropriate helper. A raw Flutter build is unsuitable for either environment. A direct guest with `guestCheckout` goes to the payment provider with a signed checkout request. The portal route for a linked account requires browser sign-in. Apple and Google checkout also support a registered guest when the service returns `guestStorePurchase`.
 
 - Open **My Account** or tap the countdown. Store builds use the platform purchase sheet and support **Restore purchases**. Check the localized price, billing period and first charge before approval.
-- For legacy web checkout without the hosted checkout capability, **Subscriptions → Buy** opens the plan picker. Eligible direct builds show **Buy 1 month**, **Buy 3 months** and **Buy 12 months** for available card plans. For a linked account, the browser highlights the selected term after ticket verification. The selection is a display hint only. The portal confirms the current offer and the server verifies the price and duration. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. After web checkout opens, the app checks access every 10 seconds while **My Account** is open in the foreground. It pauses in the background and checks immediately on return. Closing the drawer or confirming activation or scheduled coverage ends the faster checks. Normal two-minute foreground refreshes continue. When access updates, the app reloads visible payment history or fetches it next time you open Payments. Open **My Account** or pull down at the top of any account tab to check immediately.
-- Closing the drawer during a pending sign-in preserves the selected gateway while approval is pending. Cancel sign-in to stop that request. Closing during checkout or signing out cancels the pending connection. A new connection request is valid for up to ten minutes in memory. After a restart or a longer checkout, press **Connect** again. A purchase made through My Account alone never requests a tunnel.
+- For legacy web checkout without the hosted checkout capability, **Subscriptions → Buy** opens the plan picker. Eligible direct builds show **Buy 1 month**, **Buy 3 months** and **Buy 12 months** for available card plans. For a linked account, the browser highlights the selected term after ticket verification. The selection is a display hint only. The portal confirms the current offer and the server verifies the price and duration. Sign in to the same account, review checkout, then return to the app. A browser return alone cannot grant access. After web checkout opens, the app checks access every 10 seconds while **My Account** is open in the foreground. It pauses in the background and checks immediately on return. Closing the profile page or confirming activation or scheduled coverage ends the faster checks. Normal two-minute foreground refreshes continue. When access updates, the app reloads visible payment history or fetches it next time you open Payments. Open **My Account** or pull down at the top of any account tab to check immediately.
+- Closing the profile page during a pending sign-in preserves the selected gateway while approval is pending. Cancel sign-in to stop that request. Closing during checkout or signing out cancels the pending connection. A new connection request is valid for up to ten minutes in memory. After a restart or a longer checkout, press **Connect** again. A purchase made through My Account alone never requests a tunnel.
 - A card subscription can be scheduled after eligible historical trials or vouchers. A recurring free window never postpones the charge.
 - Manage or cancel with the original store or use **Manage card subscription** as a direct guest or **Manage FortisNet account** after linking. Check the access end date after cancellation. For failed renewals, update the payment method. The app displays account status while open. There are no new background marketing notifications.
 - If access has ended, a new lease requires renewed coverage. Inspect the tunnel status before browsing. A blocked tunnel can prevent payment pages from loading. Disconnecting can restore ordinary, unprotected routing depending on the OS kill-switch settings. You can also renew on another device.
@@ -312,7 +312,7 @@ Start with [account state](../lib/account.dart), [guest actions](../lib/guest_ac
 
 | Area | Source | Key rule |
 | --- | --- | --- |
-| Welcome and activation | [AccountGate](../lib/account.dart), [drawer](../lib/account_view.dart) | Keep the selected action only after an explicit Connect request |
+| Welcome and activation | [AccountGate](../lib/account.dart), [profile page](../lib/account_view.dart) | Keep the selected action only after an explicit Connect request |
 | Account status | [AccountPlan](../lib/account_plan.dart) | Use the server expiry for display. The gateway enforces the lease |
 | Mobile | [ServerAtlas](../lib/mobile_dashboard.dart), [Android](../lib/android_lab.dart), [iOS](../lib/ios_vpn.dart) | Refresh account access and verify the exit separately |
 | macOS | [DiscoveryDashboard](../lib/discovery_dashboard.dart) | Recheck location after profile changes and verify the observed exit |
@@ -346,7 +346,7 @@ a lapse or removal of the local device, the app marks the cached product
 as withdrawn in secure storage. A failed network request alone does not
 set this marker. Once coverage returns and the same device is still
 approved, the app requests a new device-bound proof. The old JWT stays
-withdrawn. The account drawer stays open to show the receipt. Starting
+withdrawn. The profile page stays open to show the receipt. Starting
 a tunnel still requires a connection request.
 
 ## Mobile store qualification
@@ -425,7 +425,7 @@ response. A temporary network error keeps the last known state marked stale.
 
 ## Optional device alerts
 
-With a configured account service, open **My Account → Settings → Enable subscription alerts**.
+With a configured account service, open **Cog → Settings → Enable subscription alerts**.
 The OS permission prompt appears only after this action. Push uses a generic
 message. Open the app to read the verified account history. Denial and token
 failures leave VPN access unchanged. Disabling alerts removes the server

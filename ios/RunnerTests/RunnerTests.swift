@@ -5,6 +5,28 @@ import Testing
 @testable import Runner
 
 struct RunnerTests {
+  @Test func nativeLogOnlySendsFieldPresence() {
+    let a = Data(#"{"device":"abc","proof":"def","private-key":"xyz"}"#.utf8)
+    let b = Data(#"{"device":42,"proof":{},"other":"hidden"}"#.utf8)
+    #expect(ExchangeLog.fieldMask(a) == 16387)
+    #expect(ExchangeLog.fieldMask(a) == ExchangeLog.fieldMask(b))
+    #expect(ExchangeLog.fieldMask(Data("secret".utf8)) == 0)
+    #expect(ExchangeLog.fieldMask(nil) == 0)
+  }
+
+  @Test func appReleaseHeaders() throws {
+    let bundle = Bundle.main
+    let version = try #require(bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+    let build = try #require(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+    #expect(!version.isEmpty && !build.isEmpty)
+    for path in ["api/enroll", "api/lease", "api/nodes/near/192.0.2.1", "v1/vpn/renew"] {
+      let host = path.hasPrefix("v1/") ? "account.fortisnet.io" : "vpn.fortisnet.io"
+      let request = DeviceExchange.apiRequest(try #require(URL(string: "https://\(host)/\(path)")))
+      #expect(request.value(forHTTPHeaderField: "X-Fortis-App") == version + "+" + build)
+      #expect(request.value(forHTTPHeaderField: "X-Fortis-Platform") == "ios")
+    }
+  }
+
   // Resolve by name just like Dart FFI. A direct call could force the linker
   // to keep a function which would otherwise be missing at runtime.
   @Test func deviceBindingIsCallable() throws {

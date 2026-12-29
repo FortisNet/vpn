@@ -14,3 +14,21 @@ abstract final class Palette {
   static const darkInk = Color(0xff082621);
   static const muted = Color(0xffe6bf88);
 }
+
+/// Use one leading margin so adjacent cards do not double the gap.
+abstract final class AppTheme {
+  // Keep Material's built-in grip and our compact footer grip identical.
+  static const gripSize = Size(32, 3);
+  static final gripColor = Palette.secondary.withValues(alpha: .6);
+  static final sheets = BottomSheetThemeData(
+    dragHandleColor: gripColor,
+    dragHandleSize: gripSize,
+  );
+
+  static const cards = CardThemeData(margin: EdgeInsets.only(top: 12));
+
+  static EdgeInsetsGeometry cardMargin(BuildContext context) =>
+      CardTheme.of(context).margin ?? cards.margin!;
+
+  static double cardGap(BuildContext context) => cardMargin(context).vertical;
+}

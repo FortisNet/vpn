@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'account_devices_test.dart' show DeviceApi;
 import 'device_first_test.dart' show DeviceAccount, LinkAccount;
 import 'direct_product.dart';
+import 'manual_setup.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +39,32 @@ void main() {
     messenger.setMockMethodCallHandler(android, null);
   });
 
-  testWidgets('signed-in footer opens the account drawer directly', (t) async {
+  testWidgets(
+    'iOS swipe-back returns from the profile without stacking duplicate pages',
+    (t) async {
+      await t.pumpWidget(
+        AccountGate(client: DeviceApi(), child: const Text('Home')),
+      );
+      await t.pumpAndSettle();
+      final home = t.element(find.text('Home'));
+      AccountGate.showAccount(home);
+      AccountGate.showAccount(home);
+      await t.pumpAndSettle();
+      final page = find.byKey(const ValueKey('profile-page'));
+      expect(page, findsOneWidget);
+      expect(find.byType(Drawer), findsNothing);
+      await t.dragFrom(
+        const Offset(1, 200),
+        Offset(t.getSize(page).width * .85, 0),
+      );
+      await t.pumpAndSettle();
+      expect(page, findsNothing);
+      expect(t.element(find.text('Home')), same(home));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('signed-in footer opens the profile page directly', (t) async {
     await t.pumpWidget(
       AccountGate(client: DeviceApi(), child: const AppStatsFooter(null)),
     );
@@ -63,7 +89,10 @@ void main() {
         await t.tap(find.text(proceed ? 'Sign in' : 'Not now'));
         await t.pumpAndSettle();
         expect(api.session, 'fixture');
-        expect(find.byType(Drawer), proceed ? findsOneWidget : findsNothing);
+        expect(
+          find.byKey(const ValueKey('profile-page')),
+          proceed ? findsOneWidget : findsNothing,
+        );
       }
       expect(find.text('Review account link'), findsOneWidget);
     },
@@ -90,11 +119,18 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.byType(NetworkGlobe), findsNothing);
-      expect(find.text('Device enrollment'), findsNothing);
-      await t.tap(find.byTooltip('Account and logs'));
+      expect(find.text('Manual device setup'), findsNothing);
+      await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Device enrollment'));
+      expect(find.text('Manual device setup'), findsNothing);
+      expect(find.text('Advanced'), findsNothing);
+      expect(
+        t.getCenter(find.text('Logs')).dy,
+        greaterThan(t.getCenter(find.text('Statistics')).dy),
+      );
+      await t.tapAt(const Offset(2, 2));
       await t.pumpAndSettle();
+      await openManualSetup(t);
       await t.enterText(find.byType(TextField), 'app invite');
       await t.ensureVisible(find.text('Enroll this device'));
       await t.tap(find.text('Enroll this device'));

@@ -1,5 +1,36 @@
 # Fortis VPN connection and recovery guide
 
+## App version on FortisNet HTTP requests
+
+The VPN app includes two release headers on requests to `account.fortisnet.io`
+and `vpn.fortisnet.io`. For example, version 0.1.1 built with build number 10 sends
+
+```http
+X-Fortis-App: 0.1.1+10
+X-Fortis-Platform: ios
+```
+
+The version identifies the release. The build distinguishes multiple uploads of
+the same version. Both are client-reported metadata. Treat them as hints for
+diagnostics and update notices. Never use them to authenticate a device.
+Allow missing values from older apps and `unknown` from unpackaged builds.
+
+- Flutter uses [prepareFortisRequest](../lib/Service/app_release.dart) before
+  sending account, directory, statistics, exit verification and gateway pin
+  requests. Flutter supplies the version and build from the package or release
+  overrides. The Settings menu and Logs use the same values.
+- Android uses the packaged Gradle variant in `ManagedDevice.open`, including
+  when the VPN service selects an underlying network during reconnection.
+- iOS and macOS use `DeviceExchange.apiRequest` with the current bundle's
+  Info.plist. The packet tunnel can send the same headers for lease requests,
+  renewals and nearby gateway checks while the app is closed.
+
+Keep these headers off third-party probes and the traffic that people send
+through the tunnel. Browser links and store purchases use their own clients.
+To verify request headers without contacting production, run
+`flutter test test/local_journey_test.dart`. Native coverage lives in
+`AppReleaseTest` on Android and `appReleaseHeaders` in RunnerTests on iOS.
+
 ## Stage 3.5 coordinated products
 
 The app has two different lists. The local profile stores one or two trusted addresses and their pinned certificates. The account reply lists the gateways that have already confirmed the credential. Keep the full trusted group for the lifetime of the credential, including when the reply names only one gateway.
@@ -155,7 +186,7 @@ Changing public IP can interrupt existing TCP sessions. Preserving the OS interf
 
 ## Diagnose a failed connection
 
-Start with the app's Logs drawer and the exact time of the symptom. Redact identifiers and addresses before sharing exports. Correlate the gateway, device and directory events by timestamp.
+Start with the app's Logs page and the exact time of the symptom. Redact identifiers and addresses before sharing exports. Correlate the gateway, device and directory events by timestamp.
 
 | Symptom | First distinction to check |
 | --- | --- |

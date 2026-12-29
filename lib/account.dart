@@ -1,3 +1,4 @@
+import 'about_us.dart';
 import 'registration_advert.dart';
 import 'connection_intent.dart';
 
@@ -6,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'guest_recovery.dart';
 import 'journey_strings.dart';
 import 'statistics_panel.dart';
+import 'section_tabs.dart';
 
 import 'package:local_auth/local_auth.dart';
 
@@ -22,8 +24,12 @@ import 'dart:math' show Random;
 
 import 'package:qr_flutter/qr_flutter.dart';
 
-import 'log_drawer.dart';
+import 'log_page.dart';
+import 'help_desk.dart';
 import 'diagnostics.dart';
+import 'Service/app_release.dart';
+import 'Service/app_updates.dart';
+import 'dashboard_notice.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -47,6 +53,8 @@ import 'payment_history.dart';
 import 'palette.dart';
 
 part 'account_view.dart';
+part 'account_intro.dart';
+part 'account_sign_in.dart';
 part 'guest_access.dart';
 part 'automatic_access.dart';
 part 'device_binding.dart';
@@ -70,12 +78,17 @@ class AccountFailure implements Exception {
 /// once the tunnel can carry it.
 class AccountWithheld implements Exception {}
 
+class _UpdateRequired implements Exception {
+  const _UpdateRequired(this.policy);
+  final Map<String, dynamic> policy;
+}
+
 class AccountClient {
   String? session;
 
   // Only reads the app repeats by itself. A purchase, a sign-in step or a
   // device change is never cut off: its answer could be lost.
-  static const _repeatable = {'vpn', 'vpn/offer'};
+  static const _repeatable = {'vpn', 'vpn/offer', 'vpn/app-update'};
   static final _reads = <HttpClient>{};
   static void cutReads() {
     for (final client in _reads.toList()) {
@@ -104,7 +117,7 @@ class AccountClient {
               : null,
         ),
       );
-      request.followRedirects = false;
+      request.prepareFortisRequest();
       if (session != null) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $session');
       }
@@ -113,10 +126,13 @@ class AccountClient {
         final bytes = utf8.encode(jsonEncode(body));
         trace.requestFields(body);
         trace.sent = bytes.length;
+        trace.sending(request);
         request.add(bytes);
+      } else {
+        trace.sending(request);
       }
       final result = await request.close().timeout(const Duration(seconds: 35));
-      trace.status = result.statusCode;
+      trace.responding(result);
       final text = await utf8.decoder
           .bind(
             result.map((chunk) {
@@ -126,6 +142,8 @@ class AccountClient {
           )
           .join()
           .timeout(const Duration(seconds: 10));
+      trace.responseRead();
+      if (result.statusCode != 200) trace.responseText(text);
       if (result.statusCode == 401) {
         if (session == null &&
             (path == 'vpn/device/begin' || path == 'vpn/device/finish')) {
@@ -166,6 +184,9 @@ class AccountClient {
         final payload = jsonDecode(text) as Map<String, dynamic>;
         trace.responseFields(payload);
         final code = payload['error'];
+        if (path == 'vpn/bind' && code == 'update_required') {
+          throw _UpdateRequired(payload);
+        }
         if ((path == 'vpn/play' || path == 'vpn/apple') &&
             (code == 'wrong_account' || code == 'bound_elsewhere')) {
           throw const WrongStoreOwner();
@@ -227,9 +248,9 @@ class AccountClient {
   }
 }
 
-enum _Protection { disconnected, unverified, verified }
+enum _Protection { disconnected, unverified, verified, unavailable }
 
-enum MobilePage { statistics, enrollment }
+enum MobilePage { statistics, myClient, enrollment, logs, helpDesk, settings }
 
 class AccountGate extends StatefulWidget {
   // The dashboard owns the live tunnel and directory. The cog only forwards
@@ -267,6 +288,15 @@ class AccountGate extends StatefulWidget {
   static void leaveDashboard(BuildContext context) {
     final gate = context.findAncestorStateOfType<_AccountGateState>();
     if (gate == null || gate.connection.submitted) return;
+    // A confirmed guest registration may finish while another page is open.
+    // Preserve the device, but explain why Connect needs another tap.
+    if (gate._registeringForConnect) {
+      gate._registrationInterrupted = true;
+    } else if (gate.preparing && gate.requested && gate.plan?.eligible == true) {
+      // Registration can already be complete while permission or pins
+      // are pending. The submitted guard above protects accepted binds.
+      gate.guestFeedback = _AccountGateState._resumeFreeHint;
+    }
     gate.resumeConnection = null;
     gate._afterRead = null;
     gate.finishTrialMeasurement(false);
@@ -334,8 +364,11 @@ class AccountGate extends StatefulWidget {
     BuildContext context,
     bool verified, {
     required bool disconnected,
+    bool unavailable = false,
   }) {
-    final status = disconnected
+    final status = unavailable
+        ? _Protection.unavailable
+        : disconnected
         ? _Protection.disconnected
         : verified
         ? _Protection.verified
@@ -349,7 +382,8 @@ class AccountGate extends StatefulWidget {
             ? status
             : _Protection.disconnected;
         if (status == _Protection.verified) gate.finishTrialMeasurement(true);
-        if (gate._held && status != _Protection.unverified) {
+        if (gate._held &&
+            (status == _Protection.verified || status == _Protection.disconnected)) {
           gate.syncForeground();
         }
       }
@@ -367,6 +401,7 @@ class AccountGate extends StatefulWidget {
     if (account == null) {
       return true;
     } // Standalone preview and native test harnesses.
+    if (account.updates?.blocked == true) return false;
     if (account.preparing ||
         account._afterRead != null ||
         (account.connection.submitted && account.requested)) {
@@ -488,11 +523,13 @@ class AccountGate extends StatefulWidget {
     ),
     this.openExternal,
     this.confirmOwner,
+    this.createUpdates,
     this.withheld = listingWithheld,
   });
 
   /// Whether requests the user did not make must wait for the tunnel.
   final Future<bool> Function() withheld;
+  final AppUpdates Function(FlutterSecureStorage)? createUpdates;
   final Future<bool> Function(String)? confirmOwner;
   final Future<bool> Function(Uri)? openExternal;
   final AccountClient? client;
@@ -504,6 +541,21 @@ class AccountGate extends StatefulWidget {
 }
 
 class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
+  AppUpdates? updates;
+  Timer? updateTimer;
+
+  void _policyChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _checkUpdates() {
+    updateTimer?.cancel();
+    if (!foreground || updates == null) return;
+    unawaited(updates!.refresh(withheld: () async =>
+        await widget.withheld() || !mounted || !foreground));
+    updateTimer = Timer(const Duration(minutes: 15), _checkUpdates);
+  }
+
   final protection = ValueNotifier(_Protection.disconnected);
   var nextProtection = _Protection.disconnected;
   late final api = widget.client ?? AccountClient();
@@ -626,7 +678,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void _loadVisiblePayments() {
     if (!_paymentsRequested ||
         busy ||
-        showingLogs ||
+        showingSupportPage ||
         accountTab != _AccountTab.payments ||
         api.session == null ||
         plan == null) {
@@ -705,7 +757,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   final navigator = GlobalKey<NavigatorState>();
-  final shell = GlobalKey<ScaffoldState>();
+  MaterialPageRoute<void>? _profileRoute;
+  bool get _profileOpen => _profileRoute?.isActive == true;
   bool prompting = false, hidden = false;
   bool preparing = false, needsRecovery = false, requestMissingProfile = false;
   void preparationState(bool working) {
@@ -749,14 +802,31 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   ValueChanged<MobilePage>? openMobile;
-  bool showingLogs = false;
-  void openLogs() {
+  bool _supportRouteOpen = false;
+  bool get showingSupportPage => _supportRouteOpen && !_profileOpen;
+  Future<void> openSupportPage(BuildContext context, MobilePage page) async {
+    if (_supportRouteOpen) return;
+    AccountGate.leaveDashboard(context);
     stopWatchingPayment();
-    setState(() => showingLogs = true);
-    shell.currentState?.openEndDrawer();
+    _supportRouteOpen = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          settings: RouteSettings(arguments: page),
+          builder: switch (page) {
+            MobilePage.settings => _AccountPages.settings,
+            MobilePage.helpDesk => (_) => HelpDeskPage(openExternal: external),
+            MobilePage.logs => (_) => const LogPage(),
+            _ => throw ArgumentError.value(page),
+          },
+        ),
+      );
+    } finally {
+      _supportRouteOpen = false;
+    }
   }
 
-  String? _queuedDrawerSession;
+  String? _queuedProfileSession;
   bool _readingAccess = false;
   VoidCallback? _afterRead;
   String? _waitingIP;
@@ -781,24 +851,29 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void openAccount({bool reload = true}) {
-    // Only unwind our own dashboard pages. Permission, confirmation and
-    // recovery dialogs own their results and must never be dismissed here.
-    navigator.currentState?.popUntil(
-      (r) => r.settings.arguments is! MobilePage,
-    );
+    // Leave the previous page on the stack so Back restores its state.
+    final nav = navigator.currentState;
+    if (nav == null) return;
     _afterRead = null;
     setState(() {
-      showingLogs = false;
       _paymentsRequested = false;
       payments = null;
       cursor = null;
       accountTab = _AccountTab.subscriptions;
     });
-    shell.currentState?.openEndDrawer();
+    if (!_profileOpen) {
+      final route = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/profile'),
+        builder: _AccountPages.profile,
+      );
+      _profileRoute = route;
+      unawaited(nav.push(route).then((_) => _profileClosed(route)));
+      pollApproval();
+    }
     // Checkout and profile repair run their own account operations.
     if (!reload || api.session == null) return;
     if (busy) {
-      _queuedDrawerSession = api.session;
+      _queuedProfileSession = api.session;
     } else {
       unawaited(run(refresh));
     }
@@ -894,8 +969,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
                   : _registrationInterrupted &&
                         !active &&
                         plan?.eligible == true
-                  ? 'Tap Connect to continue. No free time was used.'
-                  : null;
+                  ? _resumeFreeHint
+                  : guestFeedback;
             });
             dispatchInstalled();
           }
@@ -1009,6 +1084,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool _backgrounded = false;
   bool _registeringForConnect = false;
   bool _registrationInterrupted = false;
+  static const _resumeFreeHint =
+      'Tap Connect to continue. No free time was used.';
   bool manualKeyOnly = false;
   // The cooldown limits new free binds only. A provider check may
   // immediately grant paid access, even while the free clock is waiting.
@@ -1243,6 +1320,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   // Recheck the original tap after the OS permission sheet. A background
   // refresh or stale sign-in must never spend a new window.
   Future<void> startFreeWindow({FreeTerms? confirmed}) async {
+    if (updates?.blocked == true) {
+      resumeConnection = null;
+      return;
+    }
     final session = api.session;
     final intent = resumeConnection;
     final device = plan?.devices.where((d) => d.local).firstOrNull?.id;
@@ -1379,7 +1460,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         !active ||
         stale ||
         api.session == null ||
-        (!signedInNow && !preparing && !shell.currentState!.isEndDrawerOpen)) {
+        (!signedInNow && !preparing && !_profileOpen)) {
       return;
     }
     final resume = resumeConnection!;
@@ -1402,7 +1483,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     resumeConnection = null;
     closeAccount();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      // A closed drawer has no animation to schedule the next frame.
+      // A closed page has no animation to schedule the next frame.
       // Let profile-change listeners refresh the gateway list before resuming.
       WidgetsBinding.instance.scheduleFrame();
       await WidgetsBinding.instance.endOfFrame;
@@ -1416,6 +1497,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.createUpdates case final create?) {
+      updates = create(storage)..addListener(_policyChanged);
+      _checkUpdates();
+    }
     schedule();
     if (widget.client == null && (Platform.isIOS || Platform.isMacOS)) {
       unawaited(readReconnect());
@@ -1581,7 +1666,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           pairingAge = Stopwatch()..start();
           pair = {'code': code, 'secret': secret, 'qr': qr};
           consent = true;
-          message = 'Continue your sign-in in My Account. Choose Connect again to start the VPN.';
+          message = '';
           return;
         }
       }
@@ -1591,6 +1676,26 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     await storage.delete(key: pendingKey);
   }
 
+  Future<void>? _approvalRead;
+
+  // If a user acts during a background check, wait for its result. Do not
+  // run a queued action against a different code or a completed sign-in.
+  Future<void> _signInAction(Future<void> Function() action) async {
+    final current = pair;
+    if (current == null) return;
+    final read = _approvalRead;
+    if (read != null) {
+      await read;
+      if (!mounted ||
+          !foreground ||
+          !identical(pair, current) ||
+          !_profileOpen) {
+        return;
+      }
+    }
+    await run(action);
+  }
+
   void pollApproval({bool reset = false}) {
     pairingTimer?.cancel();
     if (reset) pairingAge = Stopwatch()..start();
@@ -1598,7 +1703,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         !foreground ||
         pair == null ||
         api.session != null ||
-        showingLogs ||
+        showingSupportPage ||
         pairingAge == null ||
         pairingRemaining <= Duration.zero) {
       return;
@@ -1608,12 +1713,19 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           pair == null ||
           !foreground ||
           api.session != null ||
-          showingLogs ||
+          showingSupportPage ||
           pairingRemaining <= Duration.zero ||
-          (!requested && shell.currentState?.isEndDrawerOpen != true)) {
+          (!requested && !_profileOpen)) {
         return;
       }
-      if (!busy) await run(redeem, automatic: true);
+      if (!busy) {
+        _approvalRead = run(redeem, automatic: true, approvalPoll: true);
+        try {
+          await _approvalRead;
+        } finally {
+          _approvalRead = null;
+        }
+      }
       if (mounted) pollApproval();
     });
   }
@@ -1622,8 +1734,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   void watchPayment() {
     if (!mounted ||
-        showingLogs ||
-        shell.currentState?.isEndDrawerOpen != true ||
+        showingSupportPage ||
+        !_profileOpen ||
         api.session == null) {
       return;
     }
@@ -1696,6 +1808,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     });
     if (advertDeadline?.isAfter(DateTime.now()) == false) clearAdvert();
     if (!foreground) _afterRead = null;
+    _checkUpdates();
     if (foreground) _finishPermissionWait();
     pollApproval();
     if (foreground) {
@@ -1709,6 +1822,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   @override
   void dispose() {
     _finishPermissionWait();
+    updateTimer?.cancel();
+    updates?.dispose();
     clearAdvert();
     protection.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -1723,13 +1838,22 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     Future<void> Function() action, {
     bool automatic = false,
     bool readingAccess = false,
+    bool approvalPoll = false,
   }) async {
     if (!mounted || busy) return;
     _readingAccess = readingAccess;
-    setState(() {
+    // Serialize background checks with user actions without rebuilding the
+    // whole profile twice every five seconds for an unchanged pending reply.
+    final previousPair = pair;
+    final previousMessage = message;
+    if (approvalPoll) {
       busy = true;
-      if (!automatic) message = '';
-    });
+    } else {
+      setState(() {
+        busy = true;
+        if (!automatic) message = '';
+      });
+    }
     final signedInBefore = api.session != null;
     try {
       await action();
@@ -1740,6 +1864,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       await continueRequest(
         signedInNow: !signedInBefore && api.session != null,
       );
+    } on _UpdateRequired catch (error) {
+      resumeConnection = null;
+      finishTrialMeasurement(false);
+      try {
+        updates?.accept(error.policy);
+      } on FormatException {
+        message = 'Secure update failed. Try later or update the app.';
+      }
     } on AccountWithheld {
       _held = true;
     } on AccountFailure catch (e) {
@@ -1782,14 +1914,21 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       _afterRead = null;
       _waitingIP = null;
       _readingAccess = false;
-      final queued = _queuedDrawerSession;
-      _queuedDrawerSession = null;
+      final queued = _queuedProfileSession;
+      _queuedProfileSession = null;
       if (mounted) {
-        setState(() => busy = false);
+        if (approvalPoll &&
+            identical(previousPair, pair) &&
+            previousMessage == message &&
+            api.session == null) {
+          busy = false;
+        } else {
+          setState(() => busy = false);
+        }
         dispatchInstalled();
-        if (afterRead != null && foreground && !showingLogs) {
+        if (afterRead != null && foreground && !showingSupportPage) {
           afterRead();
-        } else if (queued != null && queued == api.session && !showingLogs) {
+        } else if (queued != null && queued == api.session && !showingSupportPage) {
           unawaited(run(refresh, automatic: true));
         } else {
           _loadVisiblePayments();
@@ -1870,13 +2009,29 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> signIn() async {
+  bool _requestingCode = false;
+
+  Future<void> signIn() => _beginSignIn(qr: directProduct);
+  Future<void> requestQr() => _beginSignIn(qr: true);
+
+  Future<void> _beginSignIn({required bool qr}) async {
+    if (_requestingCode) return;
     consent = true;
-    if (directProduct) return requestQr();
-    pair = await api.request('pair', {'service': 'vpn'});
-    await rememberPairing();
-    pollApproval(reset: true);
-    if (mounted) setState(() {});
+    setState(() => _requestingCode = true);
+    try {
+      final next = qr
+          ? await _requestQrCode()
+          : await api.request('pair', {'service': 'vpn'});
+      if (next['code'] is! String || next['secret'] is! String) {
+        throw const AccountFailure('Invalid pairing request.');
+      }
+      if (!mounted) return;
+      pair = next;
+      await rememberPairing();
+      pollApproval(reset: true);
+    } finally {
+      if (mounted) setState(() => _requestingCode = false);
+    }
   }
 
   Future<void> resetIdentity() async {
@@ -2163,7 +2318,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
             children: [
               Text(
                 guest
-                    ? 'On a new installation, choose Pair with another device. Enter the displayed code or paste its QR link. Only share with devices you control.'
+                    ? 'On the new device, open My Account and choose Continue and sign in. Enter the displayed code or paste its QR link. Only share with devices you control.'
                     : 'Only pair a device you control. Enter its 12-character code, then verify the matching code and approve with your passkey in the browser.',
               ),
               TextField(
@@ -2207,7 +2362,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     await external(Uri.parse(delegationUrl(code)));
   }
 
-  Future<void> requestQr() async {
+  Future<Map<String, dynamic>> _requestQrCode() async {
     if (guest && plan!.sharedDevices.isNotEmpty) {
       throw const AccountFailure(
         'Remove shared access in Devices before linking. You can pair those devices again afterwards.',
@@ -2237,10 +2392,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         !RegExp(r'^[A-F0-9]{12}$').hasMatch(request['code'])) {
       throw const AccountFailure('Invalid pairing request.');
     }
-    pair = {...request, 'qr': true};
-    await rememberPairing();
-    pollApproval(reset: true);
-    if (mounted) setState(() {});
+    return {...request, 'qr': true};
   }
 
   Future<void> redeem() async {
@@ -2294,11 +2446,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       payload['linkSignature'] = signed!['proof'];
     }
     final response = await api.request('redeem', payload);
-    if (response['pending'] == true) {
-      message =
-          'Approve the code in your browser. We will continue automatically.';
-      return;
-    }
+    // Pending is the normal state of the sign-in screen. Do not insert
+    // a new banner above the code on every automatic check.
+    if (response['pending'] == true) return;
     if (response['service'] != 'vpn') {
       throw const AccountFailure('Unexpected service.');
     }
@@ -2369,7 +2519,17 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       throw const AccountFailure('This build needs the gateway CA.');
     }
     final selected = preferred;
-    final group = useProduct ? await api.pins(selected) : null;
+    final Object? group;
+    try {
+      group = useProduct ? await api.pins(selected) : null;
+    } on FormatException {
+      // Only catalogue rejection has this remedy. Transport failures still
+      // use normal network handling. Never bind using an unverified list.
+      throw const AccountFailure(
+        'Secure update failed. Try later or update the app.',
+        'gateway_update_rejected',
+      );
+    }
     final intent = resumeConnection;
     bool sameSession() => mounted && session != null && session == api.session;
     final result =
@@ -2378,6 +2538,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           prove: (nonce) =>
               native.invokeMapMethod<String, String>('accountProof', nonce),
           bind: (body) {
+            if (updates?.blocked == true && replacing == null && preparing) {
+              throw const AccountFailure('Update required to connect.');
+            }
             if (openMobile != null &&
                 preparing &&
                 useProduct &&
@@ -2520,16 +2683,31 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     padding: const EdgeInsets.only(top: 12),
     child: FilledButton(
       onPressed: busy ? null : () => run(action),
-      child: Text(drawerText(label)),
+      child: Text(accountText(label)),
     ),
   );
 
   void closeAccount() {
+    // Never dismiss a permission or recovery dialog above the account.
+    final route = _profileRoute;
+    if (route != null && route.isCurrent) route.navigator?.pop();
+  }
+
+  // Runs for the app bar, system Back, swipe-back and successful sign-in.
+  void _profileClosed(MaterialPageRoute<void> route) {
+    if (!mounted || !identical(_profileRoute, route)) return;
+    _profileRoute = null;
+    _paymentsRequested = false;
+    _queuedProfileSession = null;
     stopWatchingPayment();
     if (!connection.submitted && (pair == null || api.session != null)) {
       resumeConnection = null;
     }
-    shell.currentState?.closeEndDrawer();
+    if (requested) {
+      pollApproval();
+    } else {
+      pairingTimer?.cancel();
+    }
   }
 
   void cancelApproval() => setState(() => approval = null);
@@ -2750,7 +2928,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => accountApp();
+  Widget build(BuildContext context) =>
+      _AccountPages(account: this, child: accountApp());
 }
 
 class _Privacy extends InheritedWidget {

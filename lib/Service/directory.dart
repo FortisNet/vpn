@@ -1,4 +1,5 @@
 import '../diagnostics.dart';
+import 'app_release.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -390,15 +391,16 @@ Future<DirectorySnapshot> _readDirectory(
   try {
     Future<DirectorySnapshot> read() async {
       final request = await client.getUrl(Uri.https('vpn.fortisnet.io', path));
-      request.followRedirects = false;
+      request.prepareFortisRequest();
       if (!ipOnly) {
         request.headers.set('X-Fortis-Listing', '1');
         final tag = _validators.tag(path);
         if (tag != null) request.headers.set('If-None-Match', tag);
       }
       request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache, no-store');
+      trace.sending(request);
       final response = await request.close();
-      trace.status = response.statusCode;
+      trace.responding(response);
       if (!ipOnly && response.statusCode == 304) {
         return _validators.revalidate(
           path,
@@ -425,7 +427,9 @@ Future<DirectorySnapshot> _readDirectory(
         bytes.addAll(chunk);
         trace.received = bytes.length;
       }
+      trace.responseRead();
       final body = utf8.decode(bytes);
+      trace.responseText(body);
       final snapshot = DirectorySnapshot.parse(
         ipOnly
             ? jsonEncode({

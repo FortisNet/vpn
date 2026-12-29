@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'copyable_value.dart';
+import 'ip_details.dart';
 import 'journey_strings.dart';
 import 'palette.dart';
 
@@ -11,6 +12,7 @@ class ConnectionHeader extends StatelessWidget {
     required this.verified,
     required this.disconnected,
     required this.publicIp,
+    this.originIp,
     required this.hideIp,
     required this.expanded,
     required this.onToggle,
@@ -21,31 +23,41 @@ class ConnectionHeader extends StatelessWidget {
   final String? status;
   final String action;
   final bool verified, disconnected, hideIp, expanded;
-  final String? publicIp;
+  final String? publicIp, originIp;
   final VoidCallback onToggle;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final ip = SizedBox(
-      height: 40,
-      child: Row(
-        children: [
-          const Text('IP: ', style: TextStyle(fontSize: 15)),
-          if (hideIp)
-            const Text('••••••••')
-          else
-            Flexible(
-              child: CopyableValue(
-                publicIp,
-                label: 'public IP',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
+    final ip = IpDetailsButton(
+      visible: publicIp,
+      origin: originIp,
+      disconnected: disconnected,
+      verified: verified,
+      masked: hideIp,
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          children: [
+            Text(
+              '${JourneyStrings.of(context).localize('Visible IP')}: ',
+              style: const TextStyle(fontSize: 15),
+            ),
+            if (hideIp)
+              const Text('••••••••')
+            else
+              Flexible(
+                child: CopyableValue(
+                  publicIp,
+                  label: 'public IP',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
     final color = verified
