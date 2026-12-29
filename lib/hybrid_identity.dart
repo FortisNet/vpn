@@ -4,6 +4,9 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+
+import 'diagnostics.dart';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 typedef _NativeBind = Int32 Function(
@@ -25,7 +28,10 @@ const _vaultKey = 'fortis.vpn.hybrid.v1';
 const _identitySize = 718;
 const _proofSize = 576;
 Future<String> deviceBinding(FlutterSecureStorage vault, String device) async {
-  final stored = await vault.read(key: _vaultKey);
+  final stored = await diagnostics.registration(
+    RegistrationStep.read,
+    () => vault.read(key: _vaultKey),
+  );
   if (stored != null) {
     final saved = jsonDecode(stored);
     if (saved['device'] != device ||
@@ -38,8 +44,14 @@ Future<String> deviceBinding(FlutterSecureStorage vault, String device) async {
     // SQIsign signatures can be randomized. Preserve the exact approved bytes.
     return saved['proof'] as String;
   }
-  final record = await Isolate.run(() => _create(device));
-  await vault.write(key: _vaultKey, value: jsonEncode(record));
+  final record = await diagnostics.registration(
+    RegistrationStep.create,
+    () => Isolate.run(() => _create(device)),
+  );
+  await diagnostics.registration(
+    RegistrationStep.save,
+    () => vault.write(key: _vaultKey, value: jsonEncode(record)),
+  );
   return record['proof']!;
 }
 
@@ -54,6 +66,10 @@ Map<String, String> _create(String device) {
   final library = Platform.isAndroid
       ? DynamicLibrary.open('libfortisauth_device.so')
       : DynamicLibrary.process();
+  // Release stripping can leave the code linked but invisible to Dart.
+  if (!library.providesSymbol('fortis_device_bind_v1')) {
+    throw const MissingDeviceBinding();
+  }
   final bind = library.lookupFunction<_NativeBind, _Bind>(
     'fortis_device_bind_v1',
   );

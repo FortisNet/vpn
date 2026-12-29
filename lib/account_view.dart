@@ -71,7 +71,14 @@ enum _AccountTab {
   final String label;
 }
 
-enum _MenuDestination { account, refresh, logs, helpDesk }
+enum _MenuDestination {
+  account,
+  statistics,
+  enrollment,
+  refresh,
+  logs,
+  helpDesk,
+}
 
 const _helpEmail = 'support@fortisnet.io';
 const _buildName = String.fromEnvironment('FLUTTER_BUILD_NAME');
@@ -197,7 +204,46 @@ extension _View on _AccountGateState {
     ),
   );
 
+  // A guest has a device session, but has not signed in to a personal account.
+  bool? get personalAccount => api.session == null
+      ? false
+      : plan == null
+      ? null
+      : !guest;
+
+  Future<void> showAccountStatus(BuildContext context) async {
+    if (personalAccount != false) return openAccount();
+    final session = api.session;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Sign in to FortisNet?'),
+        content: Text(
+          guest
+              ? 'Sign in to link this VPN profile to your FortisNet account. You can review the link before confirming.'
+              : 'Use your FortisNet account to access an existing plan. You can also continue without signing in.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Sign in'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || session != api.session) return;
+    openAccount(reload: false);
+    if (pair == null && !busy && (session == null || guest)) {
+      await run(guest ? requestQr : signIn);
+    }
+  }
+
   Widget accountApp() => MaterialApp(
+    builder: (_, child) => ClientProfile(details: clientDetails, child: child!),
     navigatorKey: navigator,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: JourneyStrings.supported,
@@ -255,11 +301,39 @@ extension _View on _AccountGateState {
                         position: PopupMenuPosition.under,
                         onSelected: (destination) => switch (destination) {
                           _MenuDestination.account => openAccount(),
+                          _MenuDestination.statistics => openMobile?.call(
+                            MobilePage.statistics,
+                          ),
+                          _MenuDestination.enrollment => openMobile?.call(
+                            MobilePage.enrollment,
+                          ),
                           _MenuDestination.refresh => refreshDirectory?.call(),
                           _MenuDestination.logs => openLogs(),
                           _MenuDestination.helpDesk => _openHelpDesk(context),
                         },
                         itemBuilder: (_) => [
+                          if (openMobile != null) ...[
+                            const PopupMenuItem(
+                              value: _MenuDestination.statistics,
+                              child: Row(
+                                children: [
+                                  Icon(Icons.bar_chart),
+                                  SizedBox(width: 12),
+                                  Text('Statistics'),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: _MenuDestination.enrollment,
+                              child: Row(
+                                children: [
+                                  Icon(Icons.phonelink_setup),
+                                  SizedBox(width: 12),
+                                  Flexible(child: Text('Device enrollment')),
+                                ],
+                              ),
+                            ),
+                          ],
                           PopupMenuItem(
                             value: _MenuDestination.account,
                             child: Row(
@@ -317,6 +391,13 @@ extension _View on _AccountGateState {
                               ],
                             ),
                           ),
+                          if (const bool.fromEnvironment('FORTIS_TESTER'))
+                            const PopupMenuItem(
+                              enabled: false,
+                              child: Text(
+                                'Test build · Use a dedicated test device. This app can replace Fortis VPN.',
+                              ),
+                            ),
                           if (_buildName.isNotEmpty) ...[
                             const PopupMenuDivider(color: Palette.secondary),
                             PopupMenuItem(
@@ -368,14 +449,6 @@ extension _View on _AccountGateState {
                   ),
                 ],
               ),
-            if (const bool.fromEnvironment('FORTIS_TESTER'))
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                child: Text(
-                  'Test build · This shares the app ID with Fortis VPN and can replace it. Use a dedicated test device.',
-                  style: TextStyle(fontSize: 12),
-                ),
-              ),
             if (plan?.window != null && api.session != null)
               FreeTimer(
                 plan: plan!,
@@ -417,13 +490,11 @@ extension _View on _AccountGateState {
                   primary: primaryAction,
                   notice: refreshDirectory == null ? null : accountNotice,
                   activationVersion: activationVersion,
+                  personal: personalAccount,
                   signedOut: api.session == null,
                   period: api.session == null ? devicePeriod : null,
                   hidden: hidden,
-                  child: ClientProfile(
-                    details: clientDetails,
-                    child: widget.child,
-                  ),
+                  child: widget.child,
                 ),
               ),
             ),
@@ -1384,14 +1455,11 @@ extension _View on _AccountGateState {
       return [
         details('Advanced · Registration details', Icons.devices_outlined, [
           row('Platform', profile.platform),
-          row(
-            'Verification',
-            switch (profile.assurance) {
-              'local' => 'Local test · platform checks simulated',
-              'attested' => 'Verified by the platform service',
-              _ => 'Signed device key',
-            },
-          ),
+          row('Verification', switch (profile.assurance) {
+            'local' => 'Local test · platform checks simulated',
+            'attested' => 'Verified by the platform service',
+            _ => 'Signed device key',
+          }),
           row('Sign-in', 'Device key · no email or password'),
           if (identity != null)
             CopyableValue(

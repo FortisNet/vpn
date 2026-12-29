@@ -299,6 +299,15 @@ final class TunnelManager {
       let own = managers?.filter {
         ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.providerID
       } ?? []
+      #if os(iOS) && targetEnvironment(simulator)
+      // A simulator without nehelper cannot report tunnel state. Keep it
+      // unverified rather than treating the failed read as a disconnected VPN.
+      if call.method == "status", let cause = error as NSError?,
+         cause.domain == "NEConfigurationErrorDomain", cause.code == 11 {
+        finish("simulatorUnavailable")
+        return
+      }
+      #endif
       guard error == nil, own.count <= 1 else { finish("unknown"); return }
       let existing = own.first
       let status = existing?.connection.status ?? .invalid

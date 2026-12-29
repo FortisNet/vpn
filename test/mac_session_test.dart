@@ -287,7 +287,7 @@ void main() {
       expect(find.textContaining('Connect routes Mac internet'), findsNothing);
       for (final label in [
         'The Globe',
-        'The network statistics',
+        'The network',
         'My Client',
       ]) {
         expect(find.text(label), findsOneWidget);

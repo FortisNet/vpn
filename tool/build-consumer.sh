@@ -62,6 +62,7 @@ case "$target" in
   ios) artifact=build/ios/iphoneos/Runner.app;;
 esac
 test -e "$artifact"
+if test "$target" = ios; then sh tool/check-ios-binding.sh "$artifact"; fi
 mkdir -p "$source_root/$(dirname "$artifact")"
 if test -d "$artifact"; then
   rsync -a --delete "$artifact/" "$source_root/$artifact/"

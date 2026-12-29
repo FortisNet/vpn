@@ -43,12 +43,25 @@ def prepare(tools, original, scratch):
     return packages
 
 
+def targets_macos(args):
+    for index, arg in enumerate(args):
+        if arg in ("-d", "--device-id"):
+            return args[index + 1:index + 2] == ["macos"]
+        if arg.startswith(("-d=", "--device-id=")):
+            return arg.split("=", 1)[1] == "macos"
+    return False
+
+
 def main(args):
     root = sdk_root()
-    if sys.platform != "darwin" or args[:1] != ["run"] or any(
+    if sys.platform != "darwin" or args[:1] != ["run"] or not targets_macos(args) or any(
         mode in args for mode in ("--release", "--profile")
     ):
         os.execv(root / "bin/flutter", ["flutter", *args])
+    # VS Code's osx block identifies the host, even for mobile launches.
+    if "--machine" in args:
+        args = [args[0], "--dart-define=FORTIS_DIRECT_DISTRIBUTION=true",
+                "--dart-define=FORTIS_PAYMENTS=true", *args[1:]]
     tools = root / "packages/flutter_tools"
     dart = root / "bin/cache/dart-sdk/bin/dart"
     original = tools / ".dart_tool/package_config.json"

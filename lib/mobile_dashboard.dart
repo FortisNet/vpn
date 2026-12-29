@@ -20,21 +20,110 @@ part 'tablet_dashboard.dart';
 
 /// The directory is for browsing. Only a native signed profile sets the peer.
 class MobileDashboard extends StatefulWidget {
-  const MobileDashboard({super.key, required this.controls, this.tablet, this.footer});
+  const MobileDashboard({
+    super.key,
+    required this.controls,
+    this.enrollment = const [],
+    this.tablet,
+    this.footer,
+  });
   final Widget Function(RegisteredNode?, DateTime?, ({String? ip})?)? footer;
   final TabletVpn? tablet;
-  final List<Widget> controls;
+  final List<Widget> controls, enrollment;
 
   @override
   State<MobileDashboard> createState() => _MobileDashboardState();
 }
 
 class _MobileDashboardState extends State<MobileDashboard> {
+  final atlas = GlobalKey<_ServerAtlasState>();
+  VoidCallback? unbind;
+  // A pushed route is a sibling of the dashboard. Forward changes to the
+  // existing controls instead of creating a second native tunnel owner.
+  final updates = ValueNotifier<int>(0);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    unbind ??= AccountGate.bindMobile(context, openPage);
+  }
+
+  @override
+  void didUpdateWidget(MobileDashboard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) updates.value++;
+    });
+  }
+
+  void openPage(MobilePage page) {
+    if (!mounted) return;
+    final stats = page == MobilePage.statistics;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (route) => Scaffold(
+          appBar: AppBar(
+            title: Text(stats ? 'Statistics' : 'Device enrollment'),
+          ),
+          body: SafeArea(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([updates, directory]),
+              builder: (_, _) {
+                if (!mounted) return const SizedBox.shrink();
+                if (!stats) {
+                  return ListView(
+                    padding: const EdgeInsets.all(18),
+                    children: [
+                      const Text(
+                        'Manual setup with an invitation or a signed profile. Free access does not require manual enrollment.',
+                      ),
+                      const SizedBox(height: 16),
+                      ...widget.enrollment,
+                    ],
+                  );
+                }
+                final nodes = directory.value.$1;
+                final connected = widget.tablet?.connected(nodes);
+                final points = nodes
+                    .map(directoryMarker)
+                    .whereType<VpnNode>()
+                    .toList();
+                return StatisticsPanel(
+                  gateway: connected?.ip,
+                  globe: NetworkGlobe(
+                    nodes: points,
+                    selected: points
+                        .where((p) => p.id == connected?.id)
+                        .firstOrNull,
+                    onSelect: (point) {
+                      if (!route.mounted ||
+                          !mounted ||
+                          ModalRoute.of(route)?.isCurrent != true) {
+                        return;
+                      }
+                      atlas.currentState?.selectPoint(point);
+                      Navigator.pop(route);
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   final checking = ValueNotifier<({String? ip})?>(null);
-  final directory = ValueNotifier<(List<RegisteredNode>, DateTime?)>((const [], null));
+  final directory = ValueNotifier<(List<RegisteredNode>, DateTime?)>((
+    const [],
+    null,
+  ));
 
   @override
   void dispose() {
+    unbind?.call();
+    updates.dispose();
     checking.dispose();
     directory.dispose();
     super.dispose();
@@ -57,40 +146,62 @@ class _MobileDashboardState extends State<MobileDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    final mobileMenu = AccountGate.present(context);
     final tablet = widget.tablet;
     final footer = widget.footer;
     final page = Scaffold(
-      bottomNavigationBar: footer == null ? null : ValueListenableBuilder(
-        valueListenable: directory,
-        builder: (_, snapshot, _) => ValueListenableBuilder(
-          valueListenable: checking,
-          builder: (_, attempt, _) => footer(
-            snapshot.$1.where((n) => n.ip == tablet?.gateway).firstOrNull,
-            snapshot.$2,
-            attempt,
-          ),
-        ),
-      ),
+      bottomNavigationBar: footer == null
+          ? null
+          : ValueListenableBuilder(
+              valueListenable: directory,
+              builder: (_, snapshot, _) => ValueListenableBuilder(
+                valueListenable: checking,
+                builder: (_, attempt, _) => footer(
+                  snapshot.$1.where((n) => n.ip == tablet?.gateway).firstOrNull,
+                  snapshot.$2,
+                  attempt,
+                ),
+              ),
+            ),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, box) {
             final wide = box.maxWidth >= 720;
             final panel = Column(
               mainAxisSize: MainAxisSize.min,
-              children: widget.controls,
+              children: [
+                ...widget.controls,
+                if (!mobileMenu && widget.enrollment.isNotEmpty)
+                  ExpansionTile(
+                    title: const Text('Device enrollment'),
+                    children: widget.enrollment,
+                  ),
+              ],
             );
-            if (wide &&
+            if (!mobileMenu &&
+                wide &&
                 tablet != null &&
                 MediaQuery.sizeOf(context).shortestSide > 600) {
-              return ServerAtlas(tablet: tablet, devicePanel: panel, directory: directory, checking: checking);
+              return ServerAtlas(
+                tablet: tablet,
+                devicePanel: panel,
+                directory: directory,
+                checking: checking,
+              );
             }
-            final map = ServerAtlas(phone: tablet, directory: directory, checking: checking);
+            final map = ServerAtlas(
+              key: atlas,
+              separateStatistics: mobileMenu,
+              phone: tablet,
+              directory: directory,
+              checking: checking,
+            );
             return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1000),
-                  child: wide
+                  child: wide && !mobileMenu
                       ? Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -125,6 +236,7 @@ class ServerAtlas extends StatefulWidget {
     this.withheld = listingWithheld,
     this.tablet,
     this.devicePanel,
+    this.separateStatistics = false,
     this.phone,
     this.directory,
     this.checking,
@@ -133,6 +245,7 @@ class ServerAtlas extends StatefulWidget {
   final ValueNotifier<(List<RegisteredNode>, DateTime?)>? directory;
   final TabletVpn? tablet;
   final Widget? devicePanel;
+  final bool separateStatistics;
   final TabletVpn? phone;
   final Future<DirectorySnapshot> Function() fetch;
 
@@ -246,14 +359,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     // A foreground refresh often starts just before a return switch. Join
     // that check instead of dropping the tap or trusting a cached address.
     var request = loading ? epoch : epoch + 1;
-    final otherCountry = loading && _loadingCountry != null && _loadingCountry != country;
+    final otherCountry =
+        loading && _loadingCountry != null && _loadingCountry != country;
     _waitingForList = true;
     if (switching) setState(() => checkingSwitch = exact!.id);
     final checking = widget.checking;
     checking?.value = (ip: exact?.ip);
     try {
       await refresh(background: true, country: country);
-      if (otherCountry && mounted && foreground && epoch == request && eligible()) {
+      if (otherCountry &&
+          mounted &&
+          foreground &&
+          epoch == request &&
+          eligible()) {
         request++;
         await refresh(background: true, country: country);
       }
@@ -410,15 +528,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       clientIp = result.clientIp;
       warmup.observe(result, () {
         if (mounted && foreground && request == epoch) {
-          unawaited(refresh(background: true, country: country, automatic: true));
+          unawaited(
+            refresh(background: true, country: country, automatic: true),
+          );
         }
       });
       received = true;
       profileMissing = result.profileUnavailable;
-      servers = result.forAccess(
-        free: AccountGate.requiresFreeCapacity(context),
-        reconnect: AccountGate.hasDirectAccess(context),
-      ).nodes;
+      servers = result
+          .forAccess(
+            free: AccountGate.requiresFreeCapacity(context),
+            reconnect: AccountGate.hasDirectAccess(context),
+          )
+          .nodes;
       widget.directory?.value = (servers, DateTime.now());
       expanded.retainAll(servers.map((s) => s.country));
       statsRefresh.schedule(servers, expanded, (country) {
@@ -427,7 +549,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             vpn?.active != true &&
             vpn?.busy != true &&
             !loading) {
-          unawaited(refresh(background: true, country: country, automatic: true));
+          unawaited(
+            refresh(background: true, country: country, automatic: true),
+          );
         }
       });
       if (explicitChoice case final requested?) {
@@ -497,11 +621,38 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     });
   }
 
+  Widget searchButton() => IconButton(
+    tooltip: searching ? 'Close search' : 'Search servers',
+    icon: Icon(searching ? Icons.close : Icons.search, color: Palette.accent),
+    onPressed: () => setState(() {
+      searching = !searching;
+      query = '';
+    }),
+  );
+
+  void selectPoint(VpnNode point) {
+    final node = servers.where((server) => server.id == point.id).firstOrNull;
+    if (node == null) return;
+    unawaited(refresh(background: true, country: point.country));
+    setState(() {
+      searching = false;
+      query = '';
+      expanded.add(point.country);
+      if (AccountGate.present(context) && widget.phone?.active == false) {
+        explicitChoice = node;
+      } else {
+        _city.reveal(point.id);
+      }
+    });
+  }
+
   // Avoid inventing coordinates for locations the directory does not geocode.
   @override
   Widget build(BuildContext context) {
     final primary = AccountGate.primaryAction(context);
-    final points = servers.map(directoryMarker).whereType<VpnNode>().toList();
+    final points = widget.separateStatistics
+        ? const <VpnNode>[]
+        : servers.map(directoryMarker).whereType<VpnNode>().toList();
     final connected = vpn?.connected(servers);
     if (widget.tablet case final vpn?) {
       final best =
@@ -522,8 +673,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 free,
               ),
         connectCountry: connectCountry,
-        canCheck:
-            checkingSwitch == null && (loading || fresh || recheck),
+        canCheck: checkingSwitch == null && (loading || fresh || recheck),
         checkingSwitch: checkingSwitch,
         connectNode: (s) => connectCountry(s.country, s),
         connected: connected,
@@ -603,57 +753,39 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               child: Text(strings.localize('Use automatic selection')),
             ),
         ],
-        Row(
-          children: [
-            if (!consumer)
-              Image.asset('assets/fortis_mark.png', width: 28, height: 28),
-            const SizedBox(width: 10),
-            if (consumer)
-              const Spacer()
-            else
-              const Expanded(
-                child: Text(
-                  'FortisNet VPN',
-                  style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+        if (!widget.separateStatistics) ...[
+          Row(
+            children: [
+              if (!consumer)
+                Image.asset('assets/fortis_mark.png', width: 28, height: 28),
+              const SizedBox(width: 10),
+              if (consumer)
+                const Spacer()
+              else
+                const Expanded(
+                  child: Text(
+                    'FortisNet VPN',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+                  ),
                 ),
+              searchButton(),
+            ],
+          ),
+          SizedBox(
+            height: (MediaQuery.sizeOf(context).height * .30).clamp(180, 320),
+            child: StatisticsPanel(
+              gateway: connected?.ip,
+              globe: NetworkGlobe(
+                nodes: points,
+                selected: focus,
+                onSelect: selectPoint,
               ),
-            IconButton(
-              tooltip: searching ? 'Close search' : 'Search servers',
-              icon: Icon(
-                searching ? Icons.close : Icons.search,
-                color: Palette.accent,
-              ),
-              onPressed: () => setState(() {
-                searching = !searching;
-                query = '';
-              }),
-            ),
-          ],
-        ),
-        SizedBox(
-          height: (MediaQuery.sizeOf(context).height * .30).clamp(180, 320),
-          child: StatisticsPanel(
-            gateway: connected?.ip,
-            globe: NetworkGlobe(
-              nodes: points,
-              selected: focus,
-              onSelect: (p) {
-                unawaited(refresh(background: true, country: p.country));
-                setState(() {
-                  searching = false;
-                  query = '';
-                  expanded.add(p.country);
-                  if (consumer && phone?.active == false) {
-                    explicitChoice = servers.where((s) => s.id == p.id).firstOrNull;
-                  }
-                  if (!consumer || phone == null) _city.reveal(p.id);
-                });
-              },
             ),
           ),
-        ),
+        ],
         Row(
           children: [
+            if (widget.separateStatistics) searchButton(),
             const Expanded(
               child: Text(
                 'Servers',
@@ -721,7 +853,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(9),
                     side: BorderSide(
-                      color: s.id == connected?.id ? Palette.accent : Palette.line,
+                      color: s.id == connected?.id
+                          ? Palette.accent
+                          : Palette.line,
                     ),
                   ),
                   child: ListTile(

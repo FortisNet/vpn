@@ -109,6 +109,7 @@ class AccountClient {
       if (body != null) {
         request.headers.contentType = ContentType.json;
         final bytes = utf8.encode(jsonEncode(body));
+        trace.requestFields(body);
         trace.sent = bytes.length;
         request.add(bytes);
       }
@@ -154,7 +155,9 @@ class AccountClient {
             'Update required. This service does not support this action yet.',
           );
         }
-        final code = (jsonDecode(text) as Map)['error'];
+        final payload = jsonDecode(text) as Map<String, dynamic>;
+        trace.responseFields(payload);
+        final code = payload['error'];
         if ((path == 'vpn/play' || path == 'vpn/apple') &&
             (code == 'wrong_account' || code == 'bound_elsewhere')) {
           throw const WrongStoreOwner();
@@ -194,12 +197,14 @@ class AccountClient {
           'purchase_in_progress' => 'Check the store where you started the purchase. Retry after five minutes if you did not pay.',
           'recovery_denied' => 'Check both codes and use a device without another purchase. Approval may have expired.',
           'manage_subscription' => 'You already have a subscription or checkout in progress. Refresh My Account.',
-          'offer_unavailable' || 'price_changed' => 'This offer has changed. Refresh My Account.',
+          'offer_unavailable' ||
+          'price_changed' => 'This offer has changed. Refresh My Account.',
           'subscription_required' => 'An active VPN plan is required.',
           _ => 'Request declined. Check your account and try again.',
         }, code is String ? code : null);
       }
       final decoded = jsonDecode(text) as Map<String, dynamic>;
+      trace.responseFields(decoded);
       trace.success();
       return decoded;
     } catch (error) {
@@ -215,7 +220,30 @@ class AccountClient {
 
 enum _Protection { disconnected, unverified, verified }
 
+enum MobilePage { statistics, enrollment }
+
 class AccountGate extends StatefulWidget {
+  // The dashboard owns the live tunnel and directory. The cog only forwards
+  // a navigation intent while that dashboard is mounted.
+  static VoidCallback? bindMobile(
+    BuildContext context,
+    ValueChanged<MobilePage> open,
+  ) {
+    final gate = context.findAncestorStateOfType<_AccountGateState>();
+    if (gate == null) return null;
+    gate.openMobile = open;
+    return () {
+      if (gate.openMobile == open) gate.openMobile = null;
+    };
+  }
+
+  static bool? personalAccount(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.personal;
+
+  static void accountStatus(BuildContext context) => context
+      .findAncestorStateOfType<_AccountGateState>()
+      ?.showAccountStatus(context);
+
   static VoidCallback? bindDirectory(
     BuildContext context,
     VoidCallback refresh,
@@ -660,6 +688,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     _loadVisiblePayments();
   }
 
+  ValueChanged<MobilePage>? openMobile;
   bool showingLogs = false;
   void openLogs() {
     stopWatchingPayment();
@@ -978,29 +1007,35 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   Future<void> startDevice() async {
     consent = true;
     var invited = false;
-    final session = await registerInstallation(
-      onAdvertAvailable: () => invited = true,
-      platform: Platform.operatingSystem,
-      request: (path, body) => api.request(path, body),
-      sign: (value) =>
-          native.invokeMapMethod<String, String>('accountProof', value),
-      bind: (device) => deviceBinding(storage, device),
-      attest: (challenge) async {
-        try {
-          final evidence = await integrity
-              .invokeMethod<String>('evidence', challenge)
-              .timeout(const Duration(seconds: 30));
-          if (evidence != null && evidence.isNotEmpty) return evidence;
-        } catch (_) {
-          /* The signed account route remains available. */
-        }
-        throw const AccountFailure(
-          'Device verification unavailable. Sign in with a FortisNet account to check access.',
-        );
-      },
+    final session = await diagnostics.registration(
+      RegistrationStep.register,
+      () => registerInstallation(
+        onAdvertAvailable: () => invited = true,
+        platform: Platform.operatingSystem,
+        request: (path, body) => api.request(path, body),
+        sign: (value) =>
+            native.invokeMapMethod<String, String>('accountProof', value),
+        bind: (device) => deviceBinding(storage, device),
+        attest: (challenge) async {
+          try {
+            final evidence = await integrity
+                .invokeMethod<String>('evidence', challenge)
+                .timeout(const Duration(seconds: 30));
+            if (evidence != null && evidence.isNotEmpty) return evidence;
+          } catch (_) {
+            /* The signed account route remains available. */
+          }
+          throw const AccountFailure(
+            'Device verification unavailable. Sign in with a FortisNet account to check access.',
+          );
+        },
+      ),
     );
     await storage.delete(key: pendingKey);
-    await storage.write(key: _key, value: session);
+    await diagnostics.registration(
+      RegistrationStep.session,
+      () => storage.write(key: _key, value: session),
+    );
     await storage.delete(key: _productMarker);
     api.session = session;
     if (invited && mounted) unawaited(fetchAdvert(session));
@@ -1469,10 +1504,16 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         clearAccount();
         await storage.delete(key: _key);
       }
-    } catch (_) {
+    } catch (error) {
       if (!automatic) {
+        finishTrialMeasurement(false);
         if (pair == null) resumeConnection = null;
-        message = 'Could not complete this step. Check connectivity and retry.';
+        message = switch (error) {
+          MissingDeviceBinding() => 'This build is missing device registration support. Update the app and try again.',
+          PlatformException(code: 'key') =>
+            'Could not use the device key. Unlock your device and retry.',
+          _ => 'Could not complete this step. Check connectivity and retry.',
+        };
       }
     } finally {
       final afterRead = _afterRead;
@@ -2432,6 +2473,7 @@ class _Privacy extends InheritedWidget {
     required this.primary,
     required this.activationVersion,
     required this.hidden,
+    required this.personal,
     required this.signedOut,
     required this.period,
     required super.child,
@@ -2440,6 +2482,7 @@ class _Privacy extends InheritedWidget {
   final ({String? ip})? preparation;
   final int activationVersion;
   final String? period;
+  final bool? personal;
   final bool signedOut;
   final bool hidden;
   @override
@@ -2450,5 +2493,6 @@ class _Privacy extends InheritedWidget {
       notice != oldWidget.notice ||
       activationVersion != oldWidget.activationVersion ||
       hidden != oldWidget.hidden ||
+      personal != oldWidget.personal ||
       signedOut != oldWidget.signedOut;
 }

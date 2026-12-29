@@ -83,3 +83,36 @@ A previously ready tunnel keeps its routes through every failure. Only a stop re
 - Run `flutter test test/ios_vpn_test.dart` and RunnerTests on the iPhone simulator. Tests cover packaging, slot and suite ordering, retries, stale reads, address families and route settings. [LifecycleTests](RunnerTests/LifecycleTests.swift) replay network drops, handovers, sleep, stops, kills and resumed outages against a model of the extension on a virtual clock. Run them with `sh tool/test-ios-isolated.sh`.
 - On signed phones verify permission cancellation, both suites, exact exit address and gateway counters, DNS behavior, blocked IPv6 on IPv4-only profiles, IPv6 forwarding on dual profiles, Wi-Fi and cellular transitions, screen lock, planned renewal, suspension, retry exhaustion and cleanup. A change in the phone's public IP can require a new gateway allowlist entry. Verify independently from another app.
 - Before submission, review [App Review Guideline 5.4](https://developer.apple.com/app-store/review/guidelines/#vpn-apps), organization enrollment, privacy commitments, data practices and relevant licensing. The operator test UI is not a commercial onboarding flow.
+
+### Guest registration in a TestFlight build
+
+Dart finds `fortis_device_bind_v1` by name when creating a fresh device identity.
+The linker can include this function and the archive step can still remove
+its public name. Runner uses `STRIP_STYLE = non-global` to keep runtime lookup
+working. A saved binding skips creation, so a returning tester may never see
+a broken package. Test a new identity on a dedicated device and an upgrade
+with an existing identity. Leave customer keychain data intact.
+
+Run both checks before uploading. The simulator test calls the native
+function with a temporary key. CI separately checks an unsigned device
+archive because a debug simulator never exercises distribution stripping.
+
+```sh
+sh tool/check-ios-binding.sh build/ios/archive/Runner.xcarchive
+sh tool/check-ios-binding.sh path/to/exported.ipa
+```
+
+In Settings → Logs, select a finished entry to see its request and response.
+For a new phone expect accountProof, read/create/save device binding,
+POST /v1/vpn/device/begin, accountProof, POST /v1/vpn/device/finish and
+Save guest session. A successful HTTP exchange can still be followed by a
+registration failure if the reply fails validation. If creation fails before
+begin, there is no registration HTTP response. Check the archive first if
+the event says “native binding unavailable”.
+
+The log records field names, byte counts, HTTP status, duration and selected
+outcomes. For example, “challenge present, policy signed” means that the
+server returned a challenge string. It does not expose the challenge or
+confirm that its format passed validation. Unknown error text, raw JSON,
+proofs, device identities, sessions and authorization headers stay out of
+the display and export.

@@ -30,7 +30,7 @@ class CountrySummary {
     this.points,
   );
   final int nodes, checks, attempts;
-  final DateTime first;
+  final DateTime? first;
   final List<num?> means;
   final num? busy, latency, loss;
   final List<List<num?>?> points;
@@ -78,10 +78,12 @@ class NetworkStatistics {
     final sampled = integer(data['sampledAt'], 0, 253402300799);
     final start = integer(data['start'], 0, sampled);
     final width = integer(data['width'], 900, 253402300799);
-    final count = 1 + (sampled - start) ~/ width;
+    // sampledAt is the collector clock. Public bins end earlier for privacy.
+    // A 12h report may span 24 bins plus the publication delay. Limit the
+    // chart itself to 24 and still reject any point outside the chart.
+    final count = (1 + (sampled - start) ~/ width).clamp(1, 24);
     final groups = data['groups'];
-    if (count > 24 ||
-        width % 900 != 0 ||
+    if (width % 900 != 0 ||
         groups is! Map ||
         groups.length > 257 ||
         !groups.containsKey('world')) {
@@ -103,12 +105,12 @@ class NetworkStatistics {
         if (bins[index] != null) throw const FormatException();
         bins[index] = [for (final v in point.skip(1)) metric(v)];
       }
-      final attempts = integer(g['attempts'], 1, 1 << 52);
+      final attempts = integer(g['attempts'], 0, 1 << 52);
       result[code] = CountrySummary(
         integer(g['nodes'], 1, 256),
         integer(g['checks'], 0, attempts),
         attempts,
-        stamp(integer(g['first'], start, sampled)),
+        g['first'] == null ? null : stamp(integer(g['first'], start, sampled)),
         [metric(g['availability']), metric(g['cpu']), metric(g['utilization'])],
         metric(g['busy']),
         metric(g['latency'], 3600000),

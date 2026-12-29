@@ -288,6 +288,7 @@ class AndroidTunnelView {
 }
 
 enum IosTunnelState {
+  simulatorUnavailable,
   connected,
   recovering,
   connecting,
@@ -536,6 +537,8 @@ class IosStatus {
     IosTunnelState.invalidCredentials => 'Verification failed',
     IosTunnelState.revoked =>
       'Protection turned off in iOS Settings · Reconnect',
+    IosTunnelState.simulatorUnavailable =>
+      'VPN status is unavailable in this simulator. Use an iPhone to test the tunnel.',
     IosTunnelState.unknown => 'Unable to read the iOS VPN status.',
   };
 }

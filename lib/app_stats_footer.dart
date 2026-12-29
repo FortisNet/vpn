@@ -65,18 +65,51 @@ class AppStatsFooter extends StatelessWidget {
           ),
           child: SafeArea(
             top: false,
-            child: SizedBox(
-              height: 30,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: active == null
-                    ? const _IdleStats()
-                    : _Readings(active.appCpu, active.appMemory),
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 30,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: active == null
+                          ? const _IdleStats()
+                          : _Readings(active.appCpu, active.appMemory),
+                    ),
+                  ),
+                ),
+                if (AccountGate.present(context)) const _AccountStatusButton(),
+              ],
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _AccountStatusButton extends StatelessWidget {
+  const _AccountStatusButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final signed = AccountGate.personalAccount(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * .45,
+      ),
+      child: TextButton.icon(
+        onPressed: () => AccountGate.accountStatus(context),
+        icon: Icon(
+          signed == true ? Icons.account_circle : Icons.person_outline,
+          size: 16,
+        ),
+        label: Text(switch (signed) {
+          true => 'Signed in',
+          false => 'Not signed in',
+          null => 'Account',
+        }, style: const TextStyle(fontSize: 12)),
+      ),
     );
   }
 }

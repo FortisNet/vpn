@@ -96,6 +96,17 @@ void main() {
     },
   );
 
+  testWidgets('simulator IPC failure does not imply a tunnel state', (tester) async {
+    messenger.setMockMethodCallHandler(channel, (_) async => 'simulatorUnavailable');
+    await tester.pumpWidget(const IosVpnApp());
+    await tester.tap(find.text('Check iOS VPN status'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('unavailable in this simulator'), findsOneWidget);
+    expect(find.text('Connect'), findsNothing);
+    expect(find.text('Disconnected'), findsNothing);
+    expect(find.textContaining('Protected'), findsNothing);
+  });
+
   testWidgets(
     'iOS channel errors do not imply a disconnected or active tunnel',
     (tester) async {
