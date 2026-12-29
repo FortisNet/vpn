@@ -424,6 +424,11 @@ class AccountGate extends StatefulWidget {
       account.preferred = preferred;
       account.resumeConnection = resume;
     }
+    if (account.canCheckPayment) {
+      account.openAccount(reload: false);
+      account.run(account.checkPayment);
+      return false;
+    }
     if (account.api.session != null &&
         account.requested &&
         (account.stale ||
@@ -432,12 +437,6 @@ class AccountGate extends StatefulWidget {
                 (account.plan?.local == true ||
                     account.plan?.actions == true)))) {
       account.prepareConnection(missing: profileMissing);
-    } else if (account.api.session != null &&
-        !account.active &&
-        account.plan?.pendingCheckout == true &&
-        account.plan?.supports('checkoutActions') == true) {
-      account.openAccount(reload: false);
-      account.run(account.checkPayment);
     } else {
       account.prompt(freeStart: freeStart);
     }
@@ -857,13 +856,22 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           preparing = true;
           guestFeedback = null;
         });
+        _registeringForConnect = true;
+        _registrationInterrupted = false;
         try {
           await run(startDevice);
         } finally {
+          _registeringForConnect = false;
           if (mounted) {
             setState(() {
               preparing = false;
-              guestFeedback = message.isEmpty || active ? null : message;
+              guestFeedback = message.isNotEmpty && !active
+                  ? message
+                  : _registrationInterrupted &&
+                        !active &&
+                        plan?.eligible == true
+                  ? 'Tap Connect to continue. No free time was used.'
+                  : null;
             });
             dispatchInstalled();
           }
@@ -974,8 +982,21 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   set resumeConnection(VoidCallback? action) => connection.replace(action);
 
   bool linkRequired = false;
+  bool _backgrounded = false;
+  bool _registeringForConnect = false;
+  bool _registrationInterrupted = false;
   bool manualKeyOnly = false;
+  // The cooldown limits new free binds only. A provider check may
+  // immediately grant paid access, even while the free clock is waiting.
+  bool get canCheckPayment =>
+      api.session != null &&
+      !active &&
+      !stale &&
+      plan?.pendingCheckout == true &&
+      plan?.supports('checkoutActions') == true;
+
   bool get waitingForWindow =>
+      !canCheckPayment &&
       openMobile != null &&
       api.session != null &&
       !stale &&
@@ -1174,6 +1195,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     needsReissue = false;
     pair = null;
     await loadPlan();
+    final interrupted = _registeringForConnect && _registrationInterrupted;
+    _registeringForConnect = false;
+    if (interrupted && !connection.submitted) {
+      // Registration may finish safely, but an old tap must not open a
+      // permission sheet or spend a window after a trip to another app.
+      resumeConnection = null;
+      finishTrialMeasurement(false);
+      return;
+    }
     if (requested &&
         guest &&
         !active &&
@@ -1594,7 +1624,24 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     timer?.cancel();
-    setState(() => foreground = state == AppLifecycleState.resumed);
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _backgrounded = true;
+      if (_registeringForConnect) _registrationInterrupted = true;
+    }
+    setState(() {
+      foreground = state == AppLifecycleState.resumed;
+      if (foreground && _backgrounded) {
+        _backgrounded = false;
+        // There is no anonymous ownership lookup. Let the next explicit
+        // Connect prove ownership again without starting a session on resume.
+        if (linkRequired && api.session == null && pair == null && !busy) {
+          linkRequired = false;
+          guestFeedback = null;
+          message = '';
+        }
+      }
+    });
     if (advertDeadline?.isAfter(DateTime.now()) == false) clearAdvert();
     if (!foreground) _afterRead = null;
     if (foreground) _finishPermissionWait();

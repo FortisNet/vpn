@@ -11,7 +11,7 @@ extension _AutomaticAccess on _AccountGateState {
     if (api.session == null || cachedProduct) return null;
     if (stale) return 'Retry connection';
     if (data == null || active) return null;
-    if (data.pendingCheckout && data.supports('checkoutActions')) {
+    if (canCheckPayment) {
       return 'Check payment';
     }
     if (data.paymentIssue || data.pendingCheckout) return 'Check access';

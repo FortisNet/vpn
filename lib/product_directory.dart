@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'diagnostics.dart';
+import 'gateway_trust.dart';
 
 // The web catalogue can select endpoints, never the trust anchor.
 bool _ipv4(String value) {
@@ -21,6 +22,10 @@ Map<String, dynamic> localProfile(
   String pinnedCa,
   String? preferred,
 ) {
+  if (record is VerifiedGroup && pinnedCa.isNotEmpty) {
+    pinnedCa = record.ca;
+    record = {'version': 1, 'servers': record.servers};
+  }
   if (product['profile'] != 'local-v1' ||
       pinnedCa.isEmpty ||
       record is! Map ||
@@ -96,8 +101,9 @@ Future<Object?> gatewayGroup(String? preferred) async {
 
   try {
     final value = await fetch().timeout(const Duration(seconds: 8));
+    final trusted = await VerifiedGroup.accept(value);
     trace.success();
-    return value;
+    return trusted;
   } catch (error) {
     trace.failure(error);
     rethrow;

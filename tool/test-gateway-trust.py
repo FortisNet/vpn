@@ -1,6 +1,7 @@
 """Offline tests. Generate a disposable authority and never use the live issuer."""
 import base64
 import hashlib
+import json
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -42,6 +43,16 @@ class GatewayTrust(unittest.TestCase):
     def read(self, name):
         return self.group
 
+    def test_signed_release_catalogue(self):
+        source = Path(__file__).parents[1] / 'test/fixtures/london-trust.json'
+        data = json.loads(source.read_text())
+        ca = base64.b64decode(data['ca'])
+        trust.verify_catalogue(data, ca, data['revision'])
+        with self.assertRaises(ValueError):
+            trust.verify_catalogue(data, ca, data['until'])
+        with self.assertRaises(subprocess.CalledProcessError):
+            trust.verify_catalogue(dict(data, servers={}), ca, data['revision'])
+
     def test_valid(self):
         trust.check(self.ca, self.pin, self.read)
 
@@ -49,7 +60,7 @@ class GatewayTrust(unittest.TestCase):
         ipa = self.root / 'fixture.ipa'
         der = self.run_ssl('x509', '-in', 'ca.pem', '-outform', 'DER')
         with zipfile.ZipFile(ipa, 'w') as bundle:
-            bundle.writestr('Payload/Runner.app/Frameworks/App.framework/App', base64.b64encode(der))
+            bundle.writestr('Payload/Runner.app/Frameworks/App.framework/App', trust.APPROVER.encode() + base64.b64encode(der))
         trust.check(self.ca, self.pin, self.read, ipa=ipa)
         self.issue_ca(365)
         with self.assertRaisesRegex(ValueError, 'missing from exported'):

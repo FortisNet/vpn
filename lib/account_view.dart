@@ -456,7 +456,7 @@ extension _View on _AccountGateState {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Dismiss welcome',
+                    tooltip: drawerText('Dismiss welcome'),
                     onPressed: () => run(() async {
                       welcomeDismissed = true;
                       await _AccountGateState.storage.write(
@@ -714,7 +714,7 @@ extension _View on _AccountGateState {
                       ListTile(
                         title: Text(recoveryWarning!),
                         trailing: IconButton(
-                          tooltip: 'Dismiss security alert',
+                          tooltip: drawerText('Dismiss security alert'),
                           icon: const Icon(Icons.close),
                           onPressed: dismissRecoveryWarning,
                         ),
@@ -1075,7 +1075,7 @@ extension _View on _AccountGateState {
             data: delegationUrl(pair!['code']),
             size: 192,
             backgroundColor: Colors.white,
-            semanticsLabel: 'Scan to approve this device',
+            semanticsLabel: drawerText('Scan to approve this device'),
           ),
         ),
         Text(
@@ -1432,7 +1432,9 @@ extension _View on _AccountGateState {
     if (data.storeCoverage && data.access['renewal'] == 'ending')
       Text(drawerText('Automatic renewal is off.')),
     if (data.access['graceUntil'] case final String until)
-      Text('Grace period ends ${date(context, DateTime.parse(until))}.'),
+      Text(
+        '${drawerText('Grace period ends')} ${date(context, DateTime.parse(until))}.',
+      ),
     if (active) ...[
       const SizedBox(height: 12),
       if (!guest && data.free && data.billingLabel == null)
@@ -1635,9 +1637,11 @@ extension _View on _AccountGateState {
         TextButton(
           onPressed: busy ? null : () => run(guestBackup),
           child: Text(
-            profile.recoveryReady
-                ? 'Replace recovery code'
-                : 'Create recovery code',
+            drawerText(
+              profile.recoveryReady
+                  ? 'Replace recovery code'
+                  : 'Create recovery code',
+            ),
           ),
         ),
         TextButton(
@@ -1698,9 +1702,11 @@ extension _View on _AccountGateState {
                   ),
                 ),
           child: Text(
-            provider == 'apple'
-                ? 'Manage Apple subscription'
-                : 'Manage Google Play subscription',
+            drawerText(
+              provider == 'apple'
+                  ? 'Manage Apple subscription'
+                  : 'Manage Google Play subscription',
+            ),
           ),
         ),
   ];
@@ -1711,9 +1717,11 @@ extension _View on _AccountGateState {
             ? null
             : () => run(() => external(Uri.https(_host, '/'))),
         child: Text(
-          data.paymentIssue && direct
-              ? 'Update payment method'
-              : 'Manage FortisNet account',
+          drawerText(
+            data.paymentIssue && direct
+                ? 'Update payment method'
+                : 'Manage FortisNet account',
+          ),
         ),
       ),
     button('Approve account recovery', showRecoveryApproval),
@@ -1752,9 +1760,11 @@ extension _View on _AccountGateState {
       LinearProgressIndicator(value: data.limit > 0 ? count / data.limit : 0),
       const SizedBox(height: 8),
       Text(
-        directProduct && _AccountGateState.adaptiveSession
-            ? 'A reservation can last up to an hour after disconnect.'
-            : 'A reservation can last 15 minutes after disconnect.',
+        drawerText(
+          directProduct && _AccountGateState.adaptiveSession
+              ? 'A reservation can last up to an hour after disconnect.'
+              : 'A reservation can last 15 minutes after disconnect.',
+        ),
         style: const TextStyle(color: Palette.secondary),
       ),
     ];
@@ -1851,7 +1861,7 @@ extension _View on _AccountGateState {
           if (actions ||
               (reserved && active && (london || plan?.portalOnly == false)))
             PopupMenuButton<String>(
-              tooltip: 'Manage ${d.name}',
+              tooltip: '${drawerText('Manage')} ${d.name}',
               enabled: !busy && !stale,
               onSelected: (value) => changeDevice(context, d, value),
               itemBuilder: (_) => [
@@ -1880,8 +1890,8 @@ extension _View on _AccountGateState {
       const SizedBox(height: 6),
       Text(
         reserved
-            ? 'Reserved until ${date(context, d.until!)}'
-            : 'No reservation',
+            ? '${drawerText('Reserved until')} ${date(context, d.until!)}'
+            : drawerText('No reservation'),
         style: const TextStyle(color: Palette.secondary),
       ),
       if (approval?.id == d.id) ...[
@@ -1905,6 +1915,7 @@ Future<String?> confirmDevice(
   AccountDevice device,
   String action,
 ) {
+  final translate = JourneyStrings.of(context).localize;
   var name = device.name;
   final rename = action == 'rename';
   final release = action == 'release';
@@ -1913,22 +1924,26 @@ Future<String?> confirmDevice(
     builder: (dialog) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
         title: Text(
-          rename
-              ? 'Rename device'
-              : release
-              ? 'Release connection?'
-              : 'Revoke this key?',
+          translate(
+            rename
+                ? 'Rename device'
+                : release
+                ? 'Release connection?'
+                : 'Revoke this key?',
+          ),
         ),
         content: rename
             ? TextFormField(
                 initialValue: name,
                 maxLength: 48,
                 autofocus: true,
-                decoration: const InputDecoration(labelText: 'Device name'),
+                decoration: InputDecoration(
+                  labelText: translate('Device name'),
+                ),
                 onChanged: (value) => update(() => name = value.trim()),
               )
             : Text(
-                '${device.name} · ${device.id.substring(0, 8)}\n\n${release ? 'Free this reservation and unlink the device. It will need activation again. Existing access may last until the gateway updates.' : 'After browser approval and final confirmation, this key can never be used again.'}',
+                '${device.name} · ${device.id.substring(0, 8)}\n\n${translate(release ? 'Free this reservation and unlink the device. It will need activation again. Existing access may last until the gateway updates.' : 'After browser approval and final confirmation, this key can never be used again.')}',
               ),
         actions: [
           TextButton(
@@ -1940,11 +1955,13 @@ Future<String?> confirmDevice(
                 ? null
                 : () => Navigator.pop(dialog, name),
             child: Text(
-              rename
-                  ? 'Save'
-                  : release
-                  ? 'Release'
-                  : 'Open browser',
+              translate(
+                rename
+                    ? 'Save'
+                    : release
+                    ? 'Release'
+                    : 'Open browser',
+              ),
             ),
           ),
         ],

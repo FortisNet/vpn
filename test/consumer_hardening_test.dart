@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fortis_vpn/ios_vpn.dart';
+import 'package:fortis_vpn/journey_strings.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -167,6 +168,18 @@ void main() {
       expect(find.text('Enrollment controls'), findsOneWidget);
     });
   }
+  test('Polish device, reservation and registration actions', () {
+    const text = JourneyStrings(Locale('pl'));
+    expect(text.localize('No reservation'), 'Brak rezerwacji');
+    expect(text.localize('Reserved until'), 'Rezerwacja do');
+    expect(text.localize('Create recovery code'), 'Utwórz kod odzyskiwania');
+    expect(text.localize('Rename device'), 'Zmień nazwę urządzenia');
+    expect(text.localize('Check payment'), 'Sprawdź płatność');
+    expect(
+      text.localize('Tap Connect to continue. No free time was used.'),
+      contains('Połącz'),
+    );
+  });
   testWidgets('Polish mobile navigation', (t) async {
     t.platformDispatcher.localesTestValue = const [Locale('pl')];
     addTearDown(t.platformDispatcher.clearLocalesTestValue);
@@ -352,5 +365,14 @@ void main() {
       await AccountGate.canForget(t.element(find.byType(MobileDashboard))),
       isFalse,
     );
+    api.linked = false;
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(api.registrations, 3);
+    expect(find.text('Sign in'), findsNothing);
+    await t.tap(find.byType(FilledButton).first);
+    await t.pumpAndSettle();
+    expect(api.registrations, 4);
   }, skip: !directProduct);
 }

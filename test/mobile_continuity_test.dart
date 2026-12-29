@@ -56,6 +56,40 @@ class DelayedBind extends AccountClient {
   }
 }
 
+class Registering extends WindowApi {
+  final finish = Completer<void>();
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    if (path == 'vpn/offer') {
+      return {
+        'deviceFirst': true,
+        'devicePlatforms': [Platform.operatingSystem],
+        'free': {'firstMinutes': 60},
+      };
+    }
+    if (path == 'vpn/device/begin') {
+      return {'challenge': 'A' * 43, 'attestation': 'local'};
+    }
+    if (path == 'vpn/device/finish') {
+      events.add(path);
+      await finish.future;
+      return {'service': 'vpn', 'session': 'G' * 43};
+    }
+    final data = await super.request(path, body);
+    if (path == 'vpn') {
+      data['deviceAccount'] = {
+        'platform': 'ios',
+        'assurance': 'local',
+        'registeredAt': '2026-01-01T00:00:00Z',
+      };
+    }
+    return data;
+  }
+}
+
 class CoolingDown extends Access {
   @override
   Future<Map<String, dynamic>> request(
@@ -177,11 +211,17 @@ void main() {
     const Size(844, 390),
     const Size(820, 1180),
     const Size(1180, 820),
+    const Size(960, 610),
+    const Size(841, 673),
+    const Size(1024, 768),
   ]) {
-    for (final scale in [1.0, 1.3, 1.5, 2.0, 3.0]) {
+    for (final scale in [1.0, 1.12, 1.24, 1.3, 1.4, 1.5, 2.0, 3.0]) {
       testWidgets('Disconnect remains actionable at $size, $scale', (t) async {
         t.view.devicePixelRatio = 1;
         t.view.physicalSize = size;
+        if (size.shortestSide > 600) {
+          t.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+        }
         t.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(t.view.reset);
         addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
@@ -219,6 +259,35 @@ void main() {
     }
   }
 
+  testWidgets('pending checkout remains actionable during a cooldown', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'fortis.vpn.session.v1': 'fixture',
+      ...savedBinding(base64Encode(identity)),
+    });
+    final api = CoolingDown()..state = 'pending';
+    await t.pumpWidget(
+      AccountGate(
+        client: api,
+        child: MobileDashboard(
+          controls: const [],
+          fetch: () async => directory,
+          tablet: TabletVpn(
+            active: false,
+            busy: false,
+            connect: (_) => fail('waiting'),
+            disconnect: () {},
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Check payment'));
+    await t.pumpAndSettle();
+    expect(api.checks, 1);
+    expect(api.binds, 0);
+  });
   testWidgets('cooldown has a disabled button and no subscription drawer', (
     t,
   ) async {
@@ -251,6 +320,53 @@ void main() {
     expect(find.byType(Drawer), findsNothing);
     expect(api.binds, 0);
   });
+  testWidgets('background registration saves identity but needs a new tap', (
+    t,
+  ) async {
+    final device = base64Encode(identity);
+    FlutterSecureStorage.setMockInitialValues(savedBinding(device));
+    final api = Registering();
+    final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
+    final messenger = t.binding.defaultBinaryMessenger;
+    var permissions = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'accountProof') {
+        return {'device': device, 'proof': 'fixture'};
+      }
+      if (call.method == 'prepareVpn') permissions++;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(
+      AccountGate(
+        client: api,
+        withheld: () async => false,
+        child: MobileDashboard(
+          controls: const [],
+          fetch: () async => directory,
+          tablet: TabletVpn(
+            active: false,
+            busy: false,
+            connect: (_) => fail('unexpected start'),
+            disconnect: () {},
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byType(FilledButton).first);
+    await t.pumpAndSettle();
+    expect(api.events, contains('vpn/device/finish'));
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    api.finish.complete();
+    await t.pumpAndSettle();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Tap Connect to continue'), findsOneWidget);
+    expect(api.session, 'G' * 43);
+    expect(permissions, 0);
+    expect(api.binds, 0);
+  }, skip: !directProduct);
   testWidgets('offline cold start retries the directory without connecting', (
     t,
   ) async {

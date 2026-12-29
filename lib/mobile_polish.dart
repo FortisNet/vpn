@@ -1,6 +1,32 @@
 // Polish copy for navigation, guest access, enrollment and statistics.
 // Never translate server data, pairing codes or user-defined device names.
 const mobilePolish = <String, String>{
+  'Tap Connect to continue. No free time was used.':
+      'Aby kontynuować, stuknij Połącz. Nie wykorzystano bezpłatnego czasu.',
+  'No reservation': 'Brak rezerwacji',
+  'Reserved until': 'Rezerwacja do',
+  'A reservation can last up to an hour after disconnect.':
+      'Rezerwacja może trwać do godziny po rozłączeniu.',
+  'A reservation can last 15 minutes after disconnect.':
+      'Rezerwacja może trwać 15 minut po rozłączeniu.',
+  'Dismiss welcome': 'Zamknij powitanie',
+  'Dismiss security alert': 'Zamknij alert bezpieczeństwa',
+  'Scan to approve this device': 'Zeskanuj, aby zatwierdzić to urządzenie',
+  'Grace period ends': 'Koniec okresu karencji',
+  'Manage Apple subscription': 'Zarządzaj subskrypcją Apple',
+  'Manage Google Play subscription': 'Zarządzaj subskrypcją Google Play',
+  'Manage FortisNet account': 'Zarządzaj kontem FortisNet',
+  'Update payment method': 'Zmień metodę płatności',
+  'Manage': 'Zarządzaj',
+  'Rename device': 'Zmień nazwę urządzenia',
+  'Device name': 'Nazwa urządzenia',
+  'Release connection?': 'Zwolnić połączenie?',
+  'Revoke this key?': 'Unieważnić ten klucz?',
+  'Save': 'Zapisz',
+  'Release': 'Zwolnij',
+  'Open browser': 'Otwórz przeglądarkę',
+  'Free this reservation and unlink the device. It will need activation again. Existing access may last until the gateway updates.': 'Zwolnij rezerwację i odłącz urządzenie. Konieczna będzie ponowna aktywacja. Dostęp może pozostać aktywny do czasu aktualizacji bramy.',
+  'After browser approval and final confirmation, this key can never be used again.': 'Po zatwierdzeniu w przeglądarce i ostatecznym potwierdzeniu tego klucza nie będzie można ponownie użyć.',
   'Not signed in': 'Niezalogowany',
   'Signed in': 'Zalogowano',
   'Account': 'Konto',

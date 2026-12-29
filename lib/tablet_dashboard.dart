@@ -343,6 +343,61 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
                     children: [
+                      const Divider(),
+                      if (!AccountGate.present(context) ||
+                          widget.vpn.message != 'Disconnected')
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.shield_outlined,
+                              color: Palette.muted,
+                              size: 19,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  strings.localize(
+                                    widget.vpn.message ??
+                                        'VPN status unchecked',
+                                  ),
+                                  maxLines: 4,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Public IP   ${widget.clientIp == null
+                                  ? '—'
+                                  : revealIp
+                                  ? widget.clientIp
+                                  : '••• ••• ••• •••'}',
+                              style: muted,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: revealIp
+                                ? 'Hide public IP'
+                                : 'Show public IP',
+                            onPressed: widget.clientIp == null
+                                ? null
+                                : () => setState(() => revealIp = !revealIp),
+                            icon: Icon(
+                              revealIp
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 18,
+                            ),
+                          ),
+                        ],
+                      ),
                       if (AccountGate.present(context) &&
                           !widget.vpn.active &&
                           query.isEmpty) ...[
@@ -399,64 +454,13 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     ],
                   ),
                 ),
-                const Divider(),
-                if (!AccountGate.present(context) ||
-                    widget.vpn.message != 'Disconnected')
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.shield_outlined,
-                        color: Palette.muted,
-                        size: 19,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            strings.localize(
-                              widget.vpn.message ?? 'VPN status unchecked',
-                            ),
-                            maxLines: 4,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Public IP   ${widget.clientIp == null
-                            ? '—'
-                            : revealIp
-                            ? widget.clientIp
-                            : '••• ••• ••• •••'}',
-                        style: muted,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: revealIp ? 'Hide public IP' : 'Show public IP',
-                      onPressed: widget.clientIp == null
-                          ? null
-                          : () => setState(() => revealIp = !revealIp),
-                      icon: Icon(
-                        revealIp
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        size: 18,
-                      ),
-                    ),
-                  ],
-                ),
-                if (widget.vpn.active)
-                  FilledButton(
-                    onPressed: widget.vpn.busy ? null : widget.vpn.disconnect,
-                    child: Text(strings.disconnect),
-                  ),
               ],
+              // Keep the stop control outside both scrollable tabs.
+              if (widget.vpn.active)
+                FilledButton(
+                  onPressed: widget.vpn.busy ? null : widget.vpn.disconnect,
+                  child: Text(strings.disconnect),
+                ),
             ],
           ),
         ),

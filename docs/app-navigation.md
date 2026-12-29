@@ -475,3 +475,10 @@ The dashboard may show one optional FortisNet card after successful registration
 For example, a new iOS installation may receive a welcome message. If the app restores the same key later, it can receive only campaigns that include restores. The server chooses the audience. The app sends its locale language, region and numeric Flutter build only when invited. A missing build excludes campaigns that require a specific version. An image is part of the response, so displaying it never requires another server.
 
 Follow `registerInstallation` in `lib/device_registration.dart`, then `startDevice` and `fetchAdvert` in `lib/account.dart`. Rendering lives in `lib/registration_advert.dart` and `lib/account_view.dart`. The optional request uses its own client so a failed advert cannot sign the user out. Run `flutter test test/device_first_test.dart test/registration_advert_test.dart` to check the invitation and card behavior.
+
+## Stage 3.17 acceptance examples
+
+- On a tablet in landscape, the server and status list can scroll. Disconnect stays outside that list and the device tab. Exercise both tabs with safe areas and text sizes up to 3×.
+- With two hours left on a free cooldown, a pending card purchase still shows Check payment. One tap checks the provider once. A confirmed purchase can continue the original connection. An unpaid waiting account cannot start a new free window.
+- A device previously linked elsewhere can be unlinked while the app is in the background. Returning makes Connect available to try again. Ownership is verified on the next tap. No registration happens simply because the app resumed.
+- Pause during guest registration and the profile can still finish saving. A fresh tap is required before opening VPN permission or starting a free period. Pause after the bind was submitted and the app finishes the same connection once on return.

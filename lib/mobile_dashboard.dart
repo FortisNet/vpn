@@ -203,6 +203,8 @@ class _MobileDashboardState extends State<MobileDashboard> {
             );
             if (wide &&
                 tablet != null &&
+                // Use actual space after safe areas, account banners and footer.
+                box.maxHeight >= 520 &&
                 MediaQuery.sizeOf(context).shortestSide > 600 &&
                 MediaQuery.textScalerOf(context).scale(14) <= 19.6) {
               return ServerAtlas(

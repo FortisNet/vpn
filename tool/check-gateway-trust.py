@@ -1,6 +1,6 @@
 """Validate the approved trust anchor and the exact pins used on new binds.
 
-The catalogue can supply leaves only. Never use it to bootstrap a new root.
+Check the catalogue signature separately from the expected release CA fingerprint.
 Production reads the public directory. Tests inject an offline reader.
 """
 import argparse
@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -34,11 +35,37 @@ def openssl(*args, data=None):
                           check=True).stdout
 
 
+APPROVER = 'ye3AX3tPQ8LL4XZYB0USg1kb5m6ZUgkjJr4WEInipqw='
+
+
+def verify_catalogue(group, der, now):
+    # Verify the same canonical bytes the phone accepts. The signature
+    # covers the CA, exact peer set, expiry and monotonic revision.
+    version, until = group.get('revision'), group.get('until')
+    if (group.get('ca') != base64.b64encode(der).decode()
+            or type(version) is not int or type(until) is not int
+            or not 1798512629 <= version <= now + 300
+            or not now + 30*86400 < until <= version + 121*86400
+            or not isinstance(group.get('signature'), str)):
+        raise ValueError('invalid signed gateway metadata')
+    servers = group['servers']
+    body = '\n'.join(['fortisnet.io/gateway/v1', str(version), str(until), group['ca'],
+                     *[f'{ip}={servers[ip]}' for ip in sorted(servers)]])
+    with tempfile.TemporaryDirectory() as tmp:
+        key, message, signature = [Path(tmp)/n for n in ('key', 'message', 'signature')]
+        key.write_text('-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA'+APPROVER+'\n-----END PUBLIC KEY-----\n')
+        message.write_bytes(body.encode())
+        signature.write_bytes(base64.b64decode(group['signature'], validate=True))
+        openssl('pkeyutl','-verify','-rawin','-pubin','-inkey',key,'-in',message,'-sigfile',signature)
+
+
 def verify_export(ipa, der):
     # Verify the actual Flutter payload after Xcode export, independent of
     # which build wrapper supplied the Dart defines.
     with zipfile.ZipFile(ipa) as bundle:
         payload = bundle.read("Payload/Runner.app/Frameworks/App.framework/App")
+    if APPROVER.encode() not in payload and APPROVER.encode('utf-16le') not in payload:
+        raise ValueError("approval key missing from exported iOS app")
     expected = base64.b64encode(der)
     if expected not in payload and expected.decode().encode('utf-16le') not in payload:
         raise ValueError("approved CA missing from exported iOS app")
@@ -68,6 +95,8 @@ def check(ca, fingerprint, read=read_record, release=True, ipa=None):
     servers = group.get("servers")
     if group.get("version") != 1 or not isinstance(servers, dict) or not 1 <= len(servers) <= 2:
         raise ValueError("invalid default pin group")
+    if read is read_record:
+        verify_catalogue(group, der, int(time.time()))
     if len(set(servers.values())) != len(servers):
         raise ValueError("duplicate gateway certificate")
     with tempfile.TemporaryDirectory() as folder:
