@@ -556,6 +556,7 @@ void main() {
   group('iOS status', () {
     test('every native string maps to exactly one state', () {
       const native = {
+        'simulatorUnavailable': IosTunnelState.simulatorUnavailable,
         'connected': IosTunnelState.connected,
         'recovering': IosTunnelState.recovering,
         'connecting': IosTunnelState.connecting,

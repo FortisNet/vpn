@@ -65,52 +65,52 @@ class _StatisticsPanelState extends State<StatisticsPanel> {
           LayoutBuilder(
             builder: (context, box) {
               final compact = box.maxWidth < 350;
-              return Row(
+              // Equal columns and a shared height keep wrapped labels centered.
+              return Table(
+                defaultVerticalAlignment:
+                    TableCellVerticalAlignment.intrinsicHeight,
                 children: [
-                  for (var i = 0; i < _tabs.length; i++)
-                    Expanded(
-                      flex: compact
-                          ? 1
-                          : i == 0
-                          ? 6
-                          : 10,
-                      child: Semantics(
-                        selected: i == active,
-                        button: true,
-                        child: InkWell(
-                          onTap: () => setState(() => index = i),
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 3,
-                              vertical: 6,
-                            ),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  width: 2,
-                                  color: active == i
-                                      ? Palette.accent
-                                      : Palette.line,
+                  TableRow(
+                    children: [
+                      for (var i = 0; i < _tabs.length; i++)
+                        Semantics(
+                          selected: i == active,
+                          button: true,
+                          child: InkWell(
+                            onTap: () => setState(() => index = i),
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 6,
+                              ),
+                              alignment: Alignment.center,
+                              foregroundDecoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    width: 2,
+                                    color: active == i
+                                        ? Palette.accent
+                                        : Palette.line,
+                                  ),
                                 ),
                               ),
-                            ),
-                            child: Text(
-                              _tabs[i],
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: compact ? 11 : 13,
-                                fontWeight: FontWeight.w600,
-                                color: active == i
-                                    ? Palette.accent
-                                    : Palette.secondary,
+                              child: Text(
+                                _tabs[i],
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: compact ? 11 : 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: active == i
+                                      ? Palette.accent
+                                      : Palette.secondary,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                    ],
+                  ),
                 ],
               );
             },
@@ -389,10 +389,8 @@ class _NetworkViewState extends State<_NetworkView> {
             const SizedBox(height: 12),
             _NetworkChart(stats, group, metric),
             const SizedBox(height: 8),
-            Text(
-              'First sample in range · ${_stamp(group.first)}',
-              style: _muted,
-            ),
+            if (group.first case final first?)
+              Text('First sample in range · ${_stamp(first)}', style: _muted),
             Text(
               'Updated ${_stamp(stats.sampledAt)} · Every 15 minutes',
               style: _muted,

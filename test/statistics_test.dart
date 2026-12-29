@@ -25,14 +25,13 @@ String report({int checks = 2, String period = '1d'}) => jsonEncode({
   'groups': {
     for (final code in ['world', 'GB', 'PL'])
       code: {
-        'first': 1799999100,
         'attempts': 3,
         'checks': checks,
         'availability': 50,
         'nodes': 1,
         'cpu': code == 'GB' ? 30 : 20,
         'points': [
-          [1, 50, 20, 25],
+          [1, 50, 20, null],
         ],
       },
   },
@@ -82,6 +81,55 @@ void main() {
     store.dispose();
     await dir.delete(recursive: true);
   });
+
+  testWidgets(
+    'statistics tabs share size and center at normal and large text',
+    (t) async {
+      for (final width in [320.0, 390.0, 750.0]) {
+        for (final scale in [1.0, 2.0]) {
+          await t.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: MediaQuery(
+                  data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                  child: SizedBox(
+                    width: width,
+                    child: StatisticsPanel(
+                      history: store,
+                      globe: const SizedBox(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final panel = t.getRect(find.byType(StatisticsPanel));
+          final tabs = find.descendant(
+            of: find.byType(StatisticsPanel),
+            matching: find.byType(InkWell),
+          );
+          expect(tabs, findsNWidgets(3));
+          final first = t.getSize(tabs.first);
+          expect(first.height, greaterThanOrEqualTo(48));
+          for (var i = 0; i < 3; i++) {
+            final tab = t.getRect(tabs.at(i));
+            expect(tab.width, closeTo(first.width, .01));
+            expect(tab.height, first.height);
+            expect(
+              tab.center.dx,
+              closeTo(panel.left + width * (i + .5) / 3, .01),
+            );
+            final label = find.descendant(
+              of: tabs.at(i),
+              matching: find.byType(Text),
+            );
+            expect(t.getCenter(label).dx, closeTo(tab.center.dx, .01));
+            expect(t.getCenter(label).dy, closeTo(tab.center.dy, .01));
+          }
+        }
+      }
+    },
+  );
 
   test('672 slots, restart, expiry and opt-out during a write', () async {
     for (var i = 0; i < 673; i++) {
@@ -148,6 +196,46 @@ void main() {
     expect(store.entries, isEmpty);
     expect(store.warning, isNotNull);
     expect(await file.exists(), isFalse);
+  });
+
+  test(
+    'delayed 12h public report has at most 24 bins and no first timestamp',
+    () {
+      final data = jsonDecode(report(period: '12h'));
+      data['width'] = 1800;
+      data['start'] = data['sampledAt'] - 44145;
+      final world = data['groups']['world'];
+      world['points'] = [
+        [23, 100, 10, null],
+      ];
+      final result = NetworkStatistics.parse(jsonEncode(data)).groups['world']!;
+      expect(result.first, isNull);
+      expect(result.points.length, 24);
+      expect(result.points.last, [100, 10, null]);
+      world['points'][0][0] = 24;
+      expect(
+        () => NetworkStatistics.parse(jsonEncode(data)),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('new region without measurements does not invalidate the report', () {
+    final data = jsonDecode(report());
+    data['groups']['GB'] = {
+      'nodes': 1,
+      'attempts': 0,
+      'checks': 0,
+      'points': [],
+    };
+    final region = NetworkStatistics.parse(jsonEncode(data)).groups['GB']!;
+    expect(region.points.every((p) => p == null), isTrue);
+    expect(region.means, [null, null, null]);
+    data['groups']['world']['first'] = -1;
+    expect(
+      () => NetworkStatistics.parse(jsonEncode(data)),
+      throwsFormatException,
+    );
   });
 
   test('inconsistent aggregates are rejected', () {
