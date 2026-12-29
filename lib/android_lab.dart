@@ -157,11 +157,14 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     return switch (state) {
       RouteState.permission => ConnectionStep.permission,
       RouteState.opening => ConnectionStep.handshake,
-      RouteState.reconnecting || RouteState.networkRetry => ConnectionStep.recovering,
-      RouteState.active when managed && verified == null && !switching => ConnectionStep.verifying,
+      RouteState.reconnecting ||
+      RouteState.networkRetry => ConnectionStep.recovering,
+      RouteState.active when managed && verified == null && !switching =>
+        ConnectionStep.verifying,
       _ => null,
     };
   }
+
   int switchID = 0;
 
   ProtectionLevel? policy;
@@ -528,22 +531,27 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       switchMessage: switchMessage,
     );
     return MobileDashboard(
-      footer: (node, measuredAt, checking) => ValueListenableBuilder<TunnelUsage?>(
-        valueListenable: usage,
-        builder: (context, sample, _) => AppStatsFooter(
-          sample == null ? null : history,
-          step: checking != null ? ConnectionStep.checking : progress,
-          target: checking?.ip ?? targetIP,
-          usage: sample == null
-              ? null
-              : (elapsed: sample.elapsed, down: sample.download, up: sample.upload),
-          gateway: gatewayIP,
-          node: node,
-          readHealth: fetchGatewayHealth,
-          measuredAt: measuredAt,
-          hideIp: AccountGate.hideIp(context),
-        ),
-      ),
+      footer: (node, measuredAt, checking) =>
+          ValueListenableBuilder<TunnelUsage?>(
+            valueListenable: usage,
+            builder: (context, sample, _) => AppStatsFooter(
+              sample == null ? null : history,
+              step: checking != null ? ConnectionStep.checking : progress,
+              target: checking?.ip ?? targetIP,
+              usage: sample == null
+                  ? null
+                  : (
+                      elapsed: sample.elapsed,
+                      down: sample.download,
+                      up: sample.upload,
+                    ),
+              gateway: gatewayIP,
+              node: node,
+              readHealth: fetchGatewayHealth,
+              measuredAt: measuredAt,
+              hideIp: AccountGate.hideIp(context),
+            ),
+          ),
       tablet: TabletVpn(
         degraded: history.degraded,
         connect: (ip) => refresh('connect', gateway: ip),
@@ -563,6 +571,45 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                 ? 'Disconnected'
                 : message),
       ),
+      enrollment: [
+        if (running)
+          const Text('Disconnect the VPN before changing device enrollment.')
+        else if (managed || device == false) ...[
+          if (enrollmentMessage != null) SelectableText(enrollmentMessage!),
+          if (managed)
+            TextButton(
+              onPressed: updating ? null : showDeviceID,
+              child: const Text('Show device ID for revocation'),
+            ),
+          if (managed)
+            TextButton(
+              onPressed: updating ? null : () => updateDevice(forget: true),
+              child: const Text('Forget this device'),
+            )
+          else ...[
+            const Text(
+              '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
+            ),
+            TextField(
+              controller: invitation,
+              obscureText: true,
+              enableIMEPersonalizedLearning: false,
+              autocorrect: false,
+              enableSuggestions: false,
+              enabled: !updating,
+              maxLength: 1024,
+              decoration: const InputDecoration(labelText: 'App invitation'),
+            ),
+            FilledButton(
+              onPressed: updating ? null : () => updateDevice(),
+              child: const Text('Enroll this device'),
+            ),
+          ],
+        ] else
+          const Text(
+            'Device enrollment is unavailable for this VPN configuration.',
+          ),
+      ],
       controls: [
         if (!AccountGate.present(context)) ...[
           Text(
@@ -612,8 +659,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           Text(
             'Last tunnel started ${lastAdmission.toString().split(".").first}. Traffic may have left the VPN since then.',
           ),
-        if ((managed || interrupted) &&
-            AccountGate.present(context)) ...[
+        if ((managed || interrupted) && AccountGate.present(context)) ...[
           Text(view.protectionLine),
           TextButton(
             onPressed: openVpnSettings,
@@ -623,49 +669,6 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             'For continuous protection, enable Always-on VPN and Block connections without VPN. Blocking also applies after Disconnect until you turn it off in Settings.',
           ),
         ],
-        if (!running && (managed || device == false))
-          ExpansionTile(
-            title: const Text('Advanced · Device credentials'),
-            initiallyExpanded: !AccountGate.present(context),
-            children: [
-              if (enrollmentMessage != null) SelectableText(enrollmentMessage!),
-              if (managed)
-                TextButton(
-                  onPressed: updating ? null : showDeviceID,
-                  child: const Text('Show device ID for revocation'),
-                ),
-              if (managed)
-                TextButton(
-                  onPressed: updating ? null : () => updateDevice(forget: true),
-                  child: const Text('Forget this device'),
-                )
-              else
-                ExpansionTile(
-                  title: const Text('Device enrollment'),
-                  children: [
-                    const Text(
-                      '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
-                    ),
-                    TextField(
-                      controller: invitation,
-                      obscureText: true,
-                      enableIMEPersonalizedLearning: false,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      enabled: !updating,
-                      maxLength: 1024,
-                      decoration: const InputDecoration(
-                        labelText: 'App invitation',
-                      ),
-                    ),
-                    FilledButton(
-                      onPressed: updating ? null : () => updateDevice(),
-                      child: const Text('Enroll this device'),
-                    ),
-                  ],
-                ),
-            ],
-          ),
         const SizedBox(height: 32),
         Text(
           unconfigured || device == null

@@ -1,5 +1,30 @@
 # Fortis VPN app navigation and debugging
 
+## Mobile home and settings
+
+The consumer iOS and Android home screen keeps the connection controls,
+server search and list together. Tap the footer beside CPU and memory to
+check the account. A device-only profile shows **Not signed in**, even if
+the device has VPN access. **Not now** dismisses the sign-in question.
+**Sign in** starts pairing or resumes a pending approval. Guests review the
+link before it is applied. **Signed in** opens the account drawer directly.
+While a saved session is being checked, **Account** opens its current status.
+
+- **Cog → Statistics** pushes a page with **The Globe**, **The network**
+  and **My Client**. Selecting a marker returns to the servers. A selection
+  is a preference and never authorizes a connection.
+- **Cog → Device enrollment** opens manual invitation and credential
+  controls. Free users do not need an invitation. Disconnect before changing
+  enrollment. Back returns to the same running dashboard.
+- The production build uses `FORTIS_ENV=production` with
+  `tool/build-consumer.sh`. The tester warning appears only in the cog
+  menu of explicitly marked tester builds. Changing the banner alone does
+  not select production hosts. Verify the release endpoints, CA and
+  [iOS registration export](../ios/README.md#guest-registration-in-a-testflight-build)
+  before distributing a build.
+
+## Support and diagnostics
+
 Choose **Help Desk** below **Logs** in the cog menu. **Visit website**
 opens [vpn.fortisnet.io](https://vpn.fortisnet.io/). **Send email** opens
 a draft to `support@fortisnet.io` without attaching account details or logs.
@@ -31,7 +56,7 @@ The account shell and platform dashboards have separate widget trees.
 | --- | --- | --- |
 | Mac dashboard with Quick Connect | [DiscoveryDashboard](../lib/discovery_dashboard.dart), [ConnectionHeader](../lib/connection_header.dart) | Check the `discovery` flag and debug control path. A preview or link harness can bypass this dashboard. |
 | Android or iPhone | [AndroidLab](../lib/android_lab.dart), [IosVpnApp](../lib/ios_vpn.dart), [ServerAtlas](../lib/mobile_dashboard.dart) | Trace the platform callbacks supplied to the shared directory. A directory-only view can browse without a VPN controller. |
-| Tablet sidebar | [Tablet layout](../lib/tablet_dashboard.dart) | This file is part of the mobile dashboard library. Check both the available width and shortest side. |
+| Standalone tablet sidebar | [Tablet layout](../lib/tablet_dashboard.dart) | This file is part of the mobile dashboard library. Check both the available width and shortest side. |
 | Cog, login, device details, privacy or logs | [Account view](../lib/account_view.dart), [account state](../lib/account.dart), [log drawer](../lib/log_drawer.dart) | The cog opens My Account and Logs. The Mac dashboard registers Refresh with `bindDirectory`. Hide public IP is available under My Account before login. |
 | Sample nodes or simulated connections | [Preview service](../lib/Service/preview_vpn_service.dart) | The preview also supplies local map coordinates. Its connection result cannot establish that internet traffic used a gateway. |
 
@@ -229,7 +254,7 @@ for routing tests and report skipped cases explicitly.
 ## Statistics and privacy
 
 **The Globe** is the default. Switching views preserves the globe position and
-does not select a gateway. **The network statistics** fetches the public
+does not select a gateway. **The network** fetches the public
 [country report](https://vpn.fortisnet.io/api/statistics/countries/1d) for the
 selected period when opened, when changing to an uncached period, on manual
 refresh and every 15 minutes while selected. The tab caches up to eight periods
