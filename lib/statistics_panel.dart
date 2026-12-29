@@ -1,3 +1,5 @@
+import 'journey_strings.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -96,7 +98,7 @@ class _StatisticsPanelState extends State<StatisticsPanel> {
                                 ),
                               ),
                               child: Text(
-                                _tabs[i],
+                                JourneyStrings.of(context).localize(_tabs[i]),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: compact ? 11 : 13,
@@ -183,9 +185,12 @@ Widget _metrics(Map<String, String> values) => LayoutBuilder(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(e.key, style: _muted),
                   Text(
-                    e.value,
+                    JourneyStrings.of(context).localize(e.key),
+                    style: _muted,
+                  ),
+                  Text(
+                    JourneyStrings.of(context).localize(e.value),
                     style: const TextStyle(
                       color: Palette.text,
                       fontWeight: FontWeight.w600,
@@ -202,6 +207,7 @@ Widget _metrics(Map<String, String> values) => LayoutBuilder(
 );
 
 Widget _periods(
+  BuildContext context,
   Map<String, String> choices,
   String selected,
   ValueChanged<String> change,
@@ -212,7 +218,7 @@ Widget _periods(
     for (final e in choices.entries)
       ChoiceChip(
         label: Text(
-          e.value,
+          JourneyStrings.of(context).localize(e.value),
           style: TextStyle(
             fontSize: 12,
             color: selected == e.key ? Palette.darkInk : Palette.text,
@@ -224,7 +230,8 @@ Widget _periods(
         showCheckmark: false,
         selected: selected == e.key,
         onSelected: (_) => change(e.key),
-        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
       ),
   ],
 );
@@ -285,8 +292,12 @@ class _NetworkViewState extends State<_NetworkView> {
   }
 
   String label(String code) {
-    if (code == 'world') return 'All countries';
-    if (code == 'ZZ') return 'Other locations';
+    if (code == 'world') {
+      return JourneyStrings.of(context).localize('All countries');
+    }
+    if (code == 'ZZ') {
+      return JourneyStrings.of(context).localize('Other locations');
+    }
     final member = CountryRegion.lookup(code);
     final name =
         member?.name ??
@@ -301,6 +312,7 @@ class _NetworkViewState extends State<_NetworkView> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = JourneyStrings.of(context);
     final stats = cache[period];
     final countries =
         stats?.groups.keys.where((v) => v != 'world').toList() ?? [];
@@ -314,15 +326,20 @@ class _NetworkViewState extends State<_NetworkView> {
       children: [
         Row(
           children: [
-            const Expanded(child: Text('Network overview', style: _heading)),
+            Expanded(
+              child: Text(
+                JourneyStrings.of(context).localize('Network overview'),
+                style: _heading,
+              ),
+            ),
             IconButton(
-              tooltip: 'Refresh statistics',
+              tooltip: strings.localize('Refresh statistics'),
               onPressed: loading ? null : () => load(),
               icon: const Icon(Icons.refresh, size: 19),
             ),
           ],
         ),
-        _periods(networkWindows, period, (key) {
+        _periods(context, networkWindows, period, (key) {
           if (period != key) unawaited(load(key));
         }),
         SizedBox(
@@ -330,8 +347,9 @@ class _NetworkViewState extends State<_NetworkView> {
           child: loading ? const LinearProgressIndicator() : null,
         ),
         if (failed)
-          const Text(
-            'Could not refresh network statistics. Try again.',
+          Text(
+            JourneyStrings.of(context)
+                .localize('Could not refresh network statistics. Try again.'),
             style: TextStyle(color: Palette.muted),
           ),
         if (stats != null && group != null) ...[
@@ -363,17 +381,21 @@ class _NetworkViewState extends State<_NetworkView> {
             ),
           ),
           if (selected != country)
-            const Text(
-              'Selected country unavailable. Showing all countries.',
+            Text(
+              JourneyStrings.of(context).localize(
+                'Selected country unavailable. Showing all countries.',
+              ),
               style: _muted,
             ),
           if (stats.stale)
-            const Text(
-              'Last sample is over 30 minutes old.',
+            Text(
+              JourneyStrings.of(context)
+                  .localize('Last sample is over 30 minutes old.'),
               style: TextStyle(color: Palette.muted),
             ),
           _card([
             _periods(
+              context,
               {
                 for (var i = 0; i < chartMetrics.length; i++)
                   '$i': chartMetrics[i],
@@ -383,21 +405,28 @@ class _NetworkViewState extends State<_NetworkView> {
             ),
             const SizedBox(height: 10),
             Text(
-              '${chartMetrics[metric]} · ${_pct(group.means[metric])}',
+              '${strings.localize(chartMetrics[metric])} · ${_pct(group.means[metric])}',
               style: _heading,
             ),
             const SizedBox(height: 12),
             _NetworkChart(stats, group, metric),
             const SizedBox(height: 8),
             if (group.first case final first?)
-              Text('First sample in range · ${_stamp(first)}', style: _muted),
+              Text(
+                strings.polish
+                    ? 'Pierwsza próbka · ${_stamp(first)}'
+                    : 'First sample in range · ${_stamp(first)}',
+                style: _muted,
+              ),
             Text(
-              'Updated ${_stamp(stats.sampledAt)} · Every 15 minutes',
+              strings.polish
+                  ? 'Aktualizacja ${_stamp(stats.sampledAt)} · Co 15 minut'
+                  : 'Updated ${_stamp(stats.sampledAt)} · Every 15 minutes',
               style: _muted,
             ),
           ]),
           _card([
-            Text(networkWindows[period]!, style: _heading),
+            Text(strings.localize(networkWindows[period]!), style: _heading),
             _metrics({
               'Gateways': '${group.nodes}',
               'Availability': _pct(group.means[0]),
@@ -409,8 +438,10 @@ class _NetworkViewState extends State<_NetworkView> {
               'Valid checks': '${group.checks} / ${group.attempts}',
             }),
             const SizedBox(height: 10),
-            const Text(
-              'Availability counts ready gateways among valid checks. Unmeasured intervals are blank.',
+            Text(
+              JourneyStrings.of(context).localize(
+                'Availability counts ready gateways among valid checks. Unmeasured intervals are blank.',
+              ),
               style: _muted,
             ),
           ]),
@@ -430,7 +461,10 @@ class _NetworkChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final values = [for (final p in group.points) p?[metric]];
     if (values.every((v) => v == null)) {
-      return const Text('No measurements in this period.', style: _muted);
+      return Text(
+        JourneyStrings.of(context).localize('No measurements in this period.'),
+        style: _muted,
+      );
     }
     String axis(DateTime t) {
       final text = _stamp(t);
@@ -535,9 +569,13 @@ class HistorySetting extends StatelessWidget {
         children: [
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Save client statistics'),
-            subtitle: const Text(
-              'Keep seven days on this device. Turning this off clears the history.',
+            title: Text(
+              JourneyStrings.of(context).localize('Save client statistics'),
+            ),
+            subtitle: Text(
+              JourneyStrings.of(context).localize(
+                'Keep seven days on this device. Turning this off clears the history.',
+              ),
             ),
             value: store.enabled,
             onChanged: store.ready && !store.saving ? store.setEnabled : null,
@@ -591,10 +629,15 @@ class _ClientStatisticsState extends State<ClientStatistics> {
         children: [
           _ClientIdentity(gateway: widget.gateway),
           const SizedBox(height: 16),
-          const Text('Usage history', style: _heading),
+          Text(
+            JourneyStrings.of(context).localize('Usage history'),
+            style: _heading,
+          ),
           const SizedBox(height: 6),
-          const Text(
-            'Usage history stays on this device. It excludes identity details, IP addresses and browsing activity.',
+          Text(
+            JourneyStrings.of(context).localize(
+              'Usage history stays on this device. It excludes identity details, IP addresses and browsing activity.',
+            ),
             style: _muted,
           ),
           if (history.warning case final warning?)
@@ -602,13 +645,16 @@ class _ClientStatisticsState extends State<ClientStatistics> {
           if (!history.ready)
             const LinearProgressIndicator()
           else if (!history.enabled)
-            const Text(
-              'History is off. Enable it in My Account → Settings.',
+            Text(
+              JourneyStrings.of(
+                context,
+              ).localize('History is off. Enable it in My Account → Settings.'),
               style: TextStyle(color: Palette.muted),
             )
           else ...[
             const SizedBox(height: 10),
             _periods(
+              context,
               {
                 for (final key in ['1h', '12h', '1d', '7d'])
                   key: networkWindows[key]!,
@@ -618,14 +664,19 @@ class _ClientStatisticsState extends State<ClientStatistics> {
             ),
             if (total.milliseconds == 0)
               _card([
-                const Text(
-                  'No samples yet. Connect to a VPN node to see your usage here.',
+                Text(
+                  JourneyStrings.of(context).localize(
+                    'No samples yet. Connect to a VPN node to see your usage here.',
+                  ),
                   style: _muted,
                 ),
               ])
             else ...[
               _card([
-                const Text('Data transferred', style: _heading),
+                Text(
+                  JourneyStrings.of(context).localize('Data transferred'),
+                  style: _heading,
+                ),
                 _metrics({
                   'Download': _size(total.down),
                   'Upload': _size(total.up),
@@ -669,26 +720,34 @@ class _ClientStatisticsState extends State<ClientStatistics> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'From ${barTime(0)} · ${count * 15 ~/ bars.length} min per bar',
+                  JourneyStrings.of(context).polish
+                      ? 'Od ${barTime(0)} · ${count * 15 ~/ bars.length} min na słupek'
+                      : 'From ${barTime(0)} · ${count * 15 ~/ bars.length} min per bar',
                   style: _muted,
                 ),
-                const Wrap(
+                Wrap(
                   spacing: 16,
                   children: [
                     Text(
-                      '↓ Download',
+                      JourneyStrings.of(context).localize('↓ Download'),
                       style: TextStyle(color: Palette.accent, fontSize: 12),
                     ),
                     Text(
-                      '↑ Upload',
+                      JourneyStrings.of(context).localize('↑ Upload'),
                       style: TextStyle(color: Color(0xff94baff), fontSize: 12),
                     ),
                   ],
                 ),
-                const Text('Oldest to newest', style: _muted),
+                Text(
+                  JourneyStrings.of(context).localize('Oldest to newest'),
+                  style: _muted,
+                ),
               ]),
               _card([
-                const Text('Connection quality', style: _heading),
+                Text(
+                  JourneyStrings.of(context).localize('Connection quality'),
+                  style: _heading,
+                ),
                 _metrics({
                   'Mean loss': _pct(total.loss),
                   'Mean jitter': _ms(total.jitter),

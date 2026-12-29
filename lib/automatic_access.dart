@@ -3,6 +3,7 @@ part of 'account.dart';
 extension _AutomaticAccess on _AccountGateState {
   String? get primaryAction {
     if (preparing) return 'Preparing secure connection…';
+    if (guestFeedback != null && api.session == null) return 'Retry connection';
     if (recoveryWarning != null || needsRecovery) return 'Recover access';
     final data = plan;
     if (api.session == null || cachedProduct) return null;
@@ -34,6 +35,7 @@ extension _AutomaticAccess on _AccountGateState {
     final owner = plan?.id, session = api.session;
     final local = plan?.devices.where((d) => d.local).firstOrNull?.id;
     final version = activationVersion;
+    guestFeedback = null;
     preparationState(true);
     await run(() async {
       if (directProduct && !stale && plan?.eligible == true) {
@@ -78,7 +80,11 @@ extension _AutomaticAccess on _AccountGateState {
     preparationState(false);
     if (!foreground || session != api.session) return;
     if (message.isNotEmpty || stale) {
-      openAccount(reload: false);
+      if (openMobile != null && guest && !needsRecovery) {
+        guestFeedback = message.isEmpty ? 'Account sync failed' : message;
+      } else {
+        openAccount(reload: false);
+      }
     } else if (!active) {
       await openNotice();
     }

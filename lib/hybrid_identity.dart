@@ -55,6 +55,9 @@ Future<String> deviceBinding(FlutterSecureStorage vault, String device) async {
   return record['proof']!;
 }
 
+Future<bool> hasDeviceBinding(FlutterSecureStorage vault) =>
+    vault.containsKey(key: _vaultKey);
+
 Future<void> removeDeviceBinding(FlutterSecureStorage vault) =>
     vault.delete(key: _vaultKey);
 

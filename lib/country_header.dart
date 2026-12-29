@@ -1,3 +1,5 @@
+import 'journey_strings.dart';
+
 import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
@@ -41,7 +43,7 @@ class _CountryHeaderState extends State<CountryHeader> {
             button: true,
             enabled: enabled,
             selected: widget.selected,
-            label: 'Connect to ${widget.name}',
+            label: JourneyStrings.of(context).connectTo(widget.name),
             value: [
               if (region != null) region.label,
               widget.fresh ? countryLoad(widget.nodes) : 'CPU unavailable',
@@ -68,7 +70,7 @@ class _CountryHeaderState extends State<CountryHeader> {
                     focusColor: Colors.transparent,
                     borderRadius: BorderRadius.circular(9),
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 46),
+                      constraints: const BoxConstraints(minHeight: 48),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -92,11 +94,13 @@ class _CountryHeaderState extends State<CountryHeader> {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            if (highlighted ||
-                                Platform.isAndroid ||
-                                Platform.isIOS)
+                            if ((highlighted ||
+                                    Platform.isAndroid ||
+                                    Platform.isIOS) &&
+                                MediaQuery.textScalerOf(context).scale(13) <=
+                                    20)
                               Text(
-                                'Connect',
+                                JourneyStrings.of(context).localize('Connect'),
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
@@ -142,7 +146,9 @@ class _CountryHeaderState extends State<CountryHeader> {
       decoration: BoxDecoration(
         color: widget.selected
             ? Palette.selectedNode
-            : widget.expanded ? Palette.surface : Colors.transparent,
+            : widget.expanded
+            ? Palette.surface
+            : Colors.transparent,
         borderRadius: widget.expanded
             ? const BorderRadius.vertical(top: Radius.circular(14))
             : BorderRadius.circular(14),

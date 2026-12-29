@@ -38,6 +38,9 @@ class TabletVpn {
 class _TabletDashboard extends StatefulWidget {
   const _TabletDashboard({
     required this.vpn,
+    required this.selectedCity,
+    required this.onSelect,
+    required this.clearSelection,
     required this.connectCountry,
     this.quick,
     required this.canCheck,
@@ -54,6 +57,9 @@ class _TabletDashboard extends StatefulWidget {
     required this.expandCountry,
     required this.refresh,
   });
+  final String? selectedCity;
+  final ValueChanged<VpnNode> onSelect;
+  final VoidCallback clearSelection;
   final TabletVpn vpn;
   final VoidCallback? quick;
   final ValueChanged<String> connectCountry;
@@ -100,7 +106,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
       search.clear();
       if (server != null) expanded.add(country(server));
     });
-    if (server != null) widget.expandCountry(country(server));
+    if (server != null) widget.onSelect(p);
     _city.reveal(p.id, list);
   }
 
@@ -140,7 +146,8 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                   : null,
             ),
             if (open) ...[
-              for (final s in servers) serverRow(s, widget.connected?.id == s.id),
+              for (final s in servers)
+                serverRow(s, widget.connected?.id == s.id),
             ],
           ],
         ),
@@ -181,13 +188,14 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                       Wrap(
                         spacing: 8,
                         children: [
-                          Text(
-                            s.ip,
-                            style: const TextStyle(
-                              color: Palette.secondary,
-                              fontSize: 11,
+                          if (!AccountGate.hideIp(context))
+                            Text(
+                              s.ip,
+                              style: const TextStyle(
+                                color: Palette.secondary,
+                                fontSize: 11,
+                              ),
                             ),
-                          ),
                           if (widget.fresh)
                             Text(
                               s.loadLabel,
@@ -268,7 +276,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Refresh directory',
+                    tooltip: strings.localize('Refresh directory'),
                     onPressed: widget.refresh,
                     icon: const Icon(Icons.refresh, color: Palette.accent),
                   ),
@@ -290,7 +298,9 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                           ),
                         ),
                         onPressed: () => setState(() => device = tab),
-                        child: Text(tab ? 'Device' : 'Countries'),
+                        child: Text(
+                          strings.localize(tab ? 'Device' : 'Countries'),
+                        ),
                       ),
                     ),
                 ],
@@ -310,7 +320,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                   controller: search,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
-                    hintText: 'Country, city or IP',
+                    hintText: strings.localize('Country, city or IP'),
                     hintStyle: muted,
                     prefixIcon: const Icon(Icons.search),
                     filled: true,
@@ -345,10 +355,22 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                             primary != null
                                 ? strings.localize(primary)
                                 : period == null
-                                ? strings.automatic
-                                : strings.tryFree(period),
+                                ? widget.selectedCity == null
+                                      ? strings.automatic
+                                      : strings.connectTo(widget.selectedCity!)
+                                : strings.tryFree(
+                                    period,
+                                    city: widget.selectedCity,
+                                  ),
                           ),
                         ),
+                        if (widget.selectedCity != null)
+                          TextButton(
+                            onPressed: widget.clearSelection,
+                            child: Text(
+                              strings.localize('Use automatic selection'),
+                            ),
+                          ),
                         const SizedBox(height: 12),
                       ],
                       if (widget.note != null)
@@ -361,20 +383,25 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                           padding: const EdgeInsets.only(bottom: 10),
                           child: Text(
                             widget.fresh
-                                ? 'VPN servers · ${widget.servers.where((s) => s.vpnReady).length} available'
-                                : 'Saved servers',
+                                ? strings.polish
+                                      ? 'Serwery VPN · dostępne: ${widget.servers.where((s) => s.vpnReady).length}'
+                                      : 'VPN servers · ${widget.servers.where((s) => s.vpnReady).length} available'
+                                : strings.localize('Saved servers'),
                             style: muted,
                           ),
                         ),
-                      for (final e in live.entries)
-                        group(e.key, e.value),
+                      for (final e in live.entries) group(e.key, e.value),
                       if (live.isEmpty && widget.servers.isNotEmpty)
-                        const Text('No matching locations', style: muted),
+                        Text(
+                          strings.localize('No matching locations'),
+                          style: muted,
+                        ),
                     ],
                   ),
                 ),
                 const Divider(),
-                if (!AccountGate.present(context) || widget.vpn.message != 'Disconnected')
+                if (!AccountGate.present(context) ||
+                    widget.vpn.message != 'Disconnected')
                   Row(
                     children: [
                       const Icon(
@@ -443,7 +470,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
               border: Border.all(color: Palette.line),
             ),
             child: StatisticsPanel(
-              gateway: node?.ip,
+              gateway: AccountGate.hideIp(context) ? null : node?.ip,
               globe: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -468,13 +495,15 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                           node.location.split(',').first,
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        subtitle: Text(
-                          node.ip,
-                          style: const TextStyle(
-                            color: Palette.secondary,
-                            fontSize: 13,
-                          ),
-                        ),
+                        subtitle: AccountGate.hideIp(context)
+                            ? null
+                            : Text(
+                                node.ip,
+                                style: const TextStyle(
+                                  color: Palette.secondary,
+                                  fontSize: 13,
+                                ),
+                              ),
                         trailing: Text(
                           !widget.fresh
                               ? 'Saved'

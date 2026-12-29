@@ -99,7 +99,8 @@ void main() {
       await t.ensureVisible(find.text('Enroll this device'));
       await t.tap(find.text('Enroll this device'));
       await t.pumpAndSettle();
-      expect(find.text('Forget this device'), findsOneWidget);
+      expect(find.text('Forget this device'), findsNothing);
+      expect(find.text('Show device ID for revocation'), findsOneWidget);
       await t.pageBack();
       await t.pumpAndSettle();
       expect(find.text('Forget this device'), findsNothing);

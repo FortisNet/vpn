@@ -42,11 +42,16 @@ class _ClientIdentity extends StatelessWidget {
       _ => Platform.operatingSystem,
     };
     return _card([
-      const Row(
+      Row(
         children: [
           Icon(Icons.devices_outlined, size: 20, color: Palette.accent),
           SizedBox(width: 8),
-          Expanded(child: Text('This device', style: _heading)),
+          Expanded(
+            child: Text(
+              JourneyStrings.of(context).localize('This device'),
+              style: _heading,
+            ),
+          ),
         ],
       ),
       _metrics({
@@ -59,8 +64,9 @@ class _ClientIdentity extends StatelessWidget {
         'VPN gateway': ?gateway,
       }),
       if (data?.stale == true)
-        const Text(
-          'Last known account details · refresh unavailable',
+        Text(
+          JourneyStrings.of(context)
+              .localize('Last known account details · refresh unavailable'),
           style: _muted,
         ),
       const SizedBox(height: 8),
@@ -71,7 +77,10 @@ class _ClientIdentity extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Device ID', style: _muted),
+                  Text(
+                    JourneyStrings.of(context).localize('Device ID'),
+                    style: _muted,
+                  ),
                   Text(
                     '${id.substring(0, 8)}…${id.substring(id.length - 8)}',
                     style: const TextStyle(
@@ -138,7 +147,7 @@ class _KeyDetailsState extends State<_KeyDetails> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: _muted),
+          Text(JourneyStrings.of(context).localize(label), style: _muted),
           Text(text, style: const TextStyle(color: Palette.text, fontSize: 13)),
         ],
       ),
@@ -146,7 +155,7 @@ class _KeyDetailsState extends State<_KeyDetails> {
     Widget identifier(String label, String text) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: _muted),
+        Text(JourneyStrings.of(context).localize(label), style: _muted),
         CopyableValue(
           text,
           label: label,
@@ -163,8 +172,8 @@ class _KeyDetailsState extends State<_KeyDetails> {
     return ExpansionTile(
       tilePadding: EdgeInsets.zero,
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-      title: const Text(
-        'Identity and public key',
+      title: Text(
+        JourneyStrings.of(context).localize('Identity and public key'),
         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
       ),
       onExpansionChanged: (open) {
@@ -186,8 +195,9 @@ class _KeyDetailsState extends State<_KeyDetails> {
               }
               final local = snapshot.data;
               if (local == null) {
-                return const Text(
-                  'Public key unavailable on this device.',
+                return Text(
+                  JourneyStrings.of(context)
+                      .localize('Public key unavailable on this device.'),
                   style: _muted,
                 );
               }
@@ -200,9 +210,11 @@ class _KeyDetailsState extends State<_KeyDetails> {
                   identifier('P-256 public key · Base64 SPKI', local.key),
                   if (registered != null)
                     Text(
-                      registered == local.id
-                          ? 'Public key matches the registered device ID.'
-                          : 'The local key differs from the registered device ID. Check My Account.',
+                      JourneyStrings.of(context).localize(
+                        registered == local.id
+                            ? 'Public key matches the registered device ID.'
+                            : 'The local key differs from the registered device ID. Check My Account.',
+                      ),
                       style: TextStyle(
                         fontSize: 13,
                         color: registered == local.id
@@ -211,8 +223,9 @@ class _KeyDetailsState extends State<_KeyDetails> {
                       ),
                     )
                   else
-                    const Text(
-                      'No registration confirmed for this key.',
+                    Text(
+                      JourneyStrings.of(context)
+                          .localize('No registration confirmed for this key.'),
                       style: _muted,
                     ),
                   const SizedBox(height: 8),
@@ -220,8 +233,10 @@ class _KeyDetailsState extends State<_KeyDetails> {
               );
             },
           ),
-        const Text(
-          'FortisNet identifies a registered device by the SHA-256 fingerprint of its public key. This comparison does not verify a live VPN connection. Share these identifiers only with trusted support.',
+        Text(
+          JourneyStrings.of(context).localize(
+            'FortisNet identifies a registered device by the SHA-256 fingerprint of its public key. This comparison does not verify a live VPN connection. Share these identifiers only with trusted support.',
+          ),
           style: _muted,
         ),
         const SizedBox(height: 12),

@@ -610,6 +610,7 @@ void main() {
       final worker = FakeWorker();
       await t.pumpWidget(
         AccountGate(
+          client: ProfilePlan(),
           child: MaterialApp(
             home: DiscoveryDashboard(
               tunnel: worker,

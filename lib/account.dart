@@ -244,6 +244,46 @@ class AccountGate extends StatefulWidget {
       .findAncestorStateOfType<_AccountGateState>()
       ?.showAccountStatus(context);
 
+  static Widget protectionIndicator(BuildContext context) {
+    final gate = context.findAncestorStateOfType<_AccountGateState>();
+    if (gate == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<_Protection>(
+      valueListenable: gate.protection,
+      builder: (_, state, _) => _ProtectionLabel(state),
+    );
+  }
+
+  // Leaving the dashboard cancels a pending tap. A late offer must never
+  // present a dialog over a different route or silently start a free window.
+  static void leaveDashboard(BuildContext context) {
+    final gate = context.findAncestorStateOfType<_AccountGateState>();
+    if (gate == null) return;
+    gate.resumeConnection = null;
+    gate._afterRead = null;
+    gate.finishTrialMeasurement(false);
+  }
+
+  // Manual enrollment shares the hardware key with guest and account access.
+  // Only allow deletion if there is no saved or in-flight account identity.
+  static Future<bool> canForget(BuildContext context) async {
+    final gate = context.findAncestorStateOfType<_AccountGateState>();
+    if (gate == null) return true;
+    try {
+      final vault = _AccountGateState.storage;
+      if (await hasDeviceBinding(vault) || await vault.containsKey(key: _key)) {
+        return false;
+      }
+      return gate.mounted &&
+          gate.api.session == null &&
+          gate.pair == null &&
+          !gate.busy &&
+          !gate.preparing &&
+          !gate.requested;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static VoidCallback? bindDirectory(
     BuildContext context,
     VoidCallback refresh,
@@ -721,6 +761,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void openAccount({bool reload = true}) {
+    // Only unwind our own dashboard pages. Permission, confirmation and
+    // recovery dialogs own their results and must never be dismissed here.
+    navigator.currentState?.popUntil(
+      (r) => r.settings.arguments is! MobilePage,
+    );
     _afterRead = null;
     setState(() {
       showingLogs = false;
@@ -739,19 +784,25 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
+  String? guestFeedback;
   Future<void> prompt({bool freeStart = false}) async {
     final context = navigator.currentState?.overlay?.context;
     if (prompting || context == null) return;
     prompting = true;
     final login = api.session == null;
+    final intent = resumeConnection;
     if (login &&
         directProduct &&
         hybridIdentity &&
         devicePeriod == null &&
-        widget.client == null) {
-      await checkOffer();
+        (widget.client == null || openMobile != null)) {
+      await _unlessHeld(checkOffer);
     }
-    if (!mounted || !context.mounted) {
+    if (!mounted ||
+        !context.mounted ||
+        !foreground ||
+        intent != resumeConnection ||
+        login != (api.session == null)) {
       prompting = false;
       return;
     }
@@ -760,13 +811,22 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       openAccount();
       return;
     }
+    if (login && (offerUnavailable || _held) && devicePeriod == null) {
+      prompting = false;
+      resumeConnection = null;
+      setState(
+        () => guestFeedback =
+            'Could not check free access. Check your connection and retry.',
+      );
+      return;
+    }
     if (login && deviceSetupAvailable && devicePeriod == null) {
       prompting = false;
       openAccount();
       return;
     }
     final quick = login && devicePeriod != null;
-    if (freeStart && quick && requested && !busy) {
+    if ((freeStart || openMobile != null) && quick && requested && !busy) {
       finishTrialMeasurement(false);
       trialMeasurement = diagnostics.trialStart();
       measurementDeadline = Timer(
@@ -774,10 +834,27 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         () => finishTrialMeasurement(false),
       );
       prompting = false;
-      openAccount();
-      await WidgetsBinding.instance.endOfFrame;
-      if (mounted && foreground && requested && api.session == null) {
-        await run(startDevice);
+      if (openMobile != null) {
+        setState(() {
+          preparing = true;
+          guestFeedback = null;
+        });
+        try {
+          await run(startDevice);
+        } finally {
+          if (mounted) {
+            setState(() {
+              preparing = false;
+              guestFeedback = message.isEmpty || active ? null : message;
+            });
+          }
+        }
+      } else {
+        openAccount();
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted && foreground && requested && api.session == null) {
+          await run(startDevice);
+        }
       }
       return;
     }
@@ -1026,7 +1103,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
             /* The signed account route remains available. */
           }
           throw const AccountFailure(
-            'Device verification unavailable. Sign in with a FortisNet account to check access.',
+            'Device verification unavailable. Try again.',
           );
         },
       ),
@@ -1270,16 +1347,32 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }, readingAccess: true);
   }
 
-  Future<void> checkOffer() async {
+  bool offerUnavailable = false;
+  // A tap during startup joins the same lookup. An older failure must
+  // never overwrite an offer from a newer request.
+  Future<void>? _offerRead;
+  Future<void> checkOffer() =>
+      _offerRead ??= _readOffer().whenComplete(() => _offerRead = null);
+
+  Future<void> _readOffer() async {
     try {
       final result = await api.request('vpn/offer');
       if (mounted && api.session == null) {
         final period = signupPeriod(result);
+        // The store catalogue is independent of device-first support.
+        // A missing guest declaration must not hide valid checkout terms.
+        offerUnavailable =
+            result['deviceFirst'] is! bool ||
+            (result['deviceFirst'] == true &&
+                (result['devicePlatforms'] is! List ||
+                    (result['free'] != null && period == null)));
+        guestFeedback = null;
         setState(() {
           previewAvailable =
               result['freeOnly'] != true &&
               WebTerm.parse(result['vpnPlans']).isNotEmpty;
           deviceSetupAvailable =
+              !offerUnavailable &&
               directProduct &&
               hybridIdentity &&
               result['deviceFirst'] == true &&
@@ -1293,7 +1386,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     } on AccountWithheld {
       _held = true;
     } catch (_) {
-      // Browsing and sign-in work when the offer endpoint is offline.
+      // An unavailable offer is not a requirement to authenticate.
+      if (mounted && api.session == null) offerUnavailable = true;
     }
   }
 
@@ -2208,6 +2302,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void clearAccount() {
+    guestFeedback = null;
     clearAdvert();
     _paymentsRequested = false;
     accountTab = _AccountTab.subscriptions;

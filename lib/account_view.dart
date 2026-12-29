@@ -214,23 +214,27 @@ extension _View on _AccountGateState {
   Future<void> showAccountStatus(BuildContext context) async {
     if (personalAccount != false) return openAccount();
     final session = api.session;
+    final tr = JourneyStrings.of(context).localize;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Sign in to FortisNet?'),
+        scrollable: true,
+        title: Text(tr('Sign in to FortisNet?')),
         content: Text(
-          guest
-              ? 'Sign in to link this VPN profile to your FortisNet account. You can review the link before confirming.'
-              : 'Use your FortisNet account to access an existing plan. You can also continue without signing in.',
+          tr(
+            guest
+                ? 'Sign in to link this VPN profile to your FortisNet account. You can review the link before confirming.'
+                : 'Use your FortisNet account to access an existing plan. You can also continue without signing in.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Not now'),
+            child: Text(tr('Not now')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Sign in'),
+            child: Text(tr('Sign in')),
           ),
         ],
       ),
@@ -296,7 +300,8 @@ extension _View on _AccountGateState {
                         ),
                       ),
                       PopupMenuButton<_MenuDestination>(
-                        tooltip: 'Account and logs',
+                        tooltip: JourneyStrings.of(context)
+                            .localize('Account and logs'),
                         icon: const Icon(Icons.settings_outlined, size: 20),
                         position: PopupMenuPosition.under,
                         onSelected: (destination) => switch (destination) {
@@ -311,118 +316,123 @@ extension _View on _AccountGateState {
                           _MenuDestination.logs => openLogs(),
                           _MenuDestination.helpDesk => _openHelpDesk(context),
                         },
-                        itemBuilder: (_) => [
-                          if (openMobile != null) ...[
-                            const PopupMenuItem(
-                              value: _MenuDestination.statistics,
-                              child: Row(
-                                children: [
-                                  Icon(Icons.bar_chart),
-                                  SizedBox(width: 12),
-                                  Text('Statistics'),
-                                ],
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: _MenuDestination.enrollment,
-                              child: Row(
-                                children: [
-                                  Icon(Icons.phonelink_setup),
-                                  SizedBox(width: 12),
-                                  Flexible(child: Text('Device enrollment')),
-                                ],
-                              ),
-                            ),
-                          ],
-                          PopupMenuItem(
-                            value: _MenuDestination.account,
+                        itemBuilder: (menu) {
+                          final tr = JourneyStrings.of(menu).localize;
+                          PopupMenuItem<_MenuDestination> item(
+                            _MenuDestination destination,
+                            IconData icon,
+                            String label,
+                          ) => PopupMenuItem(
+                            value: destination,
                             child: Row(
                               children: [
-                                Icon(Icons.person_outline),
-                                SizedBox(width: 12),
-                                Text(guest ? 'My VPN' : 'My Account'),
-                              ],
-                            ),
-                          ),
-                          if (refreshDirectory != null)
-                            const PopupMenuItem(
-                              value: _MenuDestination.refresh,
-                              child: Row(
-                                children: [
-                                  Icon(Icons.refresh),
-                                  SizedBox(width: 12),
-                                  Text('Refresh'),
-                                ],
-                              ),
-                            ),
-                          const PopupMenuItem(
-                            value: _MenuDestination.logs,
-                            child: Row(
-                              children: [
-                                Icon(Icons.receipt_long_outlined),
-                                SizedBox(width: 12),
-                                Text('Logs'),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: _MenuDestination.helpDesk,
-                            child: Row(
-                              children: [
-                                Icon(Icons.support_agent_outlined),
-                                SizedBox(width: 12),
-                                Flexible(
+                                Icon(icon),
+                                const SizedBox(width: 12),
+                                Expanded(
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text('Help Desk'),
-                                      Text(
-                                        _helpEmail,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Palette.secondary,
+                                      Text(tr(label)),
+                                      if (destination ==
+                                          _MenuDestination.helpDesk)
+                                        const Text(
+                                          _helpEmail,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Palette.secondary,
+                                          ),
                                         ),
-                                      ),
                                     ],
                                   ),
                                 ),
                               ],
                             ),
-                          ),
-                          if (const bool.fromEnvironment('FORTIS_TESTER'))
-                            const PopupMenuItem(
-                              enabled: false,
-                              child: Text(
-                                'Test build · Use a dedicated test device. This app can replace Fortis VPN.',
+                          );
+                          return [
+                            if (openMobile != null) ...[
+                              item(
+                                _MenuDestination.statistics,
+                                Icons.bar_chart,
+                                'Statistics',
                               ),
+                              item(
+                                _MenuDestination.enrollment,
+                                Icons.phonelink_setup,
+                                'Device enrollment',
+                              ),
+                            ],
+                            item(
+                              _MenuDestination.account,
+                              Icons.person_outline,
+                              guest ? 'My VPN' : 'My Account',
                             ),
-                          if (_buildName.isNotEmpty) ...[
-                            const PopupMenuDivider(color: Palette.secondary),
-                            PopupMenuItem(
-                              enabled: false,
-                              height: 28,
-                              child: Text(
-                                _buildNumber.isEmpty
-                                    ? 'Version $_buildName'
-                                    : 'Version $_buildName ($_buildNumber)',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Palette.secondary,
-                                  fontWeight: FontWeight.w400,
+                            if (refreshDirectory != null)
+                              item(
+                                _MenuDestination.refresh,
+                                Icons.refresh,
+                                'Refresh',
+                              ),
+                            item(
+                              _MenuDestination.logs,
+                              Icons.receipt_long_outlined,
+                              'Logs',
+                            ),
+                            item(
+                              _MenuDestination.helpDesk,
+                              Icons.support_agent_outlined,
+                              'Help Desk',
+                            ),
+                            if (const bool.fromEnvironment('FORTIS_TESTER'))
+                              const PopupMenuItem(
+                                enabled: false,
+                                child: Text(
+                                  'Test build · Use a dedicated test device. This app can replace Fortis VPN.',
                                 ),
                               ),
-                            ),
-                          ],
-                        ],
+                            if (_buildName.isNotEmpty) ...[
+                              const PopupMenuDivider(color: Palette.secondary),
+                              PopupMenuItem(
+                                enabled: false,
+                                height: 28,
+                                child: Text(
+                                  _buildNumber.isEmpty
+                                      ? 'Version $_buildName'
+                                      : 'Version $_buildName ($_buildNumber)',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Palette.secondary,
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ];
+                        },
                       ),
                     ],
                   ),
                 ),
               ),
             ),
+            if (guestFeedback != null && !busy)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    JourneyStrings.of(context).localize(guestFeedback!),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
             if (api.session == null &&
+                openMobile == null &&
                 !welcomeDismissed &&
                 devicePeriod != null &&
                 !busy)
@@ -431,8 +441,10 @@ extension _View on _AccountGateState {
                   Expanded(
                     child: TextButton(
                       onPressed: openAccount,
-                      child: const Text(
-                        'Already subscribed? Sign in or recover access',
+                      child: Text(
+                        JourneyStrings.of(context).localize(
+                          'Already subscribed? Sign in or recover access',
+                        ),
                       ),
                     ),
                   ),
