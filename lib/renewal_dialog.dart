@@ -2,9 +2,7 @@ part of 'account.dart';
 
 extension _Renewals on _AccountGateState {
   bool voucherAvailable(AccountPlan data) =>
-      purchasesEnabled &&
-      data.access['voucherEnabled'] != false &&
-      (!store || data.access['voucherEnabled'] == true);
+      purchasesEnabled && data.commerce.vouchers;
 
   bool canOfferStore(AccountPlan data) =>
       store &&

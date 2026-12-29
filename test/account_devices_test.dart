@@ -45,6 +45,7 @@ class DeviceApi extends AccountClient {
         'registrationLimit': registrationLimit,
         'portalOnly': true,
         'sources': ['apple'],
+        'access': {'version': 1, 'hasPayments': true},
         'devices': [
           if (!revoked)
             {
@@ -92,9 +93,9 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('My Account'));
       await t.pumpAndSettle();
-      expectSectionTabs(t, count: 3, selected: 0, width: 320);
-      final summary = find.text('Sign in to use an existing VPN plan.');
-      final disclosure = find.textContaining('FortisNet processes');
+      expectSectionTabs(t, count: 2, selected: 0, width: 320);
+      final summary = find.text('Tap Connect to check free access on this device.');
+      final disclosure = find.textContaining('FortisNet checks');
       expect(summary, findsOneWidget);
       expect(disclosure, findsNothing);
       await t.tap(summary);
@@ -103,15 +104,11 @@ void main() {
       await t.tap(summary);
       await t.pumpAndSettle();
       expect(disclosure, findsNothing);
-      await t.tap(find.text('Payments'));
-      await t.pumpAndSettle();
-      expect(summary, findsNothing);
-      expectSectionTabs(t, count: 3, selected: 1);
-      expect(find.text('Sign in to see your payment history.'), findsOneWidget);
-      expect(find.text('No Payments'), findsNothing);
+      expect(find.text('Payments'), findsNothing);
+      expect(find.text('Access'), findsOneWidget);
       await t.tap(find.text('Devices'));
       await t.pumpAndSettle();
-      expectSectionTabs(t, count: 3, selected: 2);
+      expectSectionTabs(t, count: 2, selected: 1);
       expect(find.text('This device'), findsOneWidget);
       expect(find.textContaining(' · Fortis VPN'), findsOneWidget);
       expect(find.text('No Devices'), findsNothing);
@@ -371,7 +368,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.getSize(profile).width, width);
         for (final tab in [
-          'Subscriptions',
+          'Access',
           'Payments',
           'Devices',
         ]) {
@@ -443,7 +440,7 @@ void main() {
     }
 
     await open();
-    for (final tab in ['Subscriptions', 'Payments', 'Devices']) {
+    for (final tab in ['Access', 'Payments', 'Devices']) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
       expect(find.text('Back to VPN'), findsNothing);

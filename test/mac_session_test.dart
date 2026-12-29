@@ -79,6 +79,7 @@ class ProfilePlan extends AccountClient {
       'deviceActions': true,
       'devices': [],
       'expires': expired ? null : '2030-01-01T20:00:00Z',
+      'commerce': {'subscriptions': true, 'vouchers': true},
       'webCheckout': true,
       'access': {
         'version': 1,

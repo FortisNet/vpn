@@ -50,6 +50,7 @@ class Guest extends AccountClient {
       'devices': [],
       'expires': paid ? '2035-04-04T12:00:00Z' : null,
       'sources': [if (paid) 'apple_test'],
+      'commerce': {'subscriptions': !freeOnly, 'vouchers': !freeOnly},
       'access': {
         'version': 1,
         if (expired && !paid)

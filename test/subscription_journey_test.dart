@@ -49,6 +49,7 @@ class JourneyApi extends AccountClient with DirectGateway {
     if (path != 'vpn' && path != 'vpn/offer') throw StateError(path);
     return {
       'freeOnly': freeOnly,
+      'commerce': {'subscriptions': !freeOnly, 'vouchers': !freeOnly},
       'access': {
         'freeOnly': freeOnly,
         'version': 1,

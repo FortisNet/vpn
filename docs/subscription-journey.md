@@ -10,9 +10,19 @@ The account service decides which products can be offered. The app reads the lat
 
 For example, if a direct checkout showed GBP 2.50 and the operator changes it to GBP 3.00, the service refuses the old quote. Refresh and review the new amount before continuing. App Store and Google Play prices come from the local store. An internal tester banner does not guarantee sandbox payments.
 
+## Stage 3.18 — What changes when pricing is off
+
+The account page uses one policy in [CommercePolicy](../lib/commerce_policy.dart). It controls which commercial features are visible. Device authorization and the free timer still come from the account service.
+
+- New device, no published prices. Open the profile to see **Access** and **Devices**. Tap Connect on Home to review the free period. The eligibility check can change the initial offer.
+- Guest waiting for the next window. Access shows the next opportunity in local time. Opening the profile does not start a period.
+- Pricing changes while Payments is open. At the next refresh an owner with no receipts returns to Access. Someone with receipts keeps Payments. A paid subscriber keeps active coverage, relevant management and recovery controls.
+- A voucher is offered only when the service explicitly advertises it. A previous receipt alone cannot turn on sales.
+- When sales resume, the same installation can display approved offers. The app checks on startup, on resume, when reopening the account and every two minutes in the foreground when reads are allowed. The server must support billing and the store must return a configured product. A missing policy cannot create an offer.
+
 ## Choose your next step
 
-The gear menu opens **My VPN** for the original guest installation. A linked profile uses **My Account**. Open **Subscriptions** for access and **Payments** for receipts. Pull down to refresh. A receipt shows a transaction. The access deadline tells you whether the service currently permits a connection. The dashboard shows whether the VPN is actually protecting traffic.
+The profile icon opens **My VPN** for a guest installation and **My Account** for a linked profile. Look under **Access** when pricing is off or **Subscriptions** when sales are available. Open **Payments** for existing receipts. Pull down to refresh. A receipt shows a transaction. The access deadline tells you whether the service currently permits a connection. The dashboard shows whether the VPN is actually protecting traffic.
 
 | What do you want to do? | Start here | What changes? |
 |---|---|---|

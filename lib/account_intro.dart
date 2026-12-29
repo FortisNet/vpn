@@ -84,6 +84,8 @@ extension _AccountIntro on _AccountGateState {
             : 'Sign in to see your other devices.',
       _ when linkRequired =>
         'This device belongs to a FortisNet account. Sign in to continue.',
+      _ when period != null && !commerce.subscriptions =>
+        'Check VPN access on this device without signing in.',
       _ when period != null =>
         accountStrings.polish
             ? 'Nowe urządzenia mogą otrzymać bezpłatny dostęp na ${accountStrings.duration(period)} bez logowania.'
@@ -91,19 +93,37 @@ extension _AccountIntro on _AccountGateState {
       _ when canSetUp => 'Check VPN access on this device without signing in.',
       _ when offerUnavailable =>
         'Free access could not be checked. Try Connect again.',
-      _ => 'Sign in to use an existing VPN plan.',
+      _ =>
+        commerce.billing
+            ? 'Sign in to use an existing VPN plan.'
+            : 'Tap Connect to check free access on this device.',
     };
     return [
       if (devices) _localDeviceCard(),
+      if (!devices && !payments && !linkRequired && !commerce.subscriptions)
+        if (_previewTerms case (
+          recurring: final minutes?,
+          every: final interval?,
+          minutes: final first,
+          reward: _,
+        ))
+          panel([
+            Text(accountText('Free VPN access')),
+            Text(
+              accountStrings.polish
+                  ? 'Na początek ${accountStrings.duration(freeDuration(first))}, potem ${accountStrings.duration(freeDuration(minutes))} co ${accountStrings.duration(freeDuration(interval))}.'
+                  : 'First ${freeDuration(first)}, then ${freeDuration(minutes)} every ${freeDuration(interval)}.',
+            ),
+          ]),
       _explanation(sentence, [
         if (payments) 'Payment history is private. Sign in with the account you used to pay.',
         if (devices) 'This card shows the app on this device. Sign in to manage devices and connection reservations.',
         if (!payments && !devices && !linkRequired && period != null)
           accountStrings.trialDetails(period),
-        if (canSetUp && !payments && period == null) 'Set up this device to check access or recover an existing purchase. No personal account required.',
+        if (commerce.billing && canSetUp && !payments && period == null) 'Set up this device to check access or recover an existing purchase. No personal account required.',
         _approval,
         if (!devices && !payments) _recovery,
-        _privacy,
+        if (commerce.billing) _privacy else 'FortisNet checks your device key and IP address. Your private key stays on this device.',
       ]),
       if (!payments && canSetUp)
         button(
@@ -114,6 +134,7 @@ extension _AccountIntro on _AccountGateState {
           !payments &&
           direct &&
           purchasesEnabled &&
+          commerce.subscriptions &&
           previewAvailable)
         OutlinedButton.icon(
           onPressed: busy ? null : previewSubscriptions,

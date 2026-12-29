@@ -382,8 +382,8 @@ void main() {
       await tap('Devices');
       await tap('Advanced · Registration details');
       expect(find.textContaining('Local test'), findsOneWidget);
-      await tap('Subscriptions');
-      await tap('Purchases and recovery');
+      await tap('Access');
+      expect(find.text('Purchases and recovery'), findsNothing);
       expect(find.text('Link or create FortisNet account'), findsOneWidget);
       expect(find.text('Manage FortisNet account'), findsNothing);
       final remove = find.text('Delete device profile');

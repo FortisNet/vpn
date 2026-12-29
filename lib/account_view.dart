@@ -163,7 +163,7 @@ extension _View on _AccountGateState {
         SizedBox(height: AppTheme.cardGap(context)),
         Text(
           accountText(
-            'For free access or a FortisNet subscription, tap Connect on the home screen. The app registers this device automatically.',
+            'Tap Connect on the home screen. The app registers this device automatically.',
           ),
         ),
         SizedBox(height: AppTheme.cardGap(context)),
@@ -251,6 +251,8 @@ extension _View on _AccountGateState {
           tr(
             guest
                 ? 'Sign in to link this VPN profile to your FortisNet account. You can review the link before confirming.'
+                : !commerce.billing
+                ? 'Sign in to manage your devices. You can also continue without signing in.'
                 : 'Use your FortisNet account to access an existing plan. You can also continue without signing in.',
           ),
         ),
@@ -618,6 +620,11 @@ extension _View on _AccountGateState {
   Widget profilePage(BuildContext context) {
     final approval = pair;
     final signingIn = approval != null || _requestingCode;
+    final tabs = [
+      _AccountTab.subscriptions,
+      if (commerce.payments) _AccountTab.payments,
+      _AccountTab.devices,
+    ];
     final title = accountText(
       signingIn
           ? 'Sign in'
@@ -639,9 +646,15 @@ extension _View on _AccountGateState {
               children: [
                 if (!signingIn)
                   SectionTabs(
-                    labels: [for (final tab in _AccountTab.values) tab.label],
-                    selectedIndex: accountTab.index,
-                    onSelected: (i) => selectAccountTab(_AccountTab.values[i]),
+                    labels: [
+                      for (final tab in tabs)
+                        tab == _AccountTab.subscriptions &&
+                                !commerce.subscriptions
+                            ? 'Access'
+                            : tab.label,
+                    ],
+                    selectedIndex: tabs.indexOf(accountTab),
+                    onSelected: (i) => selectAccountTab(tabs[i]),
                   ),
                 SizedBox(
                   key: const ValueKey('account-refresh-slot'),
@@ -872,7 +885,8 @@ extension _View on _AccountGateState {
                 ),
               const HistorySetting(),
               if (plan case final data?) ...[
-                if (pushProvider != null &&
+                if (commerce.billing &&
+                    pushProvider != null &&
                     (data.pushChannels.contains(pushProvider) ||
                         data.pushChannel == pushProvider))
                   TextButton(
@@ -929,7 +943,7 @@ extension _View on _AccountGateState {
     final terms = <WebTerm>[];
     await run(() async {
       final offer = await api.request('vpn/offer');
-      if (offer['freeOnly'] != true) {
+      if (CommercePolicy.read(offer).subscriptions) {
         terms.addAll(WebTerm.parse(offer['vpnPlans']));
       }
       previewAvailable = terms.isNotEmpty;
@@ -1003,7 +1017,11 @@ extension _View on _AccountGateState {
       builder: (dialog) => AlertDialog(
         title: Text(accountText('Log out of Fortis VPN?')),
         content: Text(
-          accountText('You can sign in again to access your subscription.'),
+          accountText(
+            commerce.billing
+                ? 'You can sign in again to access your subscription.'
+                : 'You can sign in again to manage your devices.',
+          ),
         ),
         actions: [
           TextButton(
@@ -1376,7 +1394,7 @@ extension _View on _AccountGateState {
         ],
       ],
     ],
-    if (store && !data.portalOnly)
+    if (commerce.billing && store && !data.portalOnly)
       button('Restore purchases', () => restoreStore(data)),
 
     const SizedBox(height: 24),
@@ -1473,38 +1491,40 @@ extension _View on _AccountGateState {
           if (window.nextAt != null)
             row('Next opportunity', timestamp(window.nextAt)),
         ],
-        details('Purchases and recovery', Icons.shield_outlined, [
-          if (profile.recoveryReady)
-            button('Approve account recovery', showRecoveryApproval),
-          Text(
-            accountText(
-              'Save a recovery code or link a passkey now. Losing this installation without either can permanently lock you out. After linking, use the recovery settings for your account.',
+        if (commerce.billing)
+          details('Purchases and recovery', Icons.shield_outlined, [
+            if (profile.recoveryReady)
+              button('Approve account recovery', showRecoveryApproval),
+            Text(
+              accountText(
+                'Save a recovery code or link a passkey now. Losing this installation without either can permanently lock you out. After linking, use the recovery settings for your account.',
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            accountText(
-              'Restore purchases checks receipts for this profile. Use your linked account on other devices. Cancel recurring payments in your store. Signing out does not cancel billing.',
+            const SizedBox(height: 8),
+            Text(
+              accountText(
+                'Restore purchases checks receipts for this profile. Use your linked account on other devices. Cancel recurring payments in your store. Signing out does not cancel billing.',
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            accountText(
-              'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Linking preserves the later wait for free time. You can also create an account for recovery and sharing across up to three approved devices.',
+            const SizedBox(height: 10),
+            Text(
+              accountText(
+                'Already have an account? Link this device using your passkey. It will appear alongside your other devices. Linking preserves the later wait for free time. You can also create an account for recovery and sharing across up to three approved devices.',
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            accountText(
-              'Replacing a device? Move a paid guest plan with two codes. For a linked account, use browser recovery.',
+            const SizedBox(height: 8),
+            Text(
+              accountText(
+                'Replacing a device? Move a paid guest plan with two codes. For a linked account, use browser recovery.',
+              ),
             ),
-          ),
-        ]),
+          ]),
         if (pair == null &&
             !data.storeCoverage &&
             !data.sources.any(const {'card', 'bitcoin', 'voucher'}.contains))
           button('Link or create FortisNet account', requestQr),
-        if (data.supports('guestRecovery') &&
+        if (commerce.subscriptions &&
+            data.supports('guestRecovery') &&
             !data.pendingCheckout &&
             data.access['paidCoverage'] != true &&
             !data.storeCoverage)
@@ -1678,6 +1698,22 @@ extension _View on _AccountGateState {
           fontWeight: FontWeight.bold,
         ),
       ),
+      if (data.window case final window? when !guest) ...[
+        if (window.state == 'ready')
+          Text(
+            accountStrings.windowText(
+              window,
+              window.rewardUntil
+                      ?.difference(data.estimatedNow(DateTime.now()))
+                      .inSeconds ??
+                  0,
+            ),
+          ),
+        if (window.nextAt != null)
+          Text(
+            '${accountText('Next opportunity')} · ${date(context, window.nextAt!)}',
+          ),
+      ],
       if (data.billingLabel != null && !data.paymentIssue)
         Text(data.billingLabel!),
       if (data.sources.any(labels.containsKey))

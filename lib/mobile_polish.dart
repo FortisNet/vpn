@@ -1,6 +1,13 @@
 // Polish copy for navigation, guest access, enrollment and statistics.
 // Never translate server data, pairing codes or user-defined device names.
 const mobilePolish = <String, String>{
+  'Access': 'Dostęp',
+  'Tap Connect on the home screen. The app registers this device automatically.': 'Stuknij Połącz na ekranie głównym. Aplikacja automatycznie zarejestruje urządzenie.',
+  'Tap Connect to check free access on this device.': 'Stuknij Połącz, aby sprawdzić bezpłatny dostęp na tym urządzeniu.',
+  'Sign in to manage your devices. You can also continue without signing in.': 'Zaloguj się, aby zarządzać urządzeniami. Możesz też kontynuować bez logowania.',
+  'You can sign in again to manage your devices.': 'Możesz zalogować się ponownie, aby zarządzać urządzeniami.',
+  'FortisNet checks your device key and IP address. Your private key stays on this device.': 'FortisNet sprawdza klucz urządzenia i adres IP. Klucz prywatny pozostaje na urządzeniu.',
+  'This removes your VPN profile and registration. Deleting the profile does not reset the free timer. Your device keys stay on this device.': 'Usuniesz profil VPN i rejestrację. Usunięcie profilu nie resetuje bezpłatnego czasu. Klucze pozostają na urządzeniu.',
   'Checking for updates…': 'Sprawdzanie aktualizacji…',
   'Update required to connect.': 'Połączenie wymaga aktualizacji.',
   'Secure update failed. Try later or update the app.':
