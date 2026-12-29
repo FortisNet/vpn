@@ -6,6 +6,20 @@ Managed profiles renew automatically at the first tunnel startup or session refr
 
 A signed physical device and an authorized FortisWire test gateway are required for a system VPN test. The simulator covers app packaging and policy. The macOS loopback harness exercises the native client and gateway without changing host routing.
 
+## App Store encryption declaration
+
+The PacketTunnel extension links OpenSSL and libaegis. Include the FortisWire
+AEGIS-128L integration in the export review. The host app declares
+`ITSAppUsesNonExemptEncryption` as false, matching the wallet. Confirm that
+the VPN qualifies for this exemption before uploading a build.
+
+In App Store Connect, open FortisNet VPN → App Information → App Encryption
+Documentation. Complete [Apple's review](https://developer.apple.com/help/app-store-connect/manage-app-information/determine-and-upload-app-encryption-documentation/)
+for the actual algorithms and distribution territories. If the VPN is
+non-exempt, set the Boolean to true in `Runner/Info.plist` and include any
+Apple-issued code as the string `ITSEncryptionExportComplianceCode`.
+Recheck the declaration when algorithms or distribution territories change.
+
 ## Build
 
 Use Apple Silicon with the iOS SDK, Flutter, Python 3, OpenSSL 3 and the sibling `node` and `node-os` checkouts. From the Flutter project root run the following.
