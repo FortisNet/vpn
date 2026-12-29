@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'Service/directory.dart';
 import 'Service/node_load.dart';
 import 'account.dart';
+import 'journey_strings.dart';
 import 'connection_progress.dart';
 import 'palette.dart';
 import 'traffic_chart.dart';
@@ -99,16 +100,24 @@ class _AccountStatusButton extends StatelessWidget {
         maxWidth: MediaQuery.sizeOf(context).width * .45,
       ),
       child: TextButton.icon(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+        ),
         onPressed: () => AccountGate.accountStatus(context),
         icon: Icon(
           signed == true ? Icons.account_circle : Icons.person_outline,
           size: 16,
         ),
-        label: Text(switch (signed) {
-          true => 'Signed in',
-          false => 'Not signed in',
-          null => 'Account',
-        }, style: const TextStyle(fontSize: 12)),
+        label: Text(
+          JourneyStrings.of(context).localize(switch (signed) {
+            true => 'Signed in',
+            false => 'Not signed in',
+            null => 'Account',
+          }),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 12),
+        ),
       ),
     );
   }
@@ -280,24 +289,28 @@ class _Readings extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             metric(
-              'App CPU',
+              JourneyStrings.of(context).localize('App CPU'),
               cpu,
               104,
-              'Fortis VPN’s CPU time divided by elapsed time between readings. '
-                  '100% means one full core. Using several cores can exceed 100%. '
-                  'Includes the VPN tunnel while connected.',
+              JourneyStrings.of(context).polish
+                  ? 'Czas CPU aplikacji i tunelu podzielony przez czas między pomiarami. 100% oznacza jeden rdzeń.'
+                  : 'Fortis VPN’s CPU time divided by elapsed time between readings. '
+                        '100% means one full core. Using several cores can exceed 100%. '
+                        'Includes the VPN tunnel while connected.',
             ),
             const SizedBox(
               height: 14,
               child: VerticalDivider(width: 26, color: Palette.line),
             ),
             metric(
-              'App Memory',
+              JourneyStrings.of(context).localize('App Memory'),
               memory,
               148,
-              'Memory the operating system attributes to Fortis VPN, including '
-                  'the tunnel while connected. The app divides bytes by 1,048,576 '
-                  'to show MiB.',
+              JourneyStrings.of(context).polish
+                  ? 'Pamięć aplikacji i tunelu w MiB. 1 MiB to 1 048 576 bajtów.'
+                  : 'Memory the operating system attributes to Fortis VPN, including '
+                        'the tunnel while connected. The app divides bytes by 1,048,576 '
+                        'to show MiB.',
             ),
           ],
         ),

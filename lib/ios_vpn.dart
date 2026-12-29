@@ -2,6 +2,7 @@ import 'app_stats_footer.dart';
 import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
+import 'journey_strings.dart';
 
 import 'dart:async';
 
@@ -178,29 +179,63 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  int enrollmentEpoch = 0;
+  void clearEnrollment() {
+    enrollmentEpoch++;
+    input.clear();
+    setState(() {
+      proof = null;
+      revocationID = null;
+      if (message?.startsWith('Slot ') == true ||
+          message?.startsWith('Send the proof') == true) {
+        message = 'Disconnected';
+      }
+    });
+  }
+
   Future<void> confirmRemoval(BuildContext context) async {
+    if (!await AccountGate.canForget(context)) {
+      if (mounted) {
+        setState(
+          () => message = 'This key is used for account access. Device removal is unavailable.',
+        );
+      }
+      return;
+    }
+    if (!context.mounted || pending || active) return;
     final epoch = generation;
     final approved = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Remove this device profile?'),
-        content: const Text(
-          'This deletes the local FortisNet VPN configuration, pending invitation and device signing key. '
-          'You will need a new invitation. Ask your operator to revoke the old device on the gateway.',
+        title: Text(
+          JourneyStrings.of(context).localize('Remove this device profile?'),
+        ),
+        content: Text(
+          JourneyStrings.of(context).localize(
+            'This deletes the local FortisNet VPN configuration, pending invitation and device signing key. '
+            'You will need a new invitation. Ask your operator to revoke the old device on the gateway.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Cancel'),
+            child: Text(JourneyStrings.of(context).localize('Cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Remove profile'),
+            child: Text(JourneyStrings.of(context).localize('Remove profile')),
           ),
         ],
       ),
     );
     if (!mounted || approved != true || epoch != generation || active) return;
+    if (!context.mounted ||
+        !await AccountGate.canForget(context) ||
+        !mounted ||
+        active ||
+        pending) {
+      return;
+    }
     await run('forget');
   }
 
@@ -232,6 +267,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     timer?.cancel();
     interacted = true;
     final request = ++generation;
+    final page = enrollmentEpoch;
     final enrollment = ['request', 'install', 'enroll'].contains(action);
     final payload = gateway != null
         ? {'gateway': gateway}
@@ -292,6 +328,10 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     }
     setState(() {
       pending = false;
+      if (page != enrollmentEpoch &&
+          (action == 'revocationID' || action == 'request')) {
+        return;
+      }
       if (action == 'revocationID') {
         final match = RegExp(r'^([1-9]|[12][0-9]|3[0-2]) ([0-9a-f]{64})$')
             .firstMatch(value ?? '');
@@ -410,17 +450,25 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           ? 'Protected'
           : message,
     ),
+    clearEnrollment: clearEnrollment,
     enrollment: [
       if (active)
-        const Text('Disconnect the VPN before changing device enrollment.')
+        Text(
+          JourneyStrings.of(
+            context,
+          ).localize('Disconnect the VPN before changing device enrollment.'),
+        )
       else ...[
         if (message != null && configuredShell && message != 'Disconnected')
-          Text(message!),
+          Text(JourneyStrings.of(context).localize(message!)),
         if (revocationID != null) SelectableText(revocationID!),
         if (observed && !active)
           TextButton(
             onPressed: pending ? null : () => run('revocationID'),
-            child: const Text('Show device ID for revocation'),
+            child: Text(
+              JourneyStrings.of(context)
+                  .localize('Show device ID for revocation'),
+            ),
           ),
         TextField(
           controller: input,
@@ -431,37 +479,47 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
           obscureText: true,
           maxLines: 1,
           maxLength: 65536,
-          decoration: const InputDecoration(
-            labelText: 'Invitation or signed profile',
+          decoration: InputDecoration(
+            labelText: JourneyStrings.of(context)
+                .localize('Invitation or signed profile'),
           ),
         ),
-        const Text(
-          '$enrollmentHint Enrollment sends your public key and proof to vpn.fortisnet.io. The VPN renews this certificate automatically while in use.',
+        Text(
+          JourneyStrings.of(context).polish
+              ? 'Użyj zaproszenia operatora. Rejestracja wysyła klucz publiczny i dowód do vpn.fortisnet.io. VPN automatycznie odnawia certyfikat podczas używania.'
+              : '$enrollmentHint Enrollment sends your public key and proof to vpn.fortisnet.io. The VPN renews this certificate automatically while in use.',
         ),
         FilledButton(
           onPressed: pending ? null : () => run('enroll'),
-          child: const Text('Enroll this device'),
+          child: Text(
+            JourneyStrings.of(context).localize('Enroll this device'),
+          ),
         ),
-        const Text('Manual enrollment'),
+        Text(JourneyStrings.of(context).localize('Manual enrollment')),
         Wrap(
           children: [
             TextButton(
               onPressed: pending ? null : () => run('request'),
-              child: const Text('Create proof'),
+              child: Text(JourneyStrings.of(context).localize('Create proof')),
             ),
             TextButton(
               onPressed: pending ? null : () => run('install'),
-              child: const Text('Install profile'),
+              child: Text(
+                JourneyStrings.of(context).localize('Install profile'),
+              ),
             ),
           ],
         ),
         if (proof != null) SelectableText(proof!),
-        Builder(
-          builder: (context) => TextButton(
-            onPressed: pending ? null : () => confirmRemoval(context),
-            child: const Text('Forget this device'),
+        if (!configuredShell || AccountGate.signedOut(context))
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: pending ? null : () => confirmRemoval(context),
+              child: Text(
+                JourneyStrings.of(context).localize('Forget this device'),
+              ),
+            ),
           ),
-        ),
       ],
     ],
     controls: [

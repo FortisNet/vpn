@@ -2,6 +2,7 @@ import 'app_stats_footer.dart';
 import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
+import 'journey_strings.dart';
 
 import 'dart:async';
 import 'dart:io';
@@ -64,7 +65,15 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   final invitation = TextEditingController();
   String? enrollmentMessage;
 
+  int enrollmentEpoch = 0;
+  void clearEnrollment() {
+    enrollmentEpoch++;
+    invitation.clear();
+    setState(() => enrollmentMessage = null);
+  }
+
   Future<void> showDeviceID() async {
+    final page = enrollmentEpoch;
     if (updating || !foreground) return;
     final epoch = lifecycle;
     setState(() => updating = true);
@@ -77,7 +86,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       updating = false;
-      if (epoch != lifecycle) return;
+      if (epoch != lifecycle || page != enrollmentEpoch) return;
       final match = RegExp(r'^([1-9]|[12][0-9]|3[0-2]) ([0-9a-f]{64})$')
           .firstMatch(value ?? '');
       enrollmentMessage = match == null
@@ -89,28 +98,59 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   Future<void> updateDevice({bool forget = false}) async {
     if (updating || !foreground) return;
     final epoch = lifecycle;
+    final page = enrollmentEpoch;
     final payload = enrollmentRequest(invitation.text);
     if (forget) {
+      if (!await AccountGate.canForget(context)) {
+        if (mounted) {
+          setState(
+            () => enrollmentMessage = 'This key is used for account access. Device removal is unavailable.',
+          );
+        }
+        return;
+      }
+      if (!mounted ||
+          updating ||
+          epoch != lifecycle ||
+          page != enrollmentEpoch) {
+        return;
+      }
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Remove device credentials?'),
-          content: const Text(
-            'This deletes your local signing key and VPN profile. Ask the operator to revoke the device on the gateway.',
+          title: Text(
+            JourneyStrings.of(context).localize('Remove device credentials?'),
+          ),
+          content: Text(
+            JourneyStrings.of(context).localize(
+              'This deletes your local signing key and VPN profile. Ask the operator to revoke the device on the gateway.',
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
+              child: Text(JourneyStrings.of(context).localize('Cancel')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Remove'),
+              child: Text(JourneyStrings.of(context).localize('Remove')),
             ),
           ],
         ),
       );
-      if (!mounted || confirmed != true || epoch != lifecycle) return;
+      if (!mounted ||
+          confirmed != true ||
+          epoch != lifecycle ||
+          page != enrollmentEpoch) {
+        return;
+      }
+      if (!await AccountGate.canForget(context) ||
+          !mounted ||
+          epoch != lifecycle ||
+          page != enrollmentEpoch ||
+          updating) {
+        return;
+      }
     }
     setState(() {
       updating = true;
@@ -133,9 +173,11 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       updating = false;
       device = null;
       missingProfile = false;
-      if (epoch == lifecycle) {
+      if (epoch == lifecycle && page == enrollmentEpoch) {
         enrollmentMessage = !ok
-            ? 'Device update failed. Check your invitation and network.'
+            ? forget
+                  ? 'Could not remove device credentials. Check the device profile before retrying.'
+                  : 'Device update failed. Check your invitation and network.'
             : forget
             ? 'Local credentials removed.'
             : 'Device enrolled. Connect when ready.';
@@ -571,24 +613,40 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                 ? 'Disconnected'
                 : message),
       ),
+      clearEnrollment: clearEnrollment,
       enrollment: [
         if (running)
-          const Text('Disconnect the VPN before changing device enrollment.')
+          Text(
+            JourneyStrings.of(
+              context,
+            ).localize('Disconnect the VPN before changing device enrollment.'),
+          )
         else if (managed || device == false) ...[
-          if (enrollmentMessage != null) SelectableText(enrollmentMessage!),
-          if (managed)
-            TextButton(
-              onPressed: updating ? null : showDeviceID,
-              child: const Text('Show device ID for revocation'),
+          if (enrollmentMessage != null)
+            SelectableText(
+              JourneyStrings.of(context).localize(enrollmentMessage!),
             ),
           if (managed)
             TextButton(
+              onPressed: updating ? null : showDeviceID,
+              child: Text(
+                JourneyStrings.of(context)
+                    .localize('Show device ID for revocation'),
+              ),
+            ),
+          if (managed &&
+              (!AccountGate.present(context) || AccountGate.signedOut(context)))
+            TextButton(
               onPressed: updating ? null : () => updateDevice(forget: true),
-              child: const Text('Forget this device'),
-            )
-          else ...[
-            const Text(
-              '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
+              child: Text(
+                JourneyStrings.of(context).localize('Forget this device'),
+              ),
+            ),
+          if (!managed) ...[
+            Text(
+              JourneyStrings.of(context).polish
+                  ? 'Użyj zaproszenia operatora. Ruch wszystkich aplikacji przejdzie przez tę bramę. Podczas rejestracji i odnawiania klucz publiczny oraz dowód są wysyłane do vpn.fortisnet.io poza tunelem.'
+                  : '$enrollmentHint The VPN routes all apps through that gateway. Enrollment and automatic renewal send a public key and proof to vpn.fortisnet.io outside the tunnel.',
             ),
             TextField(
               controller: invitation,
@@ -598,16 +656,23 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
               enableSuggestions: false,
               enabled: !updating,
               maxLength: 1024,
-              decoration: const InputDecoration(labelText: 'App invitation'),
+              decoration: InputDecoration(
+                labelText: JourneyStrings.of(context)
+                    .localize('App invitation'),
+              ),
             ),
             FilledButton(
               onPressed: updating ? null : () => updateDevice(),
-              child: const Text('Enroll this device'),
+              child: Text(
+                JourneyStrings.of(context).localize('Enroll this device'),
+              ),
             ),
           ],
         ] else
-          const Text(
-            'Device enrollment is unavailable for this VPN configuration.',
+          Text(
+            JourneyStrings.of(context).localize(
+              'Device enrollment is unavailable for this VPN configuration.',
+            ),
           ),
       ],
       controls: [

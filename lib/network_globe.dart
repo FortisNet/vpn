@@ -1,3 +1,5 @@
+import 'journey_strings.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -104,10 +106,10 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
             // keeps a leader line to the actual location.
             var step = 0;
             while (markers.any(
-              (marker) => (marker.position - position).distance < 23,
+              (marker) => (marker.position - position).distance < 48,
             )) {
               final angle = step * math.pi / 3;
-              final distance = 24.0 * (1 + step ~/ 6);
+              final distance = 49.0 * (1 + step ~/ 6);
               position =
                   projected.position + Offset.fromDirection(angle, distance);
               step++;
@@ -144,8 +146,8 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
                 ),
                 for (final marker in markers)
                   Positioned(
-                    left: marker.position.dx - 11,
-                    top: marker.position.dy - 11,
+                    left: marker.position.dx - 24,
+                    top: marker.position.dy - 24,
                     child: _NodeMarker(
                       node: marker.city.first,
                       count: marker.city.length,
@@ -221,14 +223,14 @@ class _NetworkGlobeState extends State<NetworkGlobe> {
       Padding(
         padding: const EdgeInsets.only(left: 5),
         child: IconButton.outlined(
-          tooltip: label,
+          tooltip: JourneyStrings.of(context).localize(label),
           onPressed: callback,
           style: IconButton.styleFrom(
             foregroundColor: Palette.secondary,
             side: const BorderSide(color: Palette.line),
             backgroundColor: Palette.map,
-            fixedSize: const Size.square(36),
-            minimumSize: const Size.square(36),
+            fixedSize: const Size.square(48),
+            minimumSize: const Size.square(48),
             padding: EdgeInsets.zero,
           ),
           icon: Icon(icon, size: 17),
@@ -270,7 +272,7 @@ class _NodeMarker extends StatelessWidget {
             onTap: onSelect,
             mouseCursor: SystemMouseCursors.click,
             child: SizedBox.square(
-              dimension: 22,
+              dimension: 48,
               child: Center(
                 child: Container(
                   width: count > 1

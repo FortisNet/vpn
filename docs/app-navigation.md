@@ -23,6 +23,53 @@ While a saved session is being checked, **Account** opens its current status.
   [iOS registration export](../ios/README.md#guest-registration-in-a-testflight-build)
   before distributing a build.
 
+## Stage 3.15 guest and device safety
+
+The account gate owns connection intent. The directory supplies a location
+preference. Only the native VPN client can confirm the tunnel.
+
+1. Open Home. The app checks the public offer. An early Connect tap shares
+   the pending lookup. Looking at the offer or selecting a city spends no time.
+2. Tap the free button or a server. With a valid guest offer, device setup
+   runs on Home. A failed lookup shows **Retry connection**. For example,
+   if the server returns 503, retry checks the offer again. A server that
+   explicitly requires an account follows the account flow.
+3. Open Statistics while a lookup is slow. The pending tap is cancelled.
+   A late response cannot connect from the Statistics screen. If an account
+   action opens the drawer, the dashboard closes its own pushed page first.
+4. Select London on the globe to return to Home. The free action now names
+   London. Tap it separately to connect. A free period requires VPN permission
+   and server acceptance. Disconnecting does not pause the period.
+
+The Statistics header follows the dashboard's verification state. Hide public
+IP also hides the gateway in My Client. Tablets with at least 720 logical
+pixels of width and a shortest side above 600 keep the country and device
+sidebar. Phone layouts use the cog menu. The globe markers and period choices
+have at least 48 logical pixels of touch area in each direction.
+
+Manual enrollment and consumer access share a signing key. Removing it while
+a guest binding or account session survives would strand that identity.
+The app hides removal for active profiles and rechecks secure storage before
+deleting a manual key. A failed check leaves the key intact. Leaving the
+enrollment page clears invitations, proofs and displayed IDs. A reply from
+the old page cannot repopulate a new page.
+
+### How to check a release
+
+Run `flutter test --no-pub test/consumer_hardening_test.dart` and
+`sh tool/test-direct-windows.sh`. The second command includes the guest
+registration and delayed-offer cases in direct mode. Also run the native
+Android unit tests and `sh tool/test-ios-isolated.sh`. Check the exported
+IPA with `sh tool/check-ios-binding.sh path/to/app.ipa` after signing.
+
+Use a real iPhone for the system permission sheet and verified exit. A
+simulator can fail to read Network Extension preferences even when account
+and directory requests succeed. It should say that VPN status is unavailable
+in the simulator. Verify a clean install and an upgrade separately. On each,
+check the guest retry, a real connection, reconnect within the same window,
+expiry, optional account linking, large text, Polish navigation and screen
+reader announcements. Keep account and gateway credentials out of reports.
+
 ## Support and diagnostics
 
 Choose **Help Desk** below **Logs** in the cog menu. **Visit website**
@@ -56,7 +103,7 @@ The account shell and platform dashboards have separate widget trees.
 | --- | --- | --- |
 | Mac dashboard with Quick Connect | [DiscoveryDashboard](../lib/discovery_dashboard.dart), [ConnectionHeader](../lib/connection_header.dart) | Check the `discovery` flag and debug control path. A preview or link harness can bypass this dashboard. |
 | Android or iPhone | [AndroidLab](../lib/android_lab.dart), [IosVpnApp](../lib/ios_vpn.dart), [ServerAtlas](../lib/mobile_dashboard.dart) | Trace the platform callbacks supplied to the shared directory. A directory-only view can browse without a VPN controller. |
-| Standalone tablet sidebar | [Tablet layout](../lib/tablet_dashboard.dart) | This file is part of the mobile dashboard library. Check both the available width and shortest side. |
+| Tablet sidebar | [Tablet layout](../lib/tablet_dashboard.dart) | This file is part of the mobile dashboard library. Check both the available width and shortest side. |
 | Cog, login, device details, privacy or logs | [Account view](../lib/account_view.dart), [account state](../lib/account.dart), [log drawer](../lib/log_drawer.dart) | The cog opens My Account and Logs. The Mac dashboard registers Refresh with `bindDirectory`. Hide public IP is available under My Account before login. |
 | Sample nodes or simulated connections | [Preview service](../lib/Service/preview_vpn_service.dart) | The preview also supplies local map coordinates. Its connection result cannot establish that internet traffic used a gateway. |
 

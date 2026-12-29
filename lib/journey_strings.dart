@@ -1,4 +1,5 @@
 import 'free_window.dart';
+import 'mobile_polish.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
@@ -8,12 +9,17 @@ class JourneyStrings {
   const JourneyStrings(this.locale);
   final Locale locale;
   static const supported = [Locale('en'), Locale('pl')];
-  static JourneyStrings of(BuildContext context) =>
-      JourneyStrings(Localizations.localeOf(context));
+  static JourneyStrings of(BuildContext context) => JourneyStrings(
+    Localizations.maybeLocaleOf(context) ?? const Locale('en'),
+  );
   bool get polish => locale.languageCode == 'pl';
-  String tryFree(String period) => polish
-      ? 'Wypróbuj za darmo przez ${duration(period)}'
-      : 'Try $period free';
+  String tryFree(String period, {String? city}) {
+    final action = polish
+        ? 'Wypróbuj za darmo przez ${duration(period)}'
+        : 'Try $period free';
+    return city == null ? action : '$action · $city';
+  }
+
   String duration(String period) => polish
       ? period
             .replaceAll(' days', ' dni')
@@ -105,6 +111,8 @@ class JourneyStrings {
   String get automatic => polish ? 'Szybkie połączenie' : 'Quick Connect';
   String localize(String value) => !polish
       ? value
+      : value.startsWith('Slot ') && value.contains('. Share this')
+      ? 'Miejsce ${value.split('.').first.substring(5)}. Udostępnij odcisk tylko operatorowi, aby unieważnić urządzenie.${value.contains('\n') ? '\n${value.split('\n').last}' : ''}'
       : value.startsWith('Protected · Verified exit · ')
       ? value.replaceFirst(
           'Protected · Verified exit · ',
@@ -147,6 +155,7 @@ class JourneyStrings {
               'Payments': 'Płatności',
               'Devices': 'Urządzenia',
               'Settings': 'Ustawienia',
+              ...mobilePolish,
               'My Account': 'Moje konto',
               'Quick Connect': 'Szybkie połączenie',
               'Connect': 'Połącz',

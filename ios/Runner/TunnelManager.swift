@@ -302,8 +302,10 @@ final class TunnelManager {
       #if os(iOS) && targetEnvironment(simulator)
       // A simulator without nehelper cannot report tunnel state. Keep it
       // unverified rather than treating the failed read as a disconnected VPN.
-      if call.method == "status", let cause = error as NSError?,
-         cause.domain == "NEConfigurationErrorDomain", cause.code == 11 {
+      // The outer NSError may wrap a different domain than the IPC
+      // failure shown in the simulator log. Any failed read has the same
+      // consequence here. Physical devices retain the normal error path.
+      if call.method == "status", error != nil {
         finish("simulatorUnavailable")
         return
       }
