@@ -174,7 +174,7 @@ class _MobileDashboardState extends State<MobileDashboard> {
     final footer = widget.footer;
     final page = Scaffold(
       bottomNavigationBar: footer == null
-          ? null
+          ? AccountGate.mobileTimer(context)
           : ValueListenableBuilder(
               valueListenable: directory,
               builder: (_, snapshot, _) => ValueListenableBuilder(
@@ -786,8 +786,6 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
             ),
           if (clientIp != null && !AccountGate.hideIp(context))
             Text('IP · $clientIp'),
-          if (!phone.active && period != null)
-            Text(strings.trialDetails(period)),
           const SizedBox(height: 8),
           if (!phone.active)
             FilledButton(
@@ -805,8 +803,6 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               child: Text(
                 primary != null
                     ? strings.localize(primary)
-                    : period != null
-                    ? strings.tryFree(period, city: explicitChoice?.city)
                     : explicitChoice == null
                     ? strings.automatic
                     : strings.connectTo(explicitChoice!.city),

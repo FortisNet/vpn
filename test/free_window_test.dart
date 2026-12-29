@@ -14,6 +14,56 @@ void main() {
     'nextAt': '2030-01-01T13:00Z',
   };
   const en = JourneyStrings(Locale('en')), pl = JourneyStrings(Locale('pl'));
+  testWidgets(
+    'compact strip uses the actual duration, local deadline and next allowance',
+    (t) async {
+      var now = DateTime.utc(2030, 1, 1, 10, 7, 30);
+      Future<void> render(Map<String, dynamic> window) async {
+        final plan = AccountPlan.fromJson({
+          'devices': [],
+          'free': window,
+          'access': {'version': 1, 'serverTime': now.toIso8601String()},
+        });
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: FreeTimer(
+                plan: plan,
+                visible: true,
+                refresh: () {},
+                serverNow: () => now,
+                compact: true,
+              ),
+            ),
+          ),
+        );
+      }
+
+      await render(ready);
+      expect(find.textContaining('15 min free'), findsNothing);
+      await render(active);
+      expect(find.text('07:30 left · 50%'), findsOneWidget);
+      expect(
+        t
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.5,
+      );
+      expect(find.textContaining('Ends at'), findsOneWidget);
+      now = now.add(const Duration(seconds: 450));
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text('Checking access…'), findsOneWidget);
+      await render({...ready, 'state': 'waiting', 'nextAt': active['nextAt']});
+      expect(
+        find.textContaining('Next free 15 min in 2:45:00'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Available at'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    },
+  );
   test('invalid previews never become an offer', () {
     for (final invalid in [
       null,

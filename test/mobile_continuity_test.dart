@@ -182,6 +182,13 @@ void main() {
         );
         await t.pumpAndSettle();
         await t.tap(find.text('Quick Connect'));
+        if (free) {
+          await t.pumpAndSettle();
+          expect(api.binds, 0);
+          expect(find.text('Use 15 min free?'), findsOneWidget);
+          await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
+          await t.pumpAndSettle();
+        }
         await t.pump();
         expect(api.binds, 1);
         if (route == 'Statistics' || route == 'Device enrollment') {
@@ -355,6 +362,8 @@ void main() {
     );
     await t.pumpAndSettle();
     await t.tap(find.byType(FilledButton).first);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
     await t.pumpAndSettle();
     expect(api.events, contains('vpn/device/finish'));
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);

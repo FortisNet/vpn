@@ -171,8 +171,8 @@ const mobilePolish = <String, String>{
   'No matching locations': 'Brak pasujących lokalizacji',
   'Save client statistics': 'Zapisuj statystyki klienta',
   'Keep seven days on this device. Turning this off clears the history.': 'Zachowaj dane z siedmiu dni na tym urządzeniu. Wyłączenie usuwa historię.',
-  'App CPU': 'CPU aplikacji',
-  'App Memory': 'Pamięć aplikacji',
+  'CPU': 'CPU',
+  'Memory': 'Pamięć',
   'VPN status is unavailable in this simulator. Use an iPhone to test the tunnel.':
       'Stan VPN jest niedostępny w symulatorze. Przetestuj tunel na iPhonie.',
   'Waiting for free access': 'Oczekiwanie na bezpłatny dostęp',

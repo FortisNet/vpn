@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'account_plan.dart';
+import 'free_window.dart';
+import 'palette.dart';
 import 'journey_strings.dart';
 
 /// Owned by the common account shell on phones, tablets and desktop.
@@ -15,9 +17,11 @@ class FreeTimer extends StatefulWidget {
     required this.refresh,
     this.plans,
     this.serverNow,
+    this.compact = false,
   });
   final AccountPlan plan;
   final bool visible;
+  final bool compact;
   final VoidCallback refresh;
   final VoidCallback? plans;
   // Tests advance the UI and the server clock together without sleeping.
@@ -90,6 +94,12 @@ class _FreeTimerState extends State<FreeTimer> {
     final strings = JourneyStrings.of(context);
     final window = widget.plan.window!;
     final left = seconds;
+    if (widget.compact) {
+      if (window.state == 'ready') return const SizedBox.shrink();
+      final now =
+          widget.serverNow?.call() ?? widget.plan.estimatedNow(DateTime.now());
+      return _WindowStrip(window: window, left: left, now: now);
+    }
     final text = strings.windowText(window, left);
     return Wrap(
       alignment: WrapAlignment.center,
@@ -108,6 +118,105 @@ class _FreeTimerState extends State<FreeTimer> {
             child: Text(strings.polish ? 'Zobacz plany' : 'View plans'),
           ),
       ],
+    );
+  }
+}
+
+/// Deadlines come from the account snapshot. Local time is only for display.
+/// A zero countdown asks the account service for the next state.
+class _WindowStrip extends StatelessWidget {
+  const _WindowStrip({
+    required this.window,
+    required this.left,
+    required this.now,
+  });
+  final FreeWindow window;
+  final int left;
+  final DateTime now;
+
+  String deadline(BuildContext context) {
+    final end = window.deadline!.toLocal();
+    final locale = MaterialLocalizations.of(context);
+    final clock = locale.formatTimeOfDay(
+      TimeOfDay.fromDateTime(end),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return DateUtils.isSameDay(now.toLocal(), end)
+        ? clock
+        : '${locale.formatMediumDate(end)} · $clock';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = JourneyStrings.of(context);
+    final pl = strings.polish;
+    final active = window.state == 'active';
+    final fraction = (left / (60 * window.minutes)).clamp(0.0, 1.0);
+    final clock = freeClock(left);
+    final at = deadline(context);
+    final amount = strings.duration(freeDuration(window.minutes));
+    final percent = (fraction * 100).ceil();
+    final main = left <= 0
+        ? strings.windowText(window, left)
+        : active
+        ? (pl ? 'Pozostało $clock · $percent%' : '$clock left · $percent%')
+        : window.registrationWait
+        ? (pl ? 'Dostęp za $clock' : 'Free access in $clock')
+        : (pl ? 'Kolejne $amount za $clock' : 'Next free $amount in $clock');
+    final detail = active
+        ? (pl ? 'Koniec o $at' : 'Ends at $at')
+        : (pl ? 'Dostęp od $at' : 'Available at $at');
+    final color = active && left <= 120 ? Colors.amber : Palette.accent;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      color: Palette.sidebar,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (window.registrationWait && left > 0)
+            Text(
+              strings.windowText(window, left, announce: true),
+              style: const TextStyle(fontSize: 12),
+            ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 10,
+            runSpacing: 2,
+            children: [
+              Text(
+                main,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
+              if (left > 0)
+                Text(
+                  detail,
+                  style: const TextStyle(
+                    color: Palette.secondary,
+                    fontSize: 13,
+                  ),
+                ),
+            ],
+          ),
+          if (active && left > 0) ...[
+            const SizedBox(height: 6),
+            ExcludeSemantics(
+              child: LinearProgressIndicator(
+                value: fraction,
+                minHeight: 4,
+                borderRadius: BorderRadius.circular(2),
+                color: color,
+                backgroundColor: Palette.line,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

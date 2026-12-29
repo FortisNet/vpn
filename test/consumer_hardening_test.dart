@@ -150,7 +150,7 @@ void main() {
     final globe = t.widget<NetworkGlobe>(find.byType(NetworkGlobe));
     globe.onSelect(globe.nodes.first);
     await t.pumpAndSettle();
-    expect(find.text('Try 1 hour free · London'), findsOneWidget);
+    expect(find.text('Connect to London'), findsOneWidget);
   }, skip: !directProduct);
 
   for (final width in [320.0, 390.0]) {
@@ -318,6 +318,36 @@ void main() {
     expect(find.textContaining('Slot 3'), findsNothing);
   });
 
+  testWidgets(
+    'free offer is on demand for Quick Connect and country, Cancel spends nothing',
+    (t) async {
+      final api = await home(t);
+      api.offer.complete({
+        'deviceFirst': true,
+        'devicePlatforms': [Platform.operatingSystem],
+        'free': {'firstMinutes': 60, 'minutes': 15, 'everyMinutes': 180},
+      });
+      await t.pumpAndSettle();
+      expect(find.textContaining('Eligible new devices'), findsNothing);
+      for (final action in ['Quick Connect', 'United Kingdom', 'London']) {
+        if (action == 'London') {
+          await t.tap(find.byTooltip('Expand United Kingdom'));
+          await t.pumpAndSettle();
+        }
+        expect(find.text(action), findsOneWidget, reason: action);
+        await t.tap(find.text(action));
+        await t.pumpAndSettle();
+        expect(find.text('Use 1 hour free?'), findsOneWidget);
+        expect(find.textContaining('15 min every 3 hours'), findsOneWidget);
+        expect(find.textContaining('not signed in'), findsOneWidget);
+        await t.tap(find.text('Cancel'));
+        await t.pumpAndSettle();
+        expect(api.registrations, 0);
+        expect(find.byType(AlertDialog), findsNothing);
+      }
+    },
+    skip: !directProduct,
+  );
   testWidgets('guest registration retries inline using the same installation', (
     t,
   ) async {
@@ -338,8 +368,15 @@ void main() {
       'devicePlatforms': [Platform.operatingSystem],
       'free': {'firstMinutes': 60},
     });
+    Future<void> confirm() async {
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
+      await t.pumpAndSettle();
+    }
+
     for (final label in ['Quick Connect', 'Retry connection']) {
       await t.tap(find.text(label));
+      await confirm();
       await t.pumpAndSettle();
       expect(find.byType(Drawer), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
@@ -351,6 +388,7 @@ void main() {
     expect(api.registrations, 2);
     api.linked = true;
     await t.tap(find.text('Retry connection'));
+    await confirm();
     await t.pumpAndSettle();
     expect(find.text('Retry connection'), findsNothing);
     await t.tap(find.text('Sign in'));
@@ -372,6 +410,7 @@ void main() {
     expect(api.registrations, 3);
     expect(find.text('Sign in'), findsNothing);
     await t.tap(find.byType(FilledButton).first);
+    await confirm();
     await t.pumpAndSettle();
     expect(api.registrations, 4);
   }, skip: !directProduct);

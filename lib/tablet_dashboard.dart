@@ -241,7 +241,6 @@ class _TabletDashboardState extends State<_TabletDashboard> {
   @override
   Widget build(BuildContext context) {
     final strings = JourneyStrings.of(context);
-    final period = AccountGate.freePeriod(context);
     final primary = AccountGate.primaryAction(context);
     final pins = widget.points;
     final node = widget.connected;
@@ -401,22 +400,15 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                       if (AccountGate.present(context) &&
                           !widget.vpn.active &&
                           query.isEmpty) ...[
-                        if (period != null)
-                          Text(strings.trialDetails(period), style: muted),
                         const SizedBox(height: 8),
                         FilledButton(
                           onPressed: widget.quick,
                           child: Text(
                             primary != null
                                 ? strings.localize(primary)
-                                : period == null
-                                ? widget.selectedCity == null
-                                      ? strings.automatic
-                                      : strings.connectTo(widget.selectedCity!)
-                                : strings.tryFree(
-                                    period,
-                                    city: widget.selectedCity,
-                                  ),
+                                : widget.selectedCity == null
+                                ? strings.automatic
+                                : strings.connectTo(widget.selectedCity!),
                           ),
                         ),
                         if (widget.selectedCity != null)

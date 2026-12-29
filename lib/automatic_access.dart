@@ -88,7 +88,7 @@ extension _AutomaticAccess on _AccountGateState {
       } else {
         openAccount(reload: false);
       }
-    } else if (!active) {
+    } else if (!active && plan?.eligible != true) {
       await openNotice();
     }
   }

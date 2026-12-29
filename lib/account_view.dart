@@ -468,7 +468,9 @@ extension _View on _AccountGateState {
                   ),
                 ],
               ),
-            if (plan?.window != null && api.session != null)
+            if (openMobile == null &&
+                plan?.window != null &&
+                api.session != null)
               FreeTimer(
                 plan: plan!,
                 visible: foreground,
@@ -511,6 +513,19 @@ extension _View on _AccountGateState {
                   activationVersion: activationVersion,
                   personal: personalAccount,
                   waiting: waitingForWindow,
+                  mobileTimer:
+                      openMobile != null &&
+                          api.session != null &&
+                          plan?.window != null &&
+                          plan!.access['paidCoverage'] != true &&
+                          (!active || plan!.free)
+                      ? FreeTimer(
+                          plan: plan!,
+                          visible: foreground,
+                          refresh: sync,
+                          compact: true,
+                        )
+                      : null,
                   manualRemoval:
                       manualKeyOnly &&
                       api.session == null &&

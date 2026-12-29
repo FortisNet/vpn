@@ -10,6 +10,7 @@ import 'statistics_panel.dart';
 import 'package:local_auth/local_auth.dart';
 
 import 'free_timer.dart';
+import 'free_confirmation.dart';
 import 'free_delivery.dart';
 import 'device_registration.dart';
 
@@ -459,6 +460,8 @@ class AccountGate extends StatefulWidget {
       context.findAncestorStateOfType<_AccountGateState>() != null;
   static String? freePeriod(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_Privacy>()?.period;
+  static Widget? mobileTimer(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.mobileTimer;
   static bool waiting(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_Privacy>()?.waiting ?? false;
   static bool manualRemovalVisible(BuildContext context) =>
@@ -844,6 +847,27 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     final quick = login && devicePeriod != null;
     if ((freeStart || openMobile != null) && quick && requested && !busy) {
+      final preview = _previewTerms;
+      if (openMobile != null && preview != null) {
+        final accepted = await confirmFreeTime(
+          context,
+          preview,
+          signedIn: false,
+          registration: true,
+        );
+        if (!accepted ||
+            !mounted ||
+            !foreground ||
+            intent != resumeConnection ||
+            api.session != null ||
+            !requested ||
+            busy ||
+            preview != _previewTerms) {
+          prompting = false;
+          if (intent == resumeConnection) resumeConnection = null;
+          return;
+        }
+      }
       finishTrialMeasurement(false);
       trialMeasurement = diagnostics.trialStart();
       measurementDeadline = Timer(
@@ -859,7 +883,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         _registeringForConnect = true;
         _registrationInterrupted = false;
         try {
-          await run(startDevice);
+          await run(() => startDevice(confirmed: preview));
         } finally {
           _registeringForConnect = false;
           if (mounted) {
@@ -1106,6 +1130,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   String? devicePeriod;
+  FreeTerms? _previewTerms;
   // No price has been confirmed while the public offer is loading or offline.
   bool previewAvailable = false;
   bool deviceSetupAvailable = false;
@@ -1152,7 +1177,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> startDevice() async {
+  Future<void> startDevice({FreeTerms? confirmed}) async {
     consent = true;
     var invited = false;
     final session = await diagnostics.registration(
@@ -1209,7 +1234,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         !active &&
         plan?.eligible == true &&
         directProduct) {
-      await startFreeWindow();
+      await startFreeWindow(confirmed: confirmed);
     }
     if (!requested || !active) await refresh();
   }
@@ -1217,7 +1242,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   static const welcomeKey = 'fortis.vpn.welcome.v1';
   // Recheck the original tap after the OS permission sheet. A background
   // refresh or stale sign-in must never spend a new window.
-  Future<void> startFreeWindow() async {
+  Future<void> startFreeWindow({FreeTerms? confirmed}) async {
     final session = api.session;
     final intent = resumeConnection;
     final device = plan?.devices.where((d) => d.local).firstOrNull?.id;
@@ -1226,6 +1251,30 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         plan?.eligible != true ||
         !directProduct) {
       return;
+    }
+    final terms = accountTerms(plan!.window!);
+    if (openMobile != null && terms != confirmed) {
+      final overlay = navigator.currentState?.overlay?.context;
+      final accepted =
+          overlay != null &&
+          await confirmFreeTime(
+            overlay,
+            terms,
+            signedIn: !guest,
+            registration: false,
+          );
+      if (!accepted ||
+          !mounted ||
+          !foreground ||
+          !requested ||
+          intent != resumeConnection ||
+          api.session != session ||
+          plan?.eligible != true ||
+          accountTerms(plan!.window!) != terms) {
+        if (intent == resumeConnection) resumeConnection = null;
+        finishTrialMeasurement(false);
+        return;
+      }
     }
     if (await native.invokeMethod<String>('prepareVpn') != 'ok') {
       throw const AccountFailure(
@@ -1476,6 +1525,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
                   ) ==
                   true;
           devicePeriod = deviceSetupAvailable ? period : null;
+          _previewTerms = devicePeriod == null
+              ? null
+              : signupTerms(result['free']);
         });
       }
     } on AccountWithheld {
@@ -2711,6 +2763,7 @@ class _Privacy extends InheritedWidget {
     required this.personal,
     required this.waiting,
     required this.manualRemoval,
+    required this.mobileTimer,
     required this.period,
     required super.child,
   });
@@ -2719,6 +2772,7 @@ class _Privacy extends InheritedWidget {
   final int activationVersion;
   final String? period;
   final bool? personal;
+  final Widget? mobileTimer;
   final bool manualRemoval, waiting;
   final bool hidden;
   @override
@@ -2730,6 +2784,7 @@ class _Privacy extends InheritedWidget {
       activationVersion != oldWidget.activationVersion ||
       hidden != oldWidget.hidden ||
       personal != oldWidget.personal ||
+      mobileTimer != oldWidget.mobileTimer ||
       waiting != oldWidget.waiting ||
       manualRemoval != oldWidget.manualRemoval;
 }

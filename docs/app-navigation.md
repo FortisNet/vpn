@@ -10,6 +10,24 @@ the device has VPN access. **Not now** dismisses the sign-in question.
 link before it is applied. **Signed in** opens the account drawer directly.
 While a saved session is being checked, **Account** opens its current status.
 
+### Starting a free window
+
+Quick Connect, a country and an individual gateway use the same confirmation.
+The public offer supplies the introductory minutes, recurring minutes and interval.
+Registration verifies the actual allowance. If it differs from the preview, ask
+again before requesting any time. Cancel leaves the window unstarted. Existing
+paid access and reconnects within an active window skip this step.
+
+For example, an eligible device starting at 10:00 with a 60-minute introduction,
+15 recurring minutes and a 180-minute interval sees 30:00 and 50% left at 10:30.
+Protection ends at 11:00. The next period is available at 13:00, three hours
+after the start. With a different policy the app displays the returned amounts.
+The countdown uses the account clock. Local time and date labels are for display.
+A disconnect does not pause the timer. At zero the app requests fresh account
+state. The countdown itself never grants access.
+
+### Navigation
+
 - **Cog → Statistics** pushes a page with **The Globe**, **The network**
   and **My Client**. Selecting a marker returns to the servers. A selection
   is a preference and never authorizes a connection.
@@ -30,8 +48,8 @@ preference. Only the native VPN client can confirm the tunnel.
 
 1. Open Home. The app checks the public offer. An early Connect tap shares
    the pending lookup. Looking at the offer or selecting a city spends no time.
-2. Tap the free button or a server. With a valid guest offer, device setup
-   runs on Home. A failed lookup shows **Retry connection**. For example,
+2. Tap Quick Connect or a server. Confirm the offer to start setup
+   on Home. A failed lookup shows **Retry connection**. For example,
    if the server returns 503, retry checks the offer again. A server that
    explicitly requires an account follows the account flow.
 3. Open Statistics while a lookup is slow. The pending tap is cancelled.
@@ -431,7 +449,7 @@ to see its own history and select it again to restore both transfer rates.
 The tray still uses one minute of samples. The live panel does not write its
 samples to disk or read back the separate seven-day usage summaries.
 
-The [dashboard footer](../lib/app_stats_footer.dart) shows App CPU and App Memory
+The [dashboard footer](../lib/app_stats_footer.dart) shows CPU and Memory
 on one line. Connected sessions reuse tunnel updates, including the packet
 provider on Apple devices. While disconnected, the foreground app samples its
 own process every five seconds. These idle samples stay out of usage history.
