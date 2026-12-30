@@ -36,6 +36,7 @@ Future<bool> confirmFreeTime(
   BuildContext context,
   FreeTerms terms, {
   required bool signedIn,
+  bool subscriptions = false,
   required bool registration,
 }) async {
   final strings = JourneyStrings.of(context);
@@ -47,7 +48,7 @@ Future<bool> confirmFreeTime(
             ? 'Brak aktywnej subskrypcji.'
             : 'You don’t have an active subscription.')
       : (pl ? 'Nie jesteś zalogowany.' : 'You’re not signed in.');
-  final lines = <String>[account];
+  final lines = <String>[if (!signedIn || subscriptions) account];
   if (registration) {
     lines.add(
       pl

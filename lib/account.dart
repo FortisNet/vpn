@@ -12,6 +12,7 @@ import 'section_tabs.dart';
 import 'package:local_auth/local_auth.dart';
 
 import 'free_timer.dart';
+import 'free_window.dart' show freeDuration;
 import 'free_confirmation.dart';
 import 'free_delivery.dart';
 import 'device_registration.dart';
@@ -45,6 +46,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'enrollment.dart';
 import 'account_plan.dart';
+import 'commerce_policy.dart';
 import 'store_purchases.dart';
 import 'Service/directory.dart' show listingWithheld;
 import 'product_directory.dart';
@@ -292,7 +294,9 @@ class AccountGate extends StatefulWidget {
     // Preserve the device, but explain why Connect needs another tap.
     if (gate._registeringForConnect) {
       gate._registrationInterrupted = true;
-    } else if (gate.preparing && gate.requested && gate.plan?.eligible == true) {
+    } else if (gate.preparing &&
+        gate.requested &&
+        gate.plan?.eligible == true) {
       // Registration can already be complete while permission or pins
       // are pending. The submitted guard above protects accepted binds.
       gate.guestFeedback = _AccountGateState._resumeFreeHint;
@@ -383,7 +387,8 @@ class AccountGate extends StatefulWidget {
             : _Protection.disconnected;
         if (status == _Protection.verified) gate.finishTrialMeasurement(true);
         if (gate._held &&
-            (status == _Protection.verified || status == _Protection.disconnected)) {
+            (status == _Protection.verified ||
+                status == _Protection.disconnected)) {
           gate.syncForeground();
         }
       }
@@ -551,8 +556,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void _checkUpdates() {
     updateTimer?.cancel();
     if (!foreground || updates == null) return;
-    unawaited(updates!.refresh(withheld: () async =>
-        await widget.withheld() || !mounted || !foreground));
+    unawaited(
+      updates!.refresh(
+        withheld: () async =>
+            await widget.withheld() || !mounted || !foreground,
+      ),
+    );
     updateTimer = Timer(const Duration(minutes: 15), _checkUpdates);
   }
 
@@ -658,7 +667,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   Future<void> loadPayments({bool newest = false}) async {
-    if (plan?.shared == true) {
+    if (!commerce.payments) {
       payments = [];
       cursor = null;
       return;
@@ -794,7 +803,20 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (mounted) setState(() => reconnect = enabled);
   }
 
-  _AccountTab accountTab = _AccountTab.subscriptions;
+  CommercePolicy publicCommerce = CommercePolicy.hidden;
+  CommercePolicy get commerce {
+    final policy = api.session == null
+        ? publicCommerce
+        : plan?.commerce ?? CommercePolicy.hidden;
+    return purchasesEnabled ? policy : policy.withoutSales();
+  }
+
+  _AccountTab _selectedTab = _AccountTab.subscriptions;
+  _AccountTab get accountTab =>
+      _selectedTab == _AccountTab.payments && !commerce.payments
+      ? _AccountTab.subscriptions
+      : _selectedTab;
+  set accountTab(_AccountTab tab) => _selectedTab = tab;
   void selectAccountTab(_AccountTab tab) {
     setState(() => accountTab = tab);
     _paymentsRequested = tab == _AccountTab.payments && payments == null;
@@ -844,7 +866,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     final history = accountTab == _AccountTab.payments;
     await run(() async {
       await refresh();
-      if (mounted && api.session == session && history) {
+      if (mounted && api.session == session && history && commerce.payments) {
         await loadPayments(newest: true);
       }
     });
@@ -871,7 +893,13 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       pollApproval();
     }
     // Checkout and profile repair run their own account operations.
-    if (!reload || api.session == null) return;
+    if (!reload) return;
+    if (api.session == null) {
+      if (_readsPublicOffer && pair == null && !busy) {
+        unawaited(_unlessHeld(checkOffer));
+      }
+      return;
+    }
     if (busy) {
       _queuedProfileSession = api.session;
     } else {
@@ -1009,14 +1037,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
                 ? 'Refresh your account before connecting.'
                 : active
                 ? 'Activate this device in My Account before connecting.'
-                : 'An active VPN plan is required to connect.',
+                : 'Check VPN access on this device.',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog, false),
               child: const Text('Cancel'),
             ),
-            if (quick)
+            if (quick && commerce.subscriptions)
               TextButton(
                 onPressed: () {
                   Navigator.pop(dialog, false);
@@ -1342,6 +1370,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
             overlay,
             terms,
             signedIn: !guest,
+            subscriptions: commerce.subscriptions,
             registration: false,
           );
       if (!accepted ||
@@ -1531,7 +1560,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           }
         },
         onError: (_) {
-          if (mounted) {
+          if (mounted && commerce.billing) {
             setState(
               () => message = 'Store unavailable. Retry Restore purchases.',
             );
@@ -1558,8 +1587,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       if (api.session == null && widget.client == null && !welcomeDismissed) {
         welcomeDismissed = await storage.read(key: welcomeKey) != null;
       }
-      if (api.session == null &&
-          (widget.client == null || (direct && purchasesEnabled))) {
+      if (api.session == null && _readsPublicOffer) {
         unawaited(_unlessHeld(checkOffer));
       }
       if (api.session != null) {
@@ -1597,8 +1625,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
                     (result['free'] != null && period == null)));
         guestFeedback = null;
         setState(() {
+          publicCommerce = CommercePolicy.read(result);
           previewAvailable =
-              result['freeOnly'] != true &&
+              commerce.subscriptions &&
               WebTerm.parse(result['vpnPlans']).isNotEmpty;
           deviceSetupAvailable =
               !offerUnavailable &&
@@ -1619,7 +1648,13 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       _held = true;
     } catch (_) {
       // An unavailable offer is not a requirement to authenticate.
-      if (mounted && api.session == null) offerUnavailable = true;
+      if (mounted && api.session == null) {
+        setState(() {
+          offerUnavailable = true;
+          publicCommerce = CommercePolicy.hidden;
+          previewAvailable = false;
+        });
+      }
     }
   }
 
@@ -1758,11 +1793,20 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     timer = Timer.periodic(interval, (_) => sync());
   }
 
+  bool get _readsPublicOffer =>
+      widget.client == null || (direct && purchasesEnabled);
+
   void sync() {
-    if (!mounted || busy || api.session == null) return;
+    if (!mounted || busy || !foreground) return;
+    if (api.session == null) {
+      if (_readsPublicOffer && pair == null) unawaited(_unlessHeld(checkOffer));
+      return;
+    }
     // The user watches a payment. That is not a background read.
     run(
-      checkoutPlan != null ? loadPlan : () => _unlessHeld(loadPlan),
+      checkoutPlan != null
+          ? loadPlan
+          : () => _unlessHeld(store ? refresh : loadPlan),
       automatic: true,
       readingAccess: true,
     );
@@ -1773,7 +1817,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   void syncForeground() {
     if (!mounted || !foreground || busy) return;
     if (api.session == null) {
-      if (_held || (direct && purchasesEnabled)) {
+      if (_held || _readsPublicOffer) {
         unawaited(_unlessHeld(checkOffer));
       }
     } else if (store) {
@@ -1928,7 +1972,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         dispatchInstalled();
         if (afterRead != null && foreground && !showingSupportPage) {
           afterRead();
-        } else if (queued != null && queued == api.session && !showingSupportPage) {
+        } else if (queued != null &&
+            queued == api.session &&
+            !showingSupportPage) {
           unawaited(run(refresh, automatic: true));
         } else {
           _loadVisiblePayments();
@@ -1948,7 +1994,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         session == null) {
       return;
     }
-    if (Platform.isAndroid &&
+    if (commerce.billing &&
+        Platform.isAndroid &&
         queriedPlaySession != session &&
         plan?.id != null) {
       queriedPlaySession = session;
@@ -2071,8 +2118,12 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       context: context,
       builder: (dialog) => AlertDialog(
         title: const Text('Delete this VPN profile?'),
-        content: const Text(
-          'This permanently removes your subscription access, payment history and registration from FortisNet. Deleting your profile does not reset the free timer. Cancel recurring billing in your store first. Your local device keys stay on this device.',
+        content: Text(
+          !commerce.billing
+              ? accountText(
+                  'This removes your VPN profile and registration. Deleting the profile does not reset the free timer. Your device keys stay on this device.',
+                )
+              : 'This permanently removes your subscription access, payment history and registration from FortisNet. Deleting your profile does not reset the free timer. Cancel recurring billing in your store first. Your local device keys stay on this device.',
         ),
         actions: [
           TextButton(
@@ -2670,6 +2721,8 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     certificateCheck = null;
     stopWatchingPayment();
     plan = null;
+    publicCommerce = CommercePolicy.hidden;
+    previewAvailable = false;
     payments = null;
     cursor = null;
     approval = null;
@@ -2789,6 +2842,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         offers = offers.where((item) => ids.contains(item.id)).toList();
       }
       plan = next;
+      // Reconcile by tab identity, never by the index of a disappearing tab.
+      if (!commerce.payments && _selectedTab == _AccountTab.payments) {
+        selectAccountTab(_AccountTab.subscriptions);
+      }
       _held = false;
       if (refreshToken &&
           pushProvider != null &&

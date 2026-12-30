@@ -68,7 +68,8 @@ class Access extends AccountClient with DirectGateway {
                 'end': '2024-01-01T00:00:00Z',
               },
           },
-          'webCheckout': true,
+          'commerce': {'subscriptions': true},
+      'webCheckout': true,
         };
       default:
         throw StateError(path);

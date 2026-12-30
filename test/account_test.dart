@@ -57,6 +57,7 @@ class FakeAccount extends AccountClient {
         return {
           'expires': '2030-01-01T00:00:00Z',
           'devices': [],
+          'commerce': {'subscriptions': true, 'vouchers': true},
           'pushChannels': ['apns'],
           if (push) 'pushChannel': 'apns',
           'notifications': [
@@ -228,7 +229,7 @@ void main() {
       expect(code, findsOneWidget);
       expect(api.requests, 1);
       await tap(find.text('Cancel sign-in'));
-      expect(find.text('Subscriptions'), findsOneWidget);
+      expect(find.text('Access'), findsOneWidget);
       expect(code, findsNothing);
     },
   );

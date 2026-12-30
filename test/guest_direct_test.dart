@@ -257,7 +257,7 @@ void main() {
     expect(find.text('Buy 3 months'), findsNothing);
     await tap(t, 'Devices');
     expect(find.text('Approve another device'), findsNothing);
-    await tap(t, 'Payments');
-    expect(find.text('Only the plan owner can view payments.'), findsOneWidget);
+    expect(find.text('Payments'), findsNothing);
+    expect(api.paymentReads, 0);
   });
 }

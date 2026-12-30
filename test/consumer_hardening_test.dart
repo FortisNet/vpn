@@ -315,10 +315,8 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Moje konto'));
     await t.pumpAndSettle();
-    expect(find.text('Zaloguj się, aby skorzystać z wykupionego planu VPN.'), findsOneWidget);
-    await t.tap(find.text('Płatności'));
-    await t.pumpAndSettle();
-    expect(find.text('Zaloguj się, aby zobaczyć historię płatności.'), findsOneWidget);
+    expect(find.text('Dostęp'), findsOneWidget);
+    expect(find.text('Płatności'), findsNothing);
     await t.tap(find.text('Urządzenia'));
     await t.pumpAndSettle();
     expect(find.text('To urządzenie'), findsOneWidget);

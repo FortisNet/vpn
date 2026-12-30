@@ -1,4 +1,5 @@
 import 'free_window.dart';
+import 'commerce_policy.dart';
 import 'device_registration.dart';
 
 // A reservation is an authorization at the gateway, not a live presence signal.
@@ -168,8 +169,9 @@ class AccountPlan {
       access['capabilities'] is List &&
       (access['capabilities'] as List).contains(action);
   bool get pendingCheckout => access['checkoutState'] == 'pending';
+  late final commerce = CommercePolicy.read(snapshot);
   bool get canSubscribe =>
-      access['freeOnly'] != true && access['canSubscribe'] != false;
+      commerce.subscriptions && access['canSubscribe'] != false;
   bool get storeCoverage => sources.any(
     (s) => const {'apple', 'apple_test', 'google', 'google_test'}.contains(s),
   );
@@ -200,6 +202,7 @@ class AccountPlan {
     ...snapshot,
     'free': reply['free'],
     'access': reply['access'],
+    if (reply['commerce'] != null) 'commerce': reply['commerce'],
     'expires': reply['access']['validUntil'],
     if (reply['sources'] != null) 'sources': reply['sources'],
     if (reply['devices'] != null) 'devices': reply['devices'],
