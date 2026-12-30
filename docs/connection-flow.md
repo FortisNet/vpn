@@ -314,7 +314,66 @@ a new tunnel. No device wall clock is needed for this calculation.
 
 The tunnel checks the saved profile again at the deadline. A paid replacement cancels the stop. An unreadable profile keeps the route while the tunnel retries. The same expired free window releases the route and sends a best-effort notification if allowed. A shorter credential expiring midway through a six-hour window still blocks traffic on failure. The phone’s own Always-on and lockdown rules stay in force.
 
-Free connections leave automatic restart disarmed. On Apple the app restores a saved on-demand preference on a connected status check after the extension installs paid credentials. If the app is closed this can wait until it reopens. Test expiry during sleep, with the UI closed, with notifications denied and with system blocking both enabled and disabled on isolated phones.
+### Android process recovery during free time
+
+[Android protection and recovery](android-protection-continuity.md) includes the decision diagram, observed failures and Stage 3.24 qualification plan.
+
+Android can kill the process owning the VPN while the screen is off. The
+system closes its tunnel descriptor. Until the replacement tunnel exists,
+traffic can leave through the ordinary network. Android blocking can reduce
+that exposure. A successful recovery does not prove continuous protection.
+
+1. An explicit Connect obtains the existing managed credential. After creating
+   the VPN interface, the service stores the user's intent, the window end,
+   a deadline measured by elapsedRealtime and the boot count together.
+2. The separate guard listens for process death. A replacement service reads
+   the locally authenticated profile, checks consent and compares the saved
+   window and boot. It never calls the API to start another free window.
+3. With a valid credential it establishes a new tunnel and authenticates with
+   the gateway. With a short credential that expired during a longer window,
+   it restores a blocking route only. No expired token is sent.
+4. A refused extension near expiry does not invalidate the remaining free
+   time. A terminal admission failure clears the restart request. A paid
+   replacement cancels the free timer once observed.
+5. Disconnect, revocation and planned expiry clear the request. A reboot,
+   mismatched window or missing marker cannot automatically start free time.
+   The app never changes Android's Always-on or blocking settings.
+
+Example: a user connects at 09:00 for 15 minutes. Android kills the VPN at
+09:08. If the guard can restart it at 09:09, at most six minutes remain.
+A wake at 09:16 cannot request another window. If the user disconnected at
+09:07, a late guard request cannot restore the old connection.
+
+The normal connection notification stays quiet. An interruption uses its own
+high-importance Android channel. Delivery depends on notification permission
+and user settings. If Android stops the entire app, the guard may also be
+unavailable. Avoid claiming that a notification or restart is guaranteed.
+
+On Apple the app restores a saved on-demand preference on a connected status check after the extension installs paid credentials. If the app is closed this can wait until it reopens. Test expiry during sleep, with the UI closed, with notifications denied and with system blocking both enabled and disabled on isolated phones.
+
+### Test process death on a disposable Android emulator
+
+Run each command separately. The two lifecycle tests use a signed gateway
+fixture with a debug-only deadline and kill the VPN process in forced Doze.
+They require a new process, a different tunnel, a working HTTPS exit and the
+original stop time. The capture verdict also covers the gap while Android
+replaces the interface. Recovery can succeed while the packet test fails.
+
+```sh
+sh tool/lifecycle-android.sh free_process_death
+sh tool/lifecycle-android.sh free_death_lockdown
+sh tool/lifecycle-android.sh wifi_cellular ipv6_after_switch doze doze_lockdown
+```
+
+The managed test below uses the real Android Keystore and a local credential
+fixture. It refuses renewal and uses closed gateway ports to exercise the
+blocking path. It checks process death before and after credential expiry.
+This complements the signed-gateway test. Neither delivers a real notification
+via Google. For release testing use a physical phone, an authorized push test
+app and a gateway allowing messaging ports. Confirm delivery before, during
+and after sleep. Compare packet times on the access network and the gateway
+exit. Check both Wi-Fi and cellular with IPv6, with and without blocking.
+An idle socket alone cannot demonstrate that a notification used the tunnel.
 
 ### Test expiry in seconds
 

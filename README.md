@@ -58,6 +58,8 @@ On the first connection, Apple installs the VPN routes after the worker authenti
 
 On Android, terminating the VPN service can remove the tunnel. If traffic must stay blocked when the VPN stops, review Android’s **Always-on VPN** and **Block connections without VPN** options. Blocking can leave the device offline until a tunnel is available.
 
+See [Android protection and recovery](docs/android-protection-continuity.md) for sleep, process termination, free-session limits and the system traffic observed outside the VPN.
+
 ### Understanding the numbers
 
 The live chart retains up to **one hour** in memory for the current gateway. Hover, press or drag to inspect a sample. Select a metric to chart it and select it again to return to download and upload. Changing gateways, disconnecting or resetting counters clears the live trend. The macOS tray shows the most recent minute. A dash means a reading is unavailable. Gaps are left blank.
