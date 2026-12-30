@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +17,10 @@ class UsageBucket {
 
   final int slot;
   int down = 0, up = 0, milliseconds = 0;
+  // A pause has an exact byte delta but no trustworthy per-minute rates.
+  // Keep it outside the chart bars, with the earliest possible start.
+  int? gapStart;
+  int gapDown = 0, gapUp = 0;
   int cpuTicks = 0, cpuMs = 0, peakMemory = 0;
   int lossSum = 0, lossCount = 0, jitterSum = 0, jitterCount = 0;
 
@@ -48,11 +53,12 @@ class UsageBucket {
     lossCount,
     jitterSum,
     jitterCount,
+    if (gapStart != null) ...[gapStart!, gapDown, gapUp],
   ];
 
   factory UsageBucket.decode(Object? data) {
     if (data is! List ||
-        data.length != 11 ||
+        (data.length != 11 && data.length != 14) ||
         data.any((v) => v is! int || v < 0)) {
       throw const FormatException();
     }
@@ -66,7 +72,10 @@ class UsageBucket {
       ..lossSum = data[7]
       ..lossCount = data[8]
       ..jitterSum = data[9]
-      ..jitterCount = data[10];
+      ..jitterCount = data[10]
+      ..gapStart = data.length == 14 ? data[11] : null
+      ..gapDown = data.length == 14 ? data[12] : 0
+      ..gapUp = data.length == 14 ? data[13] : 0;
   }
 }
 
@@ -103,8 +112,8 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
   static const interval = 900000;
   int get slot => clock().millisecondsSinceEpoch ~/ interval;
   final _ring = List<UsageBucket?>.filled(capacity, null);
-  // Keep minute precision for the footer without changing the on-disk
-  // 15-minute history. A slot's timestamp distinguishes gaps from zero bytes.
+  // Only the last two hours need minute precision. Older data stays
+  // in quarter-hour buckets. Empty minutes remain unknown after a restart.
   final _minutes = List<MinuteTransfer?>.filled(ResourceHistory.capacity, null);
 
   List<MinuteTransfer?> transferWindow(int endMinute) {
@@ -123,6 +132,75 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
       up += previous.up;
     }
     _minutes[index] = (minute: minute, down: down, up: up);
+  }
+
+  // The hash only matches a random counter lifetime. It cannot identify a
+  // gateway, user or device. Store it atomically with the totals it covers.
+  ({String hash, int at, int tick, int down, int up})? _checkpoint;
+
+  ({int down, int up}) recoveredSince(int startMs) {
+    var down = 0, up = 0;
+    final now = slot;
+    for (final b in _ring.whereType<UsageBucket>()) {
+      if (!_valid(b.slot, now) || b.gapStart == null || b.gapStart! < startMs) {
+        continue;
+      }
+      down += b.gapDown;
+      up += b.gapUp;
+    }
+    return (down: down, up: up);
+  }
+
+  // Called once per accepted mobile sample. A normal measurement is
+  // recorded by record() below. Only fill gaps when that path did not run.
+  void checkpoint(
+    String session,
+    int tick,
+    int down,
+    int up, {
+    required bool measured,
+  }) {
+    if (!enabled || !ready || saving) return;
+    final hash = sha256.convert(utf8.encode(session)).toString();
+    final at = clock().millisecondsSinceEpoch;
+    final last = _checkpoint;
+    _checkpoint = (hash: hash, at: at, tick: tick, down: down, up: up);
+    _markDirty();
+    if (last == null) _scheduleExpiry();
+    if (measured ||
+        last == null ||
+        hash != last.hash ||
+        tick <= last.tick ||
+        at < last.at ||
+        !_valid(last.at ~/ interval, slot) ||
+        down < last.down ||
+        up < last.up ||
+        (down == last.down && up == last.up)) {
+      return;
+    }
+    final bucket = _bucket(at ~/ interval);
+    if (bucket.gapStart == null ||
+        bucket.gapStart! < (slot + 1 - capacity) * interval) {
+      bucket.gapStart = last.at;
+      bucket.gapDown = bucket.gapUp = 0;
+    }
+    bucket.gapDown += down - last.down;
+    bucket.gapUp += up - last.up;
+    notifyListeners();
+  }
+
+  UsageBucket _bucket(int now) {
+    final index = now % capacity;
+    if (_ring[index]?.slot != now) {
+      _ring[index] = UsageBucket(now);
+      _scheduleExpiry();
+    }
+    return _ring[index]!;
+  }
+
+  void _markDirty() {
+    _dirty = true;
+    _flushTimer ??= Timer(const Duration(minutes: 1), flush);
   }
 
   bool enabled = false, ready = false, saving = false;
@@ -157,7 +235,10 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
         if (await partial.exists()) await partial.delete();
         if (await cache.exists()) {
           if (await cache.length() > 262144) throw const FormatException();
-          final data = jsonDecode(await cache.readAsString());
+          final saved = jsonDecode(await cache.readAsString());
+          // Older installations stored only the quarter-hour list.
+          final data = saved is Map ? saved['buckets'] : saved;
+          if (saved is Map) _restoreRecent(saved);
           if (data is! List || data.length > capacity) {
             throw const FormatException();
           }
@@ -176,6 +257,8 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
       }
     } on FormatException {
       _ring.fillRange(0, capacity, null);
+      _minutes.fillRange(0, _minutes.length, null);
+      _checkpoint = null;
       warning = 'Unreadable history was reset.';
       _dirty = true;
       await flush();
@@ -185,6 +268,46 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
     ready = true;
     WidgetsBinding.instance.addObserver(this);
     notifyListeners();
+  }
+
+  void _restoreRecent(Map data) {
+    final minutes = data['minutes'];
+    final now = clock().millisecondsSinceEpoch ~/ 60000;
+    if (data['version'] != 2 ||
+        minutes is! List ||
+        minutes.length > _minutes.length) {
+      throw const FormatException();
+    }
+    for (final line in minutes) {
+      if (line is! List ||
+          line.length != 3 ||
+          line.any((v) => v is! int || v < 0)) {
+        throw const FormatException();
+      }
+      final int minute = line.first;
+      if (minute <= now && minute > now - _minutes.length) {
+        _recordMinute(minute, line[1], line[2]);
+      } else {
+        _dirty = true;
+      }
+    }
+    switch (data['checkpoint']) {
+      case null:
+        break;
+      case [String hash, int at, int tick, int down, int up]
+          when RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) &&
+              at >= 0 &&
+              tick >= 0 &&
+              down >= 0 &&
+              up >= 0:
+        if (_valid(at ~/ interval, slot)) {
+          _checkpoint = (hash: hash, at: at, tick: tick, down: down, up: up);
+        } else {
+          _dirty = true;
+        }
+      default:
+        throw const FormatException();
+    }
   }
 
   void record({
@@ -200,14 +323,10 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final timestamp = clock().millisecondsSinceEpoch;
+    final firstMinute = _minutes.every((point) => point == null);
     _recordMinute(timestamp ~/ 60000, down, up);
-    final now = timestamp ~/ interval;
-    final index = now % capacity;
-    if (_ring[index]?.slot != now) {
-      _ring[index] = UsageBucket(now);
-      _scheduleExpiry();
-    }
-    final b = _ring[index]!;
+    if (firstMinute) _scheduleExpiry();
+    final b = _bucket(timestamp ~/ interval);
     b.down += down;
     b.up += up;
     b.milliseconds += elapsedMs;
@@ -224,20 +343,37 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
       b.jitterSum += jitterMs;
       b.jitterCount++;
     }
-    _dirty = true;
-    _flushTimer ??= Timer(const Duration(minutes: 1), flush);
+    _markDirty();
     notifyListeners();
   }
 
   void _scheduleExpiry() {
     _expiry?.cancel();
-    final first = entries.firstOrNull;
-    if (first == null) return;
+    final deadlines = [
+      if (entries.firstOrNull case final first?)
+        (first.slot + capacity) * interval,
+      if (_checkpoint case final last?)
+        (last.at ~/ interval + capacity) * interval,
+      for (final point in _minutes.whereType<MinuteTransfer>())
+        (point.minute + _minutes.length) * 60000,
+    ];
+    if (deadlines.isEmpty) return;
     final deadline = DateTime.fromMillisecondsSinceEpoch(
-      (first.slot + capacity) * interval,
+      deadlines.reduce((a, b) => a < b ? a : b),
     );
     _expiry = Timer(deadline.difference(clock()), () {
       final now = slot;
+      final minute = clock().millisecondsSinceEpoch ~/ 60000;
+      for (final (i, point) in _minutes.indexed) {
+        if (point != null &&
+            (minute < point.minute ||
+                minute - point.minute >= _minutes.length)) {
+          _minutes[i] = null;
+        }
+      }
+      if (_checkpoint case final last? when !_valid(last.at ~/ interval, now)) {
+        _checkpoint = null;
+      }
       for (int i = 0; i < capacity; i++) {
         final b = _ring[i];
         if (b != null && !_valid(b.slot, now)) _ring[i] = null;
@@ -266,12 +402,26 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
       try {
         final cache = await file();
         final snapshot = entries;
-        if (snapshot.isEmpty) {
+        final recent = transferWindow(clock().millisecondsSinceEpoch ~/ 60000);
+        final last = _checkpoint;
+        if (snapshot.isEmpty && last == null) {
           await _delete();
           return;
         }
         final temp = File('${cache.path}.tmp');
-        await temp.writeAsString(jsonEncode(snapshot), flush: true);
+        await temp.writeAsString(
+          jsonEncode({
+            'version': 2,
+            'buckets': snapshot,
+            'minutes': [
+              for (final p in recent.whereType<MinuteTransfer>())
+                [p.minute, p.down, p.up],
+            ],
+            if (last != null && _valid(last.at ~/ interval, slot))
+              'checkpoint': [last.hash, last.at, last.tick, last.down, last.up],
+          }),
+          flush: true,
+        );
         await temp.rename(cache.path);
       } catch (_) {
         _dirty = true;
@@ -292,6 +442,7 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
     _expiry?.cancel();
     _ring.fillRange(0, capacity, null);
     _minutes.fillRange(0, _minutes.length, null);
+    _checkpoint = null;
     _dirty = false;
     warning = null;
     notifyListeners();

@@ -42,6 +42,32 @@ String report({int checks = 2, String period = '1d'}) => jsonEncode({
   },
 });
 
+String breakdownFixture({int sampled = 1800000000}) => jsonEncode({
+  'version': 3,
+  'period': '1d',
+  'start': 1799999100,
+  'sampledAt': sampled,
+  'latest': 1800000000,
+  'width': 900,
+  'series': [
+    for (final id in ['lon-a', 'lon-b', 'waw'])
+      {
+        'id': id,
+        'location': id == 'waw' ? 'Warsaw, PL' : 'London, UK',
+        'region': id == 'waw' ? null : 'England',
+        'points': [
+          if (id == 'lon-a')
+            [1, 30, 60, 80, 1, null, 0, 1, 3]
+          else
+            [1, 120, 120, 40, 3, 45, 3, 1, 27],
+        ],
+        'hostPoints': [
+          [1, 60, 1, null, 0],
+        ],
+      },
+  ],
+});
+
 class MultipleDevices extends DeviceApi {
   @override
   Future<Map<String, dynamic>> request(
@@ -86,6 +112,82 @@ void main() {
     store.dispose();
     await dir.delete(recursive: true);
   });
+
+  test('breakdowns match snapshots and weight samples within a country', () {
+    final chart = NetworkStatistics.parse(report());
+    NetworkBreakdown parse(String text) => NetworkBreakdown.parse(text, chart);
+    expect(
+      () => parse(breakdownFixture(sampled: 1800000001)),
+      throwsFormatException,
+    );
+    expect(
+      () => parse(breakdownFixture().replaceFirst('1,3]', '4,3]')),
+      throwsFormatException,
+    );
+    final data = parse(breakdownFixture());
+    expect(data.areas(0, 'world'), isEmpty);
+    expect(data.areas(1, 'world').length, 2);
+    final nodes = data.areas(1, 'GB').values.single;
+    expect(nodes.first.values.latency.mean, isNull);
+    expect(nodes.first.values.memory.mean, 60);
+    final total = nodes.first.values + nodes.last.values;
+    expect(total.cpu.mean, 30);
+    expect(total.loss.percent, closeTo(6.6667, .001));
+    expect(total.ready.percent, closeTo(83.3333, .001));
+  });
+
+  testWidgets(
+    'column details load on demand, retry and reuse the same report',
+    (t) async {
+      var calls = 0;
+      final chart = NetworkStatistics.parse(report());
+      chart.groups['world']!.points[0] = [100, 42, null];
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatisticsPanel(
+              history: store,
+              globe: const Text('Map'),
+              fetch: (_) async => chart,
+              breakdown: (chart) async {
+                calls++;
+                if (calls == 1) throw const FormatException();
+                return NetworkBreakdown.parse(breakdownFixture(), chart);
+              },
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('The network'));
+      await t.pumpAndSettle();
+
+      expect(calls, 0);
+      final measured = find.byKey(const ValueKey('network-column-1'));
+      await t.tap(measured);
+      await t.pumpAndSettle();
+      expect(find.text('CPU  20.0%'), findsOneWidget);
+      await t.tap(find.text('Retry'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('England'), findsOneWidget);
+      expect(find.text('lon-a'), findsOneWidget);
+      expect(find.text('lon-b'), findsOneWidget);
+      await t.tap(find.byTooltip('Previous interval'));
+      await t.pumpAndSettle();
+      expect(find.text('CPU  42.0%'), findsOneWidget);
+      expect(find.text('lon-b'), findsNothing);
+      await t.tap(find.byTooltip('Next interval'));
+      await t.pumpAndSettle();
+      expect(find.text('lon-a'), findsOneWidget);
+      await t.tapAt(const Offset(10, 10));
+      await t.pumpAndSettle();
+      await t.tap(measured);
+      await t.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.text('lon-a'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+    },
+  );
 
   testWidgets(
     'transfer preview tracks two hours, clearing and disabled history',
@@ -254,6 +356,79 @@ void main() {
     update(33, 705);
     expect(store.entries.single.down, 5);
   });
+
+  test('sleep and process recreation recover byte totals once without inventing samples', () async {
+    var chart = TrafficHistory(recorder: store);
+    const session = '63fdf35a-d70a-44a1-b54f-1dfd899d34a0';
+    void sample(int t, int bytes, {String id = session}) => chart.update(
+      ['${t * 1000000000}', '$bytes', '$bytes', '${t * 100000}', '300'],
+      session: id,
+      singleProcess: true,
+    );
+    final start = now.millisecondsSinceEpoch;
+    sample(1, 10);
+    sample(2, 110);
+    expect(chart.chartSampleCount, 1);
+    store.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await store.flush();
+    expect((await file.readAsString()).contains(session), isFalse);
+    now = now.add(const Duration(minutes: 3));
+    // Apple uptime can pause during deep sleep.
+    sample(3, 910);
+    expect(chart.samples, isEmpty);
+    expect(chart.chartSampleCount, 1);
+    expect(chart.cpuPercent, isNull);
+    expect(store.entries.single.milliseconds, 1000);
+    expect(store.recoveredSince(start), (down: 800, up: 800));
+    sample(4, 920);
+    await store.flush();
+    store.dispose();
+    now = now.add(const Duration(minutes: 1));
+    store = open();
+    await store.start();
+    chart = TrafficHistory(recorder: store);
+    sample(64, 1020);
+    sample(64, 1020);
+    sample(63, 990);
+    expect(chart.downloaded, 1020);
+    expect(store.recoveredSince(start), (down: 900, up: 900));
+    expect(store.recoveredSince(now.millisecondsSinceEpoch), (down: 0, up: 0));
+    final bars = store.transferWindow(now.millisecondsSinceEpoch ~/ 60000);
+    expect(bars.whereType<MinuteTransfer>().map((p) => p.down), [100, 10]);
+    expect(bars.last, isNull);
+    sample(65, 1030);
+    expect(store.entries.single.down, 120);
+    expect(store.entries.single.milliseconds, 3000);
+    sample(66, 2);
+    sample(100, 5000, id: 'new tunnel');
+    expect(store.recoveredSince(start).down, 900);
+    await store.setEnabled(false);
+    expect(await file.exists(), isFalse);
+    await store.setEnabled(true);
+    sample(160, 7000, id: 'new tunnel');
+    expect(store.entries, isEmpty);
+    expect(store.recoveredSince(start).down, 0);
+  });
+
+  test(
+    'a saved transfer minute expires on restart while the quarter hour remains',
+    () async {
+      store.record(down: 42, up: 0, elapsedMs: 1000);
+      await store.flush();
+      store.dispose();
+      now = now.add(const Duration(hours: 2));
+      store = open();
+      await store.start();
+      expect(
+        store
+            .transferWindow(now.millisecondsSinceEpoch ~/ 60000)
+            .whereType<MinuteTransfer>(),
+        isEmpty,
+      );
+      expect(store.entries.single.down, 42);
+      expect(jsonDecode(await file.readAsString())['minutes'], isEmpty);
+    },
+  );
 
   test('damaged cache is discarded and cannot break startup', () async {
     store.dispose();

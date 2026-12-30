@@ -16,6 +16,37 @@ void main() {
       .whereType<CustomPainter>()
       .first;
 
+  testWidgets('country caption follows rotation and a flick settles gently', (
+    t,
+  ) async {
+    final node = previewLocations.first;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NetworkGlobe(nodes: [node], selected: null, onSelect: (_) {}),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final pin = find.byKey(ValueKey('globe-node-${node.id}'));
+    final caption = find.byKey(ValueKey('country-caption-${node.id}'));
+    double alpha() => t.widget<Opacity>(caption).opacity;
+    final initial = alpha();
+    expect(t.getCenter(caption).dy, lessThan(t.getCenter(pin).dy));
+    await t.tap(find.byTooltip('Rotate east'));
+    await t.pumpAndSettle();
+    expect(alpha(), greaterThan(initial));
+    await t.flingFrom(const Offset(220, 330), const Offset(45, 0), 500);
+    await t.pump();
+    final released = t.getCenter(pin);
+    await t.pump(const Duration(milliseconds: 120));
+    expect(t.getCenter(pin), isNot(released));
+    await t.pumpAndSettle();
+    final settled = t.getCenter(pin);
+    await t.pump(const Duration(seconds: 1));
+    expect(t.getCenter(pin), settled);
+  });
+
   testWidgets(
     'static globe skips repaint while rotation invalidates geography',
     (tester) async {

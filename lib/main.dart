@@ -476,8 +476,12 @@ class _VpnDashboardState extends State<VpnDashboard> {
                                 child: NetworkGlobe(
                                   nodes: _nodes,
                                   selected: _connected,
-                                  onSelect: (node) =>
-                                      _select(node, fromMap: true),
+                                  onSelect: (node) => inspectLocation(
+                                    context,
+                                    node,
+                                    const [],
+                                    () => _select(node, fromMap: true),
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 6),

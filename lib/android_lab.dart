@@ -55,7 +55,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   bool? device;
   bool publicTransport = false;
   bool dual = false;
-  String? lastSnapshot;
+  String? lastSnapshot, counterSession, historyPeer;
+  bool statusKnown = false;
   int generation = 0;
   Timer? timer;
   bool pending = false;
@@ -352,6 +353,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     final resumed = value == AppLifecycleState.resumed;
     if (resumed == foreground) return;
     foreground = resumed;
+    statusKnown = false;
     invitation.clear();
     enrollmentMessage = null;
     device = null;
@@ -426,18 +428,28 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       if (missingProfile && action == 'status' && name == 'down') return;
       missingProfile = false;
       final snapshot = AndroidSnapshot.parse(name, managed: managed);
+      if (!snapshot.valid) throw const FormatException();
+      statusKnown = true;
       final wasDegraded = history.degraded;
       final metrics = snapshot.metrics;
-      if (metrics != null) {
-        history.update(metrics, singleProcess: true);
-      } else {
+      if (snapshot.state == RouteState.active) {
+        if (counterSession != snapshot.counterSession ||
+            historyPeer != snapshot.peer) {
+          history.clear();
+        }
+        historyPeer = snapshot.peer;
+        counterSession = snapshot.counterSession;
+        if (metrics != null) {
+          history.update(metrics, singleProcess: true, session: counterSession);
+        }
+      } else if (snapshot.state.disconnected) {
+        historyPeer = counterSession = null;
         history.clear();
       }
-      if (!snapshot.valid) throw const FormatException();
       final peer = snapshot.peer;
       final sample = snapshot.usage;
       // New counters are not a new session. Never repeat HTTPS per poll.
-      final identity = snapshot.identity;
+      final identity = '${snapshot.identity}:${snapshot.counterSession}';
       quietTraffic =
           sample != null &&
           lastSnapshot == identity &&
@@ -486,6 +498,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       if (!mounted || epoch != lifecycle) return;
       generation++;
       lastSnapshot = null;
+      statusKnown = false;
       setState(() {
         verified = null;
         cipher = null;
@@ -600,6 +613,11 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             ),
           ),
       tablet: TabletVpn(
+        statusKnown: foreground && statusKnown,
+        counterSession: counterSession,
+        sessionOrigin: (id, candidate) => channel.invokeMethod<String>(
+          'sessionOrigin', {'id': id, 'address': candidate},
+        ),
         degraded: history.degraded,
         connect: (ip) => refresh('connect', gateway: ip),
         gateway: gatewayIP,

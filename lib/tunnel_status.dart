@@ -4,6 +4,18 @@
 
 import 'dart:io' show InternetAddress, InternetAddressType;
 
+// Optional opaque ID of the lifetime of the native byte counters. It is
+// separate from a gateway association and never establishes protection.
+final _tag = RegExp(
+  r'^session:([a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12})$',
+);
+String? _takeSession(List<String> parts) {
+  if (parts.isEmpty || !parts.last.startsWith('session:')) return null;
+  final match = _tag.firstMatch(parts.removeLast());
+  if (match == null) throw const FormatException();
+  return match[1];
+}
+
 enum RouteState {
   down,
   permission,
@@ -100,6 +112,7 @@ class AndroidSnapshot {
     this.peer,
     this.usage,
     this.metrics,
+    this.counterSession,
     this.identity = '',
   });
 
@@ -120,6 +133,9 @@ class AndroidSnapshot {
   /// Arguments for `TrafficHistory.update`, or null to clear the history.
   final List<String>? metrics;
 
+  /// Changes only when the native service resets the byte counters.
+  final String? counterSession;
+
   /// Session identity without counters. New counters are not a new session.
   final String identity;
 
@@ -137,6 +153,8 @@ class AndroidSnapshot {
     List<String>? metrics;
     try {
       final parts = raw?.split('/') ?? [];
+      final session = _takeSession(parts);
+      if (session != null && parts.firstOrNull != 'active') throw const FormatException();
       if (parts.isEmpty) throw const FormatException();
       if (parts.last.startsWith('q:')) parts.removeLast();
       if (parts.isEmpty) throw const FormatException();
@@ -188,6 +206,7 @@ class AndroidSnapshot {
         peer: peer,
         usage: sample,
         metrics: metrics,
+        counterSession: session,
         identity: fields.join('/'),
       );
     } on FormatException {
@@ -407,7 +426,8 @@ class IosProtection {
 /// One iOS status string, `connected peer association metrics…`,
 /// `recovering peer` or a bare state name.
 class IosStatus {
-  const IosStatus._(this.state, {this.peer, this.association, this.metrics});
+  const IosStatus._(this.state, {this.peer, this.association, this.metrics, this.counterSession});
+  final String? counterSession;
 
   final IosTunnelState state;
 
@@ -465,6 +485,13 @@ class IosStatus {
     if (value == null) return const IosStatus._(IosTunnelState.unknown);
     if (value.startsWith('connected ')) {
       final details = value.substring(10).split(' ');
+      String? session;
+      try {
+        session = _takeSession(details);
+      } on FormatException {
+        return const IosStatus._(IosTunnelState.connected);
+      }
+      if (details.isEmpty) return const IosStatus._(IosTunnelState.connected);
       // A tunnel without a readable gateway stays connected and unverified.
       if (InternetAddress.tryParse(details.first) == null) {
         return const IosStatus._(IosTunnelState.connected);
@@ -472,6 +499,7 @@ class IosStatus {
       return IosStatus._(
         IosTunnelState.connected,
         peer: details.first,
+        counterSession: session,
         association: details.length >= 2 ? details[1] : null,
         metrics: details.length >= 5 ? details.sublist(2) : null,
       );

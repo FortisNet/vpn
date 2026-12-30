@@ -13,6 +13,9 @@ class _ClientUsage {
       '7d': ClientHistory.capacity,
     }[period]!;
     total = UsageBucket(now);
+    recovered = history.recoveredSince(
+      (now + 1 - count) * ClientHistory.interval,
+    );
     bars = List.generate(
       period == '7d' ? 7 : math.min(count, 12),
       UsageBucket.new,
@@ -28,6 +31,7 @@ class _ClientUsage {
 
   late final int count, peak;
   late final UsageBucket total;
+  late final ({int down, int up}) recovered;
   late final List<UsageBucket> bars;
   int get minutesPerBar => count * 15 ~/ bars.length;
   String barTime(int index) => _stamp(
@@ -102,7 +106,11 @@ class ClientTransferPreview extends StatelessWidget {
         final cursor = selected == null
             ? null
             : data.length - 1 - (end - selected!);
-        int down = 0, up = 0;
+        final recovered = history.recoveredSince(
+          (end + 1 - data.length) * 60000,
+        );
+        final hasRecovered = recovered.down + recovered.up > 0;
+        int down = recovered.down, up = recovered.up;
         for (final point in data.whereType<MinuteTransfer>()) {
           down += point.down;
           up += point.up;
@@ -155,7 +163,7 @@ class ClientTransferPreview extends StatelessWidget {
                     ),
                     style: _muted,
                   )
-                else if (data.every((point) => point == null))
+                else if (!hasRecovered && data.every((point) => point == null))
                   Text(
                     tr(
                       'No samples yet. Connect to a VPN node to see your usage here.',
@@ -163,6 +171,8 @@ class ClientTransferPreview extends StatelessWidget {
                     style: _muted,
                   )
                 else ...[
+                  if (hasRecovered && cursor == null)
+                    _gapNote(context, recovered),
                   SizedBox(
                     height: 48,
                     child: CustomPaint(painter: _MinuteBars(data, cursor)),
@@ -241,4 +251,14 @@ class _MinuteBars extends CustomPainter {
 
   @override
   bool shouldRepaint(_MinuteBars oldDelegate) => true;
+}
+
+Widget _gapNote(BuildContext context, ({int down, int up}) bytes) {
+  final amount = '↓ ${_size(bytes.down)}  ↑ ${_size(bytes.up)}';
+  return Text(
+    JourneyStrings.of(context).polish
+        ? 'W sumie uwzględniono $amount z przerw w pomiarach. Wykres pokazuje tylko pomiary.'
+        : 'Totals include $amount from gaps in sampling. Bars show measured intervals only.',
+    style: _muted,
+  );
 }

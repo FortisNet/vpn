@@ -275,6 +275,9 @@ void main() {
     final globe = t.widget<NetworkGlobe>(find.byType(NetworkGlobe));
     globe.onSelect(globe.nodes.first);
     await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('statistics-grip')), findsOneWidget);
+    await t.tap(find.text('Show in servers'));
+    await t.pumpAndSettle();
     expect(find.text('Connect to London'), findsOneWidget);
   }, skip: !directProduct);
 

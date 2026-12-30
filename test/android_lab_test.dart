@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' show TextField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/android_lab.dart';
+import 'package:fortis_vpn/app_stats_footer.dart';
 import 'mobile_lifecycle.dart';
 import 'package:fortis_vpn/mobile_dashboard.dart';
 
@@ -116,6 +117,46 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets(
+    'Android resume retains the trend but splits a replaced tunnel at the same IP',
+    (t) async {
+      const first = '63fdf35a-d70a-44a1-b54f-1dfd899d34a0';
+      const second = '63fdf35a-d70a-44a1-b54f-1dfd899d34a1';
+      String sample(int time, String id) =>
+          'active/1/aes128/$time/10/${time * 100}/192.0.2.1/q:0:2/metrics/${time * 1000000000}/1000/10485760/session:$id';
+      status = sample(1, first);
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'scope' => 'managed',
+          'status' => status,
+          _ => null,
+        },
+      );
+      await t.pumpWidget(const AndroidLab());
+      await t.pumpAndSettle();
+      status = sample(2, first);
+      await nativeChange(t);
+      await t.pumpAndSettle();
+      final history = t
+          .widget<AppStatsFooter>(find.byType(AppStatsFooter))
+          .history!;
+      expect(history.chartSampleCount, 1);
+      backgroundApp(t);
+      await t.pump();
+      status = sample(100, first);
+      foregroundApp(t);
+      await t.pumpAndSettle();
+      expect(history.chartSampleCount, 1);
+      expect(history.samples, isEmpty);
+      expect(history.downloaded, 10000);
+      status = sample(101, second);
+      await nativeChange(t);
+      await t.pumpAndSettle();
+      expect(history.chartSampleCount, 0);
+    },
+  );
 
   testWidgets('quiet charts wake for traffic and route events', (tester) async {
     var polls = 0;

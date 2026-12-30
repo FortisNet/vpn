@@ -126,6 +126,8 @@ class JourneyStrings {
                   'Inne urządzenie korzysta z Twojego miejsca.',
               'Your next free period is not ready yet.':
                   'Kolejny bezpłatny okres nie jest jeszcze dostępny.',
+              'Could not open app settings.': 'Nie można otworzyć ustawień aplikacji.',
+              'Could not start VPN setup. Try again.': 'Nie można rozpocząć konfiguracji VPN. Spróbuj ponownie.',
               'Allow VPN setup before connecting. No free time was used.': 'Zezwól na konfigurację VPN przed połączeniem. Twój czas nie został wykorzystany.',
               'Protected': 'Połączenie chronione',
               'Disconnected': 'Rozłączono',

@@ -48,6 +48,9 @@ class TrafficHistory {
   final void Function(double? cpu, int? memory)? onResources;
   final ClientHistory? recorder;
   int? _historyRevision;
+  String? _counterSession;
+  DateTime? _lastSample;
+  int _sleepOffsetNs = 0;
   int? _lossPermille, _jitterMs;
   final samples = <Rate>[];
   final _trend = ListQueue<_Observation>();
@@ -89,6 +92,9 @@ class TrafficHistory {
 
   void clear() {
     _trend.clear();
+    _lastSample = null;
+    _sleepOffsetNs = 0;
+    _counterSession = null;
     firstObserved = null;
     samples.clear();
     connectedAt = null;
@@ -97,7 +103,11 @@ class TrafficHistory {
     cpuPercent = null;
   }
 
-  void update(List<String> fields, {bool singleProcess = false}) {
+  void update(
+    List<String> fields, {
+    bool singleProcess = false,
+    String? session,
+  }) {
     final quality = fields.lastOrNull?.startsWith('q:') == true
         ? fields.last
         : null;
@@ -127,24 +137,38 @@ class TrafficHistory {
         up < 0) {
       return clear();
     }
+    final usage = recorder ?? ClientHistory.shared;
+    final now = usage.clock();
+    if (_counterSession != session) clear();
+    // A late read within this exact counter lifetime must not rewind the
+    // baseline. Otherwise the next poll would count the same bytes twice.
+    if (session != null && _time != null && time <= _time!) return;
     if (since != null) connectedAt = since;
     // A status event and the chart timer can read the same observation.
     if (time == _time && down == _down && up == _up) return;
     final elapsed = time - (_time ?? time);
     if (_time != null && (elapsed <= 0 || down < _down || up < _up)) {
       clear();
-    } else if (_time != null && elapsed > 15000000000) {
+    } else if (_time != null &&
+        (elapsed > 15000000000 ||
+            now.difference(_lastSample!) > const Duration(seconds: 15))) {
+      // Apple uptime can pause during sleep. Keep the gap on the chart
+      // while using only native elapsed time for rates.
+      final wallNs = now.difference(_lastSample!).inMicroseconds * 1000;
+      _sleepOffsetNs += math.max(0, wallNs - elapsed);
       // Preserve earlier observations, but never interpolate across a sleep.
       samples.clear();
       _time = _cpuMicros = null;
     } else if (_time != null && elapsed < 500000000) {
       return;
     }
-    final now = DateTime.now();
+    _counterSession = session;
+    _lastSample = now;
     firstObserved ??= now;
     connectedAt = since ?? connectedAt;
     _quality(quality);
-    while (_trend.isNotEmpty && time - _trend.first.time > 3600000000000) {
+    final chartTime = time + _sleepOffsetNs;
+    while (_trend.isNotEmpty && chartTime - _trend.first.time > 3600000000000) {
       _trend.removeFirst();
     }
     if (_time != null) {
@@ -163,7 +187,7 @@ class TrafficHistory {
       }
       _trend.add(
         _Observation(
-          rate,
+          (down: rate.down, up: rate.up, time: chartTime),
           now,
           down,
           up,
@@ -184,8 +208,16 @@ class TrafficHistory {
     memoryBytes = valid ? extra[1]! + (singleProcess ? 0 : extra[3]!) : null;
     cpuPercent = processCpuPercent(cpu, _cpuMicros, elapsed);
     onResources?.call(cpuPercent, memoryBytes);
-    final usage = recorder ?? ClientHistory.shared;
-    if (_time != null && _historyRevision == usage.revision && usage.enabled) {
+    final measured =
+        _time != null &&
+        _historyRevision == usage.revision &&
+        usage.ready &&
+        usage.enabled &&
+        !usage.saving;
+    if (session != null) {
+      usage.checkpoint(session, time, down, up, measured: measured);
+    }
+    if (measured) {
       usage.record(
         down: down - _down,
         up: up - _up,
@@ -196,7 +228,9 @@ class TrafficHistory {
         jitterMs: _jitterMs,
       );
     }
-    _historyRevision = usage.revision;
+    _historyRevision = usage.ready && usage.enabled && !usage.saving
+        ? usage.revision
+        : null;
     _cpuMicros = cpu;
     _time = time;
     _up = up;

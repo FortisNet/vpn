@@ -35,7 +35,8 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   int proofEpoch = 0;
   // The last refused start, until the user acts or a tunnel comes up.
   IosStartFailure? startFailure;
-  String? verifiedPeer, association;
+  String? verifiedPeer, association, counterSession, historyPeer;
+  bool _confirmedOff = false;
   final proofAge = Stopwatch();
 
   void invalidateExit() {
@@ -161,13 +162,14 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         switching = false;
         progress = null;
         targetIP = null;
-        gatewayIP = null;
+        // Suspending the UI does not disconnect the provider. Keep its
+        // counter identity, but require a fresh exit check on return.
         input.clear();
         proof = null;
         message = null;
         revocationID = null;
-        active = false;
         observed = false;
+        _confirmedOff = false;
       });
     } else if (!pending && (configuredShell || interacted)) {
       unawaited(run('status'));
@@ -360,13 +362,19 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       final nextPeer = status.peer;
       if (nextPeer != null) {
         final nextAssociation = status.association;
-        if (nextPeer != gatewayIP || nextAssociation != association) {
+        final newSession = counterSession != status.counterSession;
+        if (nextPeer != historyPeer ||
+            nextAssociation != association ||
+            newSession) {
           history.clear();
         }
+        historyPeer = nextPeer;
         if (progress == ConnectionStep.handshake) history.established();
         final metrics = status.metrics;
-        if (metrics != null) history.update(metrics);
-        if (nextPeer != gatewayIP ||
+        counterSession = status.counterSession;
+        if (metrics != null) history.update(metrics, session: counterSession);
+        if (newSession ||
+            nextPeer != gatewayIP ||
             nextAssociation != association ||
             proofAge.elapsed.inSeconds >= 60) {
           invalidateExit();
@@ -374,11 +382,25 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
         association = nextAssociation;
         gatewayIP = nextPeer;
       } else if (action == 'status' ||
-          status.state == IosTunnelState.connected) {
-        // A tunnel that names no readable gateway keeps no earlier proof.
-        history.clear();
+          status.observed ||
+          status.state == IosTunnelState.unconfigured) {
+        // A missing IPC reply is not evidence the tunnel stopped.
+        if ((status.observed && !status.active) ||
+            status.state == IosTunnelState.unconfigured) {
+          historyPeer = null;
+          history.clear();
+          counterSession = null;
+          association = null;
+        }
         invalidateExit();
         gatewayIP = null;
+      }
+      if (action == 'status' ||
+          status.observed ||
+          status.state == IosTunnelState.unconfigured) {
+        _confirmedOff =
+            status.state == IosTunnelState.unconfigured ||
+            (status.observed && !status.active);
       }
       connected = status.state == IosTunnelState.connected;
       busy = status.state == IosTunnelState.busy;
@@ -388,7 +410,9 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
       } else if (action == 'status' ||
           status.state == IosTunnelState.unconfigured ||
           status.state == IosTunnelState.invalid) {
-        active = observed = false;
+        observed = false;
+        // A transient provider read failure cannot prove a disconnect.
+        active = counterSession != null && !_confirmedOff;
       }
       if (action == 'connect' || action == 'status') {
         progress = switch (status.state) {
@@ -418,7 +442,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     if (connected && gatewayIP != null && verifiedPeer == null) {
       unawaited(checkExit(gatewayIP!));
     }
-    if (active || busy) {
+    if (foreground && (active || busy)) {
       timer = Timer(
         Duration(seconds: connected ? (verifiedPeer == null ? 10 : 5) : 1),
         () => run('status'),
@@ -432,7 +456,7 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     AccountGate.reportProtection(
-      context, exitVerified, disconnected: !active,
+      context, exitVerified, disconnected: _confirmedOff && !active,
       unavailable: simulatorWarning != null,
     );
     return dashboard(context);
@@ -458,6 +482,11 @@ class _IosVpnAppState extends State<IosVpnApp> with WidgetsBindingObserver {
     ),
     tablet: TabletVpn(
       showStatus: simulatorWarning == null || message != null,
+      statusKnown: foreground && (observed || _confirmedOff),
+      counterSession: counterSession,
+      sessionOrigin: (id, candidate) => channel.invokeMethod<String>(
+        'sessionOrigin', {'id': id, 'address': candidate},
+      ),
       degraded: history.degraded,
       connect: (ip) => run('connect', gateway: ip),
       gateway: gatewayIP,

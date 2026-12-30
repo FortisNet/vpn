@@ -6,6 +6,7 @@ import 'account.dart';
 import 'dashboard_notice.dart';
 
 import 'dart:async';
+import 'dart:io' show InternetAddress;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -123,15 +124,16 @@ class _MobileDashboardState extends State<MobileDashboard> {
                     selected: points
                         .where((p) => p.id == connected?.id)
                         .firstOrNull,
-                    onSelect: (point) {
-                      if (!route.mounted ||
-                          !mounted ||
-                          ModalRoute.of(route)?.isCurrent != true) {
-                        return;
-                      }
-                      atlas.currentState?.selectPoint(point);
-                      Navigator.pop(route);
-                    },
+                    onSelect: (point) =>
+                        inspectLocation(route, point, nodes, () {
+                          if (!route.mounted ||
+                              !mounted ||
+                              ModalRoute.of(route)?.isCurrent != true) {
+                            return;
+                          }
+                          atlas.currentState?.selectPoint(point);
+                          Navigator.pop(route);
+                        }),
                   ),
                 );
               },
@@ -423,7 +425,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         exact.canRecheck &&
         AccountGate.hasDirectAccess(context)) {
       if (explicitChoice != null) setState(() => explicitChoice = null);
-      vpn!.connect(exact.ip);
+      _connect(exact.ip);
       return;
     }
     // A foreground refresh often starts just before a return switch. Join
@@ -471,7 +473,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         setState(() => note = 'Waiting for a fresh server check-in.');
       }
     } else {
-      vpn!.connect(best.ip);
+      _connect(best.ip);
     }
   }
 
@@ -483,6 +485,68 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   String? note, clientIp;
   // Session-only comparison. Never start an extra request outside the tunnel.
   String? originIp;
+  String? _session, _pendingOrigin;
+  bool _hidden = false;
+
+  void _connect(String ip) {
+    // Only an explicit start can seed a new tunnel. In particular a cold
+    // launch might read the exit address before native status arrives.
+    _pendingOrigin = _hidden || vpn?.statusKnown != true
+        ? null
+        : (originIp ?? clientIp);
+    vpn!.connect(ip);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _hidden = AccountGate.hideIp(context);
+    if (_hidden) _session = originIp = _pendingOrigin = null;
+    _syncOrigin();
+  }
+
+  void _syncOrigin() {
+    final current = vpn;
+    if (current == null || !current.statusKnown || !foreground) return;
+    if (!current.active) {
+      if (!current.busy && _session != null) {
+        _session = originIp = _pendingOrigin = null;
+      }
+      return;
+    }
+    final id = current.counterSession;
+    if (id == null || _session == id || _hidden) return;
+    _session = id;
+    final candidate = _pendingOrigin;
+    originIp = candidate;
+    _pendingOrigin = null;
+    final exchange = current.sessionOrigin;
+    if (exchange != null) unawaited(_readOrigin(exchange, id, candidate));
+  }
+
+  Future<void> _readOrigin(
+    Future<String?> Function(String, String?) exchange,
+    String id,
+    String? candidate,
+  ) async {
+    try {
+      final value = await exchange(
+        id,
+        candidate,
+      ).timeout(const Duration(seconds: 3));
+      if (!mounted ||
+          _hidden ||
+          _session != id ||
+          value == null ||
+          InternetAddress.tryParse(value) == null) {
+        return;
+      }
+      setState(() => originIp = value);
+    } catch (_) {
+      // An unavailable provider cannot authorize an out-of-tunnel lookup.
+    }
+  }
+
   Timer? expiry, polling;
   bool foreground = true;
   int epoch = 0;
@@ -504,8 +568,18 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   void didUpdateWidget(ServerAtlas oldWidget) {
     super.didUpdateWidget(oldWidget);
     final old = oldWidget.tablet ?? oldWidget.phone;
-    if (old?.active == true && vpn?.active != true) originIp = null;
-    if (old?.gateway == vpn?.gateway && old?.active == vpn?.active) {
+    if (foreground &&
+        vpn?.active == false &&
+        vpn?.statusKnown == true &&
+        vpn?.busy == false &&
+        (old?.active == true || old?.busy == true)) {
+      _pendingOrigin = null;
+      if (old?.active == true) _session = originIp = null;
+    }
+    _syncOrigin();
+    if (old?.gateway == vpn?.gateway &&
+        old?.active == vpn?.active &&
+        old?.counterSession == vpn?.counterSession) {
       if (foreground &&
           vpn?.active == true &&
           gate.update(vpn?.degraded == true)) {
@@ -527,6 +601,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = state == AppLifecycleState.resumed;
     if (foreground) {
+      _syncOrigin();
       unawaited(refresh(automatic: true));
     } else {
       epoch++;
@@ -623,7 +698,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (!mounted || request != epoch) return;
       expiry?.cancel();
       clientIp = result.clientIp;
-      if (vpn?.active == false && vpn?.busy == false) {
+      if (vpn?.statusKnown == true &&
+          vpn?.active == false &&
+          vpn?.busy == false) {
         originIp = AccountGate.hideIp(context) ? null : clientIp;
       }
       warmup.observe(result, () {
@@ -817,7 +894,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               onPressed: phone.busy ? null : phone.disconnect,
               child: Text(strings.disconnect),
             ),
-          if (phone.showStatus && phone.message != 'Disconnected')
+          if (phone.showDashboardStatus)
             Semantics(
               liveRegion: true,
               child: Text(
@@ -825,18 +902,19 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
-          if (clientIp != null && !AccountGate.hideIp(context))
+          if ((clientIp != null || (phone.active && originIp != null)) &&
+              !AccountGate.hideIp(context))
             IpDetailsButton(
               visible: clientIp,
               origin: originIp,
-              disconnected: !phone.active,
+              disconnected: phone.statusKnown && !phone.active,
               verified:
                   phone.active && phone.verified && phone.gateway == clientIp,
               child: Row(
                 children: [
                   Flexible(
                     child: Text(
-                      '${strings.localize('Visible IP')} · $clientIp',
+                      '${strings.localize('Visible IP')} · ${clientIp ?? '—'}',
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -897,7 +975,12 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
               globe: NetworkGlobe(
                 nodes: points,
                 selected: focus,
-                onSelect: selectPoint,
+                onSelect: (point) => inspectLocation(
+                  context,
+                  point,
+                  servers,
+                  () => selectPoint(point),
+                ),
               ),
             ),
           ),

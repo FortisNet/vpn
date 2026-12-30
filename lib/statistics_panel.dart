@@ -15,12 +15,16 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'Service/network_statistics.dart';
-import 'Service/node_load.dart' show countryFlag;
+import 'Service/node_load.dart' show countryFlag, NodeLoad;
+import 'Service/directory.dart';
+import 'Service/vpn_service.dart' show VpnNode;
+import 'sheet_handle.dart';
 import 'Service/country_region.dart';
 import 'Service/preview_vpn_service.dart' show previewLocations;
 import 'Service/client_history.dart';
 import 'palette.dart';
 
+part 'statistics_details.dart';
 part 'client_identity.dart';
 part 'client_transfer.dart';
 
@@ -39,6 +43,7 @@ class StatisticsPanel extends StatefulWidget {
     this.showTabs = true,
     this.startOnClient = false,
     this.fetch = fetchStatistics,
+    this.breakdown = fetchBreakdown,
     this.history,
     this.gateway,
     this.protection,
@@ -48,6 +53,7 @@ class StatisticsPanel extends StatefulWidget {
   final String? gateway;
   final bool showTabs, startOnClient;
   final Future<NetworkStatistics> Function(String) fetch;
+  final Future<NetworkBreakdown> Function(NetworkStatistics) breakdown;
   final ClientHistory? history;
   @override
   State<StatisticsPanel> createState() => _StatisticsPanelState();
@@ -82,7 +88,8 @@ class _StatisticsPanelState extends State<StatisticsPanel> {
                 offstage: active != 0,
                 child: TickerMode(enabled: active == 0, child: widget.globe),
               ),
-              if (active == 1) _NetworkView(fetch: widget.fetch),
+              if (active == 1)
+                _NetworkView(fetch: widget.fetch, breakdown: widget.breakdown),
               if (active == 2)
                 ClientStatistics(
                   protection: widget.protection,
@@ -264,8 +271,9 @@ Widget _metricChips(
 );
 
 class _NetworkView extends StatefulWidget {
-  const _NetworkView({required this.fetch});
+  const _NetworkView({required this.fetch, required this.breakdown});
   final Future<NetworkStatistics> Function(String) fetch;
+  final Future<NetworkBreakdown> Function(NetworkStatistics) breakdown;
   @override
   State<_NetworkView> createState() => _NetworkViewState();
 }
@@ -318,24 +326,28 @@ class _NetworkViewState extends State<_NetworkView> {
     }
   }
 
-  String label(String code) {
-    if (code == 'world') {
-      return JourneyStrings.of(context).localize('All countries');
-    }
-    if (code == 'ZZ') {
-      return JourneyStrings.of(context).localize('Other locations');
-    }
-    final member = CountryRegion.lookup(code);
-    final name =
-        member?.name ??
-        previewLocations
-            .where((p) => p.countryCode == code)
-            .firstOrNull
-            ?.country ??
-        code;
-    final suffix = member == null ? '' : '  ${member.region.flag}';
-    return '${countryFlag(code)}  $name$suffix';
+  final _reports = Expando<Future<NetworkBreakdown>>();
+
+  void inspect(NetworkStatistics chart, String code, int index) {
+    final load = widget.breakdown;
+    final selectedMetric = metric;
+    _showDetails<void>(
+      context,
+      (context, controller) => _IntervalDetails(
+        chart: chart,
+        country: code,
+        index: index,
+        metric: selectedMetric,
+        controller: controller,
+        load: (retry) {
+          if (retry) _reports[chart] = null;
+          return _reports[chart] ??= load(chart);
+        },
+      ),
+    );
   }
+
+  String label(String code) => _countryLabel(context, code);
 
   @override
   Widget build(BuildContext context) {
@@ -434,7 +446,12 @@ class _NetworkViewState extends State<_NetworkView> {
               style: _heading,
             ),
             const SizedBox(height: 12),
-            _NetworkChart(stats, group, metric),
+            _NetworkChart(
+              stats,
+              group,
+              metric,
+              (index) => inspect(stats, selected, index),
+            ),
             const SizedBox(height: 8),
             if (group.first case final first?)
               Text(
@@ -470,7 +487,8 @@ class _NetworkViewState extends State<_NetworkView> {
 }
 
 class _NetworkChart extends StatelessWidget {
-  const _NetworkChart(this.stats, this.group, this.metric);
+  const _NetworkChart(this.stats, this.group, this.metric, this.inspect);
+  final ValueChanged<int> inspect;
   final NetworkStatistics stats;
   final CountrySummary group;
   final int metric;
@@ -528,25 +546,29 @@ class _NetworkChart extends StatelessWidget {
                             child: Tooltip(
                               message:
                                   '${_stamp(stats.start.add(stats.width * i))} · ${_pct(v)}',
-                              child: Container(
-                                alignment: Alignment.bottomCenter,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 1,
-                                ),
-                                child: v == null
-                                    ? null
-                                    : Container(
-                                        height: math.max(2, 128 * v / 100),
-                                        constraints: const BoxConstraints(
-                                          maxWidth: 36,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Palette.accent,
-                                          borderRadius: BorderRadius.circular(
-                                            3,
+                              child: InkWell(
+                                key: ValueKey('network-column-$i'),
+                                onTap: v == null ? null : () => inspect(i),
+                                child: Container(
+                                  alignment: Alignment.bottomCenter,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 1,
+                                  ),
+                                  child: v == null
+                                      ? null
+                                      : Container(
+                                          height: math.max(2, 128 * v / 100),
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 36,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Palette.accent,
+                                            borderRadius: BorderRadius.circular(
+                                              3,
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                ),
                               ),
                             ),
                           ),
@@ -630,6 +652,8 @@ class _ClientStatisticsState extends State<ClientStatistics> {
       final usage = _ClientUsage(history, period);
       final total = usage.total;
       final seconds = total.milliseconds ~/ 1000;
+      final recovered = usage.recovered;
+      final hasRecovered = recovered.down + recovered.up > 0;
       return ListView(
         // The first card already provides the top gap, even without VPN status.
         padding: EdgeInsets.only(bottom: AppTheme.cardGap(context)),
@@ -671,7 +695,7 @@ class _ClientStatisticsState extends State<ClientStatistics> {
               period,
               (v) => setState(() => period = v),
             ),
-            if (total.milliseconds == 0)
+            if (total.milliseconds == 0 && !hasRecovered)
               _card(context, [
                 Text(
                   JourneyStrings.of(context).localize(
@@ -687,12 +711,13 @@ class _ClientStatisticsState extends State<ClientStatistics> {
                   style: _heading,
                 ),
                 _metrics({
-                  'Download': _size(total.down),
-                  'Upload': _size(total.up),
+                  'Download': _size(total.down + recovered.down),
+                  'Upload': _size(total.up + recovered.up),
                   'Observed time':
                       '${seconds ~/ 3600}h ${seconds ~/ 60 % 60}m ${seconds % 60}s',
                 }),
                 const SizedBox(height: 14),
+                if (hasRecovered) _gapNote(context, recovered),
                 _TransferBars(usage, height: 90),
                 const SizedBox(height: 6),
                 Text(
@@ -739,4 +764,23 @@ class _ClientStatisticsState extends State<ClientStatistics> {
       );
     },
   );
+}
+
+String _countryLabel(BuildContext context, String code) {
+  if (code == 'world') {
+    return JourneyStrings.of(context).localize('All countries');
+  }
+  if (code == 'ZZ') {
+    return JourneyStrings.of(context).localize('Other locations');
+  }
+  final member = CountryRegion.lookup(code);
+  final name =
+      member?.name ??
+      previewLocations
+          .where((p) => p.countryCode == code)
+          .firstOrNull
+          ?.country ??
+      code;
+  final suffix = member == null ? '' : '  ${member.region.flag}';
+  return '${countryFlag(code)}  $name$suffix';
 }

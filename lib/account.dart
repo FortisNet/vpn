@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'guest_recovery.dart';
 import 'journey_strings.dart';
 import 'statistics_panel.dart';
+import 'system_vpn_setting.dart';
 import 'section_tabs.dart';
 
 import 'package:local_auth/local_auth.dart';
@@ -908,6 +909,51 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   String? guestFeedback;
+  static const _setupWarning =
+      'Allow VPN setup before connecting. No free time was used.';
+  bool _setupRequired = false;
+  bool _setupPending = false;
+
+  // This action only requests system consent. A new Connect tap must still
+  // confirm the terms and check permission before any free window starts.
+  Future<void> _setupAction(
+    BuildContext context, {
+    required bool settings,
+  }) async {
+    if (_setupPending || busy || preparing || !foreground || !_setupRequired) {
+      return;
+    }
+    final session = api.session;
+    _setupPending = true;
+    try {
+      if (settings) {
+        if (await native.invokeMethod<bool>('openAppSettings') == true) return;
+      } else {
+        final status = await native.invokeMethod<String>('prepareVpn');
+        if (status == 'denied' || status == 'cancelled') return;
+        if (status == 'ok') {
+          if (mounted && api.session == session) {
+            setState(() => _setupRequired = false);
+          }
+          return;
+        }
+      }
+    } on PlatformException {
+      // Leave the warning and both recovery actions available.
+    } on MissingPluginException {
+      // The installed native bridge may predate the shortcut.
+    } finally {
+      _setupPending = false;
+    }
+    if (!context.mounted) return;
+    final error = settings
+        ? 'Could not open app settings.'
+        : 'Could not start VPN setup. Try again.';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(JourneyStrings.of(context).localize(error))),
+    );
+  }
+
   Future<void> prompt({bool freeStart = false}) async {
     final context = navigator.currentState?.overlay?.context;
     if (prompting || context == null) return;
@@ -1386,11 +1432,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         return;
       }
     }
-    if (await native.invokeMethod<String>('prepareVpn') != 'ok') {
-      throw const AccountFailure(
-        'Allow VPN setup before connecting. No free time was used.',
-      );
+    final permission = await native.invokeMethod<String>('prepareVpn');
+    if (permission != 'ok') {
+      if (permission == 'denied' || permission == 'cancelled') {
+        if (!mounted || api.session != session) return;
+        throw const AccountFailure(_setupWarning, 'vpn_setup_required');
+      }
+      throw const AccountFailure('Could not start VPN setup. Try again.');
     }
+    _setupRequired = false;
     // A rendered frame does not guarantee the permission sheet has
     // returned control. Wait for resumed, or discard this tap on timeout.
     if (mounted && !foreground) {
@@ -1920,7 +1970,13 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       _held = true;
     } on AccountFailure catch (e) {
       if (!automatic && pair == null) resumeConnection = null;
-      message = e.message;
+      if (e.code == 'vpn_setup_required' && openMobile != null) {
+        _setupRequired = true;
+        guestFeedback = null;
+        message = '';
+      } else {
+        message = e.message;
+      }
       if (!automatic && api.session == null && e.code == 'already_linked') {
         linkRequired = true;
       }
@@ -2705,6 +2761,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   }
 
   void clearAccount() {
+    _setupRequired = false;
     guestFeedback = null;
     clearAdvert();
     _paymentsRequested = false;

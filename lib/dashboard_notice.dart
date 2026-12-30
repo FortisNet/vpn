@@ -12,13 +12,14 @@ class DashboardNotice extends StatelessWidget {
     required this.message,
     this.kind = NoticeKind.information,
     this.action,
+    this.secondaryAction,
     this.onDismiss,
   });
 
   final VoidCallback? onDismiss;
   final String message;
   final NoticeKind kind;
-  final ({String label, VoidCallback onPressed})? action;
+  final ({String label, VoidCallback onPressed})? action, secondaryAction;
 
   @override
   Widget build(BuildContext context) {
@@ -60,18 +61,25 @@ class DashboardNotice extends StatelessWidget {
                   ),
                   if (onDismiss != null)
                     IconButton(
-                      tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                      tooltip: MaterialLocalizations.of(context)
+                          .closeButtonTooltip,
                       onPressed: onDismiss,
                       icon: const Icon(Icons.close, size: 19),
                     ),
                 ],
               ),
-              if (action case final button?)
+              if (action != null || secondaryAction != null)
                 Align(
                   alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: button.onPressed,
-                    child: Text(button.label),
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    children: [
+                      for (final button in [?action, ?secondaryAction])
+                        TextButton(
+                          onPressed: button.onPressed,
+                          child: Text(button.label),
+                        ),
+                    ],
                   ),
                 ),
             ],

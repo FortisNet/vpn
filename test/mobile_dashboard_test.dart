@@ -66,8 +66,25 @@ void main() {
         expect(editor.widget.focusNode.hasFocus, isTrue);
       }
 
-      await type('l');
-      await type('lo');
+      expect(t.widget<TextField>(field).textInputAction, TextInputAction.done);
+      t.view.viewInsets = const FakeViewPadding(bottom: 340);
+      addTearDown(t.view.resetViewInsets);
+      await t.pumpAndSettle();
+      for (final query in ['l', 'lo', 'lon', 'lond', 'londo', 'london']) {
+        t.testTextInput.enterText(query);
+        await t.pump();
+        expect(find.text('London'), findsOneWidget);
+        expect(find.text('Japan'), findsNothing);
+        expect(editor.widget.focusNode.hasFocus, isTrue);
+      }
+      await t.pumpAndSettle();
+      expect(t.getBottomLeft(find.text('London')).dy, lessThan(400));
+      await type('londonx');
+      expect(find.text('No matching servers'), findsOneWidget);
+      await type('london');
+      expect(find.text('London'), findsOneWidget);
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
       await type('  UniTED   Lon  192.0 ');
       expect(find.text('Tokyo'), findsNothing);
       expect(find.text('London'), findsOneWidget);

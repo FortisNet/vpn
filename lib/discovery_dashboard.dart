@@ -927,7 +927,9 @@ class _DiscoveryDashboardState extends State<DiscoveryDashboard>
                             showControls: mapWidth >= minMap,
                             nodes: pins,
                             selected: pins.where((p) => p.id == connected?.id).firstOrNull,
-                            onSelect: (pin) => _focusCity(pin, nodes),
+                            onSelect: (pin) => inspectLocation(
+                              context, pin, nodes, () => _focusCity(pin, nodes),
+                            ),
                           ),
                         ),
                       ),

@@ -5,6 +5,7 @@ import 'package:fortis_vpn/network_globe.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'section_tabs_checks.dart';
+import 'mobile_lifecycle.dart';
 
 void main() {
   const london = RegisteredNode(
@@ -67,11 +68,28 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('IP explanation respects the tablet visibility toggle', (t) async {
+  testWidgets('IP explanation respects the tablet visibility toggle', (
+    t,
+  ) async {
     await show(t, const Size(744, 1133));
     await t.tap(find.textContaining('Visible IP'));
     await t.pumpAndSettle();
     expect(find.text('Your IP addresses'), findsOneWidget);
+    final cards = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(Card),
+    );
+    expect(cards, findsNWidgets(2));
+    for (final (index, label) in ['Original IP', 'Visible IP'].indexed) {
+      expect(
+        find.descendant(of: cards.at(index), matching: find.text(label)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cards.at(index), matching: find.text('••••••••')),
+        findsOneWidget,
+      );
+    }
     expect(find.textContaining('192.0.2.12'), findsNothing);
     await t.tap(find.text('Close'));
     await t.pumpAndSettle();
@@ -127,6 +145,83 @@ void main() {
     expect(switched, [second.ip]);
     await t.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'original IP follows a surviving tunnel across background and dashboard recreation',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1024, 900);
+      addTearDown(t.view.reset);
+      final state = ValueNotifier<String?>(null);
+      addTearDown(state.dispose);
+      final origins = <String, String>{};
+      Future<void> mount() async {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ValueListenableBuilder(
+                valueListenable: state,
+                builder: (_, id, _) => ServerAtlas(
+                  fetch: () async => DirectorySnapshot(
+                    id == null ? '192.0.2.12' : london.ip,
+                    [london],
+                  ),
+                  devicePanel: const SizedBox(),
+                  tablet: TabletVpn(
+                    active: id != null,
+                    verified: id != null,
+                    busy: false,
+                    gateway: id == null ? null : london.ip,
+                    counterSession: id,
+                    sessionOrigin: (session, candidate) async {
+                      if (candidate != null) origins[session] = candidate;
+                      return origins[session];
+                    },
+                    connect: (_) => state.value = 'one',
+                    disconnect: () => state.value = null,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.byTooltip('Show public IP'));
+        await t.pumpAndSettle();
+      }
+
+      Future<void> inspect(bool known) async {
+        await t.tap(find.textContaining('Visible IP'));
+        await t.pumpAndSettle();
+        expect(find.text('192.0.2.12'), known ? findsOneWidget : findsNothing);
+        expect(
+          find.text('Not available'),
+          known ? findsNothing : findsOneWidget,
+        );
+        await t.tap(find.text('Close'));
+        await t.pumpAndSettle();
+      }
+
+      await mount();
+      await t.tap(find.byTooltip('Expand United Kingdom'));
+      await t.pumpAndSettle();
+      await t.tap(find.text(london.ip));
+      await t.pumpAndSettle();
+      expect(origins, {'one': '192.0.2.12'});
+      backgroundApp(t);
+      await t.pump();
+      foregroundApp(t);
+      await t.pumpAndSettle();
+      await inspect(true);
+      await t.pumpWidget(const SizedBox());
+      await mount();
+      await inspect(true);
+      state.value = 'two';
+      await t.pumpAndSettle();
+      await inspect(false);
+      expect(origins.containsKey('two'), isFalse);
+    },
+  );
 
   testWidgets('single-line country row picks lower CPU server', (t) async {
     await show(t, const Size(1024, 1366));

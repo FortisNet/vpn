@@ -219,6 +219,9 @@ void main() {
         final globe = t.widget<NetworkGlobe>(find.byType(NetworkGlobe));
         globe.onSelect(globe.nodes.last);
         await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('statistics-grip')), findsOneWidget);
+        await t.tap(find.text('Show in servers'));
+        await t.pumpAndSettle();
         await t.tap(find.text('Connect to Tokyo'));
         await t.pumpAndSettle();
         await t.tap(find.text('Sign in'));

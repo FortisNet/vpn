@@ -9,6 +9,9 @@ class TabletVpn {
     required this.busy,
     this.message,
     this.showStatus = true,
+    this.statusKnown = true,
+    this.counterSession,
+    this.sessionOrigin,
     this.gateway,
     this.switchTo,
     this.degraded = false,
@@ -23,9 +26,21 @@ class TabletVpn {
   RegisteredNode? connected(List<RegisteredNode> servers) =>
       connectedNode(servers, gateway: gateway, verified: active && verified);
 
-  final String? message, gateway;
+  final bool statusKnown;
+  final String? message, gateway, counterSession;
+  final Future<String?> Function(String id, String? candidate)? sessionOrigin;
   final ValueChanged<String>? switchTo;
   final bool switching, degraded;
+
+  // The navigation bar already announces a verified connection. Keep
+  // switch progress and errors visible even if the old exit is still valid.
+  bool get showDashboardStatus =>
+      showStatus &&
+      message != 'Disconnected' &&
+      !(active &&
+          verified &&
+          (message == 'Protected' ||
+              message == 'Protected · Verified exit · $gateway'));
 
   bool canSwitch(RegisteredNode node, List<RegisteredNode> servers) =>
       active &&
@@ -322,9 +337,9 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                         ScrollViewKeyboardDismissBehavior.onDrag,
                     children: [
                       const Divider(),
-                      if (widget.vpn.showStatus &&
-                          (!AccountGate.present(context) ||
-                              widget.vpn.message != 'Disconnected'))
+                      if (AccountGate.present(context)
+                          ? widget.vpn.showDashboardStatus
+                          : widget.vpn.showStatus)
                         Row(
                           children: [
                             const Icon(
@@ -356,7 +371,8 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                               visible: widget.clientIp,
                               origin: widget.originIp,
                               masked: !revealIp || AccountGate.hideIp(context),
-                              disconnected: !widget.vpn.active,
+                              disconnected:
+                                  widget.vpn.statusKnown && !widget.vpn.active,
                               verified:
                                   widget.vpn.active &&
                                   widget.vpn.verified &&
@@ -466,7 +482,12 @@ class _TabletDashboardState extends State<_TabletDashboard> {
                     child: NetworkGlobe(
                       nodes: pins,
                       selected: focus,
-                      onSelect: focusPin,
+                      onSelect: (point) => inspectLocation(
+                        context,
+                        point,
+                        widget.servers,
+                        () => focusPin(point),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),

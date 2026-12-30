@@ -113,34 +113,63 @@ extension _View on _AccountGateState {
         : pl
         ? 'Opcjonalna aktualizacja · $target'
         : 'Optional update available · $target';
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxWidth: 1036,
-        maxHeight: MediaQuery.sizeOf(context).height * .28,
-      ),
-      child: SingleChildScrollView(
-        primary: false,
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        child: DashboardNotice(
-          kind: update.required ? NoticeKind.warning : NoticeKind.information,
-          message: text,
-          onDismiss: update.required ? null : updates!.dismiss,
-          action: (
-            label: pl ? 'Zaktualizuj aplikację' : 'Update app',
-            onPressed: () async {
-              try {
-                await external(update.link);
-              } catch (_) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(accountText('Unable to open the browser.')),
-                    ),
-                  );
-                }
+    return _topNotice(
+      context,
+      DashboardNotice(
+        kind: update.required ? NoticeKind.warning : NoticeKind.information,
+        message: text,
+        onDismiss: update.required ? null : updates!.dismiss,
+        action: (
+          label: pl ? 'Zaktualizuj aplikację' : 'Update app',
+          onPressed: () async {
+            try {
+              await external(update.link);
+            } catch (_) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(accountText('Unable to open the browser.')),
+                  ),
+                );
               }
-            },
-          ),
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _topNotice(BuildContext context, DashboardNotice card) =>
+      ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 1036,
+          maxHeight:
+              MediaQuery.sizeOf(context).height *
+              (card.secondaryAction == null ? .28 : .4),
+        ),
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: card,
+        ),
+      );
+
+  Widget _setupCard(BuildContext context) {
+    final strings = JourneyStrings.of(context);
+    return _topNotice(
+      context,
+      DashboardNotice(
+        kind: NoticeKind.warning,
+        message: strings.localize(_AccountGateState._setupWarning),
+        secondaryAction: (
+          label: strings.polish ? 'Ustawienia aplikacji' : 'Open app settings',
+          onPressed: () => _setupAction(context, settings: true),
+        ),
+        action: (
+          label: strings.polish
+              ? 'Zezwól na konfigurację VPN'
+              : 'Allow VPN setup',
+          onPressed: () => _setupAction(context, settings: false),
         ),
       ),
     );
@@ -300,8 +329,16 @@ extension _View on _AccountGateState {
       builder: (context) => Scaffold(
         body: _dashboardBody(
           children: [
-            Material(
-              color: Palette.sidebar,
+            ValueListenableBuilder<_Protection>(
+              valueListenable: protection,
+              builder: (context, status, child) => Material(
+                key: const ValueKey('dashboard-navigation-bar'),
+                color: status == _Protection.verified
+                    ? Palette.protectedBar
+                    : Palette.sidebar,
+                animationDuration: Duration.zero,
+                child: child,
+              ),
               child: SafeArea(
                 bottom: false,
                 child: Padding(
@@ -427,7 +464,9 @@ extension _View on _AccountGateState {
             ),
             if (updates?.notice case final update? when update.target != null)
               _updateCard(context, update),
-            if (guestFeedback != null && !busy)
+            if (_setupRequired && !active && updates?.blocked != true && !preparing)
+              _setupCard(context)
+            else if (guestFeedback != null && !busy)
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
@@ -870,6 +909,21 @@ extension _View on _AccountGateState {
                 value: hidden,
                 onChanged: busy ? null : setIpHidden,
               ),
+              if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)
+                SystemVpnSetting(
+                  platform: Platform.operatingSystem,
+                  open: () async {
+                    if (Platform.isMacOS) {
+                      return launchUrl(
+                        Uri.parse(
+                          'x-apple.systempreferences:com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension',
+                        ),
+                      );
+                    }
+                    final method = Platform.isIOS ? 'openAppSettings' : 'vpnSettings';
+                    return await native.invokeMethod<bool>(method) == true;
+                  },
+                ),
               if (reconnect == true)
                 ListTile(
                   contentPadding: EdgeInsets.zero,

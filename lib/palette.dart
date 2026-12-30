@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 abstract final class Palette {
   static const background = Color(0xff0d151d);
   static const sidebar = Color(0xff111d27);
+  static const protectedBar = Color(0xff195444);
   static const map = Color(0xff0b1721);
   static const surface = Color(0xff162631);
   static const rowHover = Color(0xff30414d);

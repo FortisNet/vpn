@@ -91,6 +91,9 @@ void main() {
         check('lon', 'United Kingdom');
         globe().onSelect(globe().nodes.firstWhere((n) => n.id == 'tok'));
         await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('statistics-grip')), findsOneWidget);
+        await t.tap(find.text('Show in servers'));
+        await t.pumpAndSettle();
         check('lon', 'United Kingdom');
         await show(london.ip, active: true, verified: true, switching: true);
         check('lon', 'United Kingdom');

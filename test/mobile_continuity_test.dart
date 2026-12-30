@@ -9,6 +9,7 @@ import 'package:fortis_vpn/Service/directory.dart';
 import 'package:fortis_vpn/account.dart';
 import 'package:fortis_vpn/app_stats_footer.dart';
 import 'package:fortis_vpn/connection_intent.dart';
+import 'package:fortis_vpn/dashboard_notice.dart';
 import 'package:fortis_vpn/mobile_dashboard.dart';
 import 'package:fortis_vpn/traffic_chart.dart';
 import 'package:material_ui/material_ui.dart';
@@ -153,6 +154,7 @@ void main() {
       'Background',
       'Session changed',
       if (free) ...[
+        'Setup denied',
         'Rejected catalogue',
         'Offline catalogue',
         'Statistics during pins',
@@ -178,8 +180,14 @@ void main() {
         final store = ProductStore();
         final channel = MethodChannel('fortiswire/${Platform.operatingSystem}');
         final messenger = t.binding.defaultBinaryMessenger;
+        var approvals = 0;
+        var settings = 0;
         messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'prepareVpn') return 'ok';
+          if (call.method == 'openAppSettings') return ++settings > 1;
+          if (call.method == 'prepareVpn') {
+            approvals++;
+            return route == 'Setup denied' && approvals < 3 ? 'denied' : 'ok';
+          }
           if (call.method == 'bundledIssuer') return 'fixture';
           if (call.method == 'accountProof') {
             return {'device': device, 'proof': 'fixture'};
@@ -212,6 +220,39 @@ void main() {
           expect(find.text('Use 15 min free?'), findsOneWidget);
           await t.tap(find.widgetWithText(FilledButton, 'Connect').last);
           await t.pumpAndSettle();
+        }
+        if (route == 'Setup denied') {
+          final card = find.byType(DashboardNotice);
+          expect(card, findsOneWidget);
+          expect(t.widget<DashboardNotice>(card).kind, NoticeKind.warning);
+          expect(
+            find.text(
+              'Allow VPN setup before connecting. No free time was used.',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            t.getBottomLeft(card).dy,
+            lessThanOrEqualTo(t.getTopLeft(find.byType(ServerAtlas)).dy),
+          );
+          expect(settings, 0);
+          await t.tap(find.text('Open app settings'));
+          await t.pumpAndSettle();
+          expect(find.text('Could not open app settings.'), findsOneWidget);
+          await t.tap(find.text('Open app settings'));
+          await t.pumpAndSettle();
+          expect(settings, 2);
+          expect(approvals, 1);
+          await t.tap(find.text('Allow VPN setup'));
+          await t.pumpAndSettle();
+          expect(card, findsOneWidget);
+          await t.tap(find.text('Allow VPN setup'));
+          await t.pumpAndSettle();
+          expect(card, findsNothing);
+          expect(approvals, 3);
+          expect(api.binds, 0);
+          expect(started, isEmpty);
+          return;
         }
         if (api.pendingPins case final pending?) {
           await open(t, 'Statistics');
@@ -301,7 +342,7 @@ void main() {
                 active: true,
                 verified: true,
                 gateway: '192.0.2.3',
-                message: 'Protected',
+                message: scale == 1.0 ? 'Protected · Verified exit · 192.0.2.3' : 'Protected',
                 busy: false,
                 connect: (_) {},
                 disconnect: () => stopped = true,
@@ -311,6 +352,8 @@ void main() {
         );
         await t.pump();
         await t.pump(const Duration(milliseconds: 400));
+        expect(find.textContaining('Verified exit'), findsNothing);
+        expect(find.text('Protected'), findsNothing);
         final button = find.text('Disconnect');
         await t.ensureVisible(button);
         await t.pump();

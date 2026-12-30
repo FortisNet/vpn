@@ -62,6 +62,25 @@ String live(int association, [int elapsed = 1]) =>
     'active/$association/aes128/$elapsed/10/20/$peer/q:0:4';
 
 void main() {
+  test(
+    'counter session is optional, separate from gateway proof and metrics',
+    () {
+      const id = '63fdf35a-d70a-44a1-b54f-1dfd899d34a0';
+      const raw = 'active/1/aes128/2/10/20/192.0.2.1/q:0:2/metrics/1/2/3';
+      final status = AndroidSnapshot.parse('$raw/session:$id', managed: true);
+      expect(status.counterSession, id);
+      expect(status.metrics, ['1', '20', '10', '2', '3', 'q:0:2']);
+      expect(status.peer, '192.0.2.1');
+      expect(
+        AndroidSnapshot.parse('$raw/session:bad', managed: true).valid,
+        isFalse,
+      );
+      expect(
+        IosStatus.parse('connected 192.0.2.1 a session:bad').routed,
+        isFalse,
+      );
+    },
+  );
   group('Android snapshot', () {
     test('every native state maps to exactly one route state', () {
       const native = {

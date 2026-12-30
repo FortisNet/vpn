@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' show TextField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/ios_vpn.dart';
+import 'package:fortis_vpn/app_stats_footer.dart';
+import 'package:fortis_vpn/mobile_dashboard.dart';
+import 'mobile_lifecycle.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +33,50 @@ void main() {
       expect(find.text('12 ms'), findsOneWidget);
       expect(find.text('8.00 Mbps'), findsNWidgets(2));
       expect(find.text('4.00 Mbps'), findsNWidgets(2));
+    },
+  );
+
+  testWidgets(
+    'iOS sleep preserves samples only for the same tunnel and requires new proof',
+    (t) async {
+      const id = '63fdf35a-d70a-44a1-b54f-1dfd899d34a0';
+      String reading(int time, {String session = id}) =>
+          'connected 192.0.2.1 a ${time * 1000000000} ${time * 400} 300 100 1048576 200 2097152 since:1700000000 q:0:1 session:$session';
+      var status = reading(1);
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'status' ? status : null,
+      );
+      await t.pumpWidget(const IosVpnApp());
+      await t.tap(find.text('Check iOS VPN status'));
+      await t.pumpAndSettle();
+      status = reading(2);
+      await t.pump(const Duration(seconds: 11));
+      await t.pumpAndSettle();
+      AppStatsFooter footer() =>
+          t.widget<AppStatsFooter>(find.byType(AppStatsFooter));
+      final chart = footer().history!;
+      expect(chart.chartSampleCount, 1);
+      backgroundApp(t);
+      await t.pump();
+      status = reading(60);
+      foregroundApp(t);
+      await t.pumpAndSettle();
+      expect(footer().history!.chartSampleCount, 1);
+      expect(chart.downloaded, 24000);
+      expect(chart.samples, isEmpty);
+      expect(
+        t
+            .widget<MobileDashboard>(find.byType(MobileDashboard))
+            .tablet!
+            .verified,
+        isFalse,
+      );
+      backgroundApp(t);
+      status = reading(61, session: '63fdf35a-d70a-44a1-b54f-1dfd899d34a1');
+      foregroundApp(t);
+      await t.pumpAndSettle();
+      expect(chart.chartSampleCount, 0);
     },
   );
 

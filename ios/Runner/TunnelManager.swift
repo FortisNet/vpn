@@ -3,6 +3,7 @@ import FlutterMacOS
 import CryptoKit
 #else
 import Flutter
+import UIKit
 #endif
 import NetworkExtension
 
@@ -199,6 +200,33 @@ final class TunnelManager {
       return
     }
     #endif
+    #if os(iOS)
+    // This optional UI read must never claim the command lock or delay Disconnect.
+    if call.method == "sessionOrigin" {
+      NETunnelProviderManager.loadAllFromPreferences { managers, error in
+        let own = managers?.filter {
+          ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.providerID
+        } ?? []
+        guard error == nil, own.count == 1, let session = own.first?.connection as? NETunnelProviderSession,
+              session.status == .connected,
+              let args = call.arguments as? [String: Any], let id = args["id"] as? String,
+              UUID(uuidString: id) != nil else { result(""); return }
+        let address = args["address"] as? String ?? ""
+        var answered = false
+        let complete: (Data?) -> Void = { data in
+          DispatchQueue.main.async {
+            guard !answered else { return }
+            answered = true
+            result(data.flatMap { String(data: $0, encoding: .utf8) } ?? "")
+          }
+        }
+        do { try session.sendProviderMessage(Data([6]) + Data((id + " " + address).utf8), responseHandler: complete) }
+        catch { complete(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { complete(nil) }
+      }
+      return
+    }
+    #endif
     if call.method == "processMetrics" {
       let counters = ProcessReading.fields().split(separator: " ").compactMap { Int64($0) }
       guard counters.count == 2 else { result(nil); return }
@@ -255,6 +283,16 @@ final class TunnelManager {
       }
       return
     }
+    #if os(iOS)
+    if call.method == "openAppSettings" {
+      guard let url = URL(string: UIApplication.openSettingsURLString) else {
+        result(false)
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
+      return
+    }
+    #endif
     if call.method == "reconnectPreference" {
       result(UserDefaults.standard.bool(forKey: "reconnectAfterRestart"))
       return
@@ -394,6 +432,7 @@ final class TunnelManager {
               answered = true
               if let data, let ip = String(data: data, encoding: .utf8), !ip.isEmpty {
                 var values = ip.split(separator: " ")
+                let sessionTag = values.last?.hasPrefix("session:") == true ? " " + String(values.removeLast()) : ""
                 let quality = values.last?.hasPrefix("q:") == true ? " " + String(values.removeLast()) : ""
                 let base = values.joined(separator: " ")
                 let since = session.connectedDate.map { " since:\(Int64($0.timeIntervalSince1970))" } ?? ""
@@ -402,7 +441,7 @@ final class TunnelManager {
                 let summary = base + (values.count == 6 ? ProcessReading.fields() : "") + since + quality
                 finish("connected " + (metrics ? summary : String(ip.prefix { $0 != " " })))
                 #else
-                finish("connected " + base + (values.count == 7 ? ProcessReading.fields() : "") + since + quality)
+                finish("connected " + base + (values.count == 7 ? ProcessReading.fields() : "") + since + quality + sessionTag)
                 #endif
               } else { finish("recovering " + address) }
             }

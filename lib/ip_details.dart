@@ -89,34 +89,38 @@ class _IpDialogState extends State<_IpDialog> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final tr = JourneyStrings.of(context).localize;
     final gap = SizedBox(height: AppTheme.cardGap(context));
-    Widget address(String label, String? ip, String description) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(tr(label), style: const TextStyle(fontWeight: FontWeight.bold)),
-        Text(
-          widget.masked
-              ? '••••••••'
-              : ip == null || ip.isEmpty
-              ? tr('Not available')
-              : ip,
-          style: const TextStyle(fontSize: 18, color: Palette.accent),
-        ),
-        Text(tr(description)),
-      ],
-    );
+    final text = Theme.of(context).textTheme;
+    Widget address(String label, String? ip, String description) =>
+        Card.outlined(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr(label), style: text.bodySmall),
+                const SizedBox(height: 4),
+                Text(
+                  widget.masked
+                      ? '••••••••'
+                      : ip == null || ip.isEmpty
+                      ? tr('Not available')
+                      : ip,
+                  style: text.bodyMedium,
+                ),
+                const SizedBox(height: 6),
+                Text(tr(description), style: text.bodySmall),
+              ],
+            ),
+          ),
+        );
     return AlertDialog(
       scrollable: true,
       title: Text(tr('Your IP addresses')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            tr(
-              'An IP address tells websites where to send the pages you open.',
-            ),
-          ),
-          gap,
           address(
             'Original IP',
             widget.origin,
@@ -124,21 +128,21 @@ class _IpDialogState extends State<_IpDialog> with WidgetsBindingObserver {
                 ? 'The address your network uses while Fortis VPN is off.'
                 : !widget.masked && (widget.origin?.isEmpty ?? true)
                 ? 'We did not see your network’s address before the VPN started.'
-                : 'The last address we saw before Fortis VPN connected. It can change when you switch networks.',
+                : 'Your network’s last known address before the VPN connected.',
           ),
           gap,
           address(
             'Visible IP',
             widget.visible,
-            'The address FortisNet saw at the last check. Websites usually see this address too.',
+            'The address websites usually see, based on our last check.',
           ),
           gap,
           Text(
             tr(
               widget.disconnected
-                  ? 'With Fortis VPN off, these addresses are usually the same. Turn it on and websites normally see the VPN server’s address instead.'
+                  ? 'With Fortis VPN off, these addresses usually match. Turn it on to show websites the VPN server’s address.'
                   : widget.verified
-                  ? 'Websites you visit through the VPN see the VPN server’s address instead of your network’s address. They can still recognize you if you sign in.'
+                  ? 'Websites you visit through the VPN see the server’s address. They can still recognize you if you sign in.'
                   : 'We could not confirm that this address belongs to the VPN. Check your connection status before browsing.',
             ),
           ),

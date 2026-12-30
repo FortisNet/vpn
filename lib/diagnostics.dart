@@ -384,7 +384,12 @@ class Diagnostics extends ChangeNotifier {
   }
 
   Trace pins() => Trace._(this, 'GET vpn /v1/pins/….json');
-  Trace statistics() => Trace._(this, 'GET vpn /api/statistics/countries/…');
+  Trace statistics({bool detailed = false}) => Trace._(
+    this,
+    detailed
+        ? 'GET vpn /api/statistics/network/…'
+        : 'GET vpn /api/statistics/countries/…',
+  );
   Trace exitIp() => Trace._(this, 'GET vpn /api/ip');
   Trace directory([String path = '/api/nodes']) => Trace._(
     this,

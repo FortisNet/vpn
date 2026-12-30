@@ -83,6 +83,19 @@ class FortisService : VpnService() {
         fun requestSwitch(ip: String, reply: (String) -> Unit) =
             state == "active" && currentIP != ip && request?.invoke(ip, reply) == true
         private val token = AtomicLong()
+        // Same lifetime as the cumulative byte counters. An Activity can
+        // disappear without stopping the service. Never persist this address.
+        private var displayID: String? = null
+        private var originalAddress: String? = null
+        fun sessionOrigin(id: String?, address: String?): String? {
+            if (id == null || displayID != id || state != "active") return null
+            if (originalAddress == null && address != null &&
+                android.util.Patterns.IP_ADDRESS.matcher(address).matches()) {
+                originalAddress = address
+            }
+            return originalAddress
+        }
+        fun displayTag() = displayID?.let { "/session:$it" }.orEmpty()
         private var since = 0L
         private var uploaded = 0L
         private var downloaded = 0L
@@ -459,6 +472,7 @@ class FortisService : VpnService() {
                             suite = negotiated
                             currentIP = if (peer.temporary) peer.gateway else null
                             if (since == 0L) {
+                                displayID = java.util.UUID.randomUUID().toString()
                                 since = SystemClock.elapsedRealtime()
                                 if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
                                     .edit().putBoolean("started", freeEnd == null).remove("resumes")
@@ -959,6 +973,8 @@ class FortisService : VpnService() {
         request = null
         pending?.let { finishSwitch(it, false) }
         currentIP = null
+        displayID = null
+        originalAddress = null
         since = 0L
         uploaded = 0L
         downloaded = 0L

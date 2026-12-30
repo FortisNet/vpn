@@ -159,6 +159,14 @@ void main() {
     expect(newYork, findsOneWidget);
     await tester.tap(newYork);
     await tester.pumpAndSettle();
+    expect(find.text('US-NYC-01'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('San Francisco'), findsNothing);
+    await tester.tap(newYork);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show in servers'));
+    await tester.pumpAndSettle();
 
     expect(find.text('United States · US-NYC-01'), findsOneWidget);
     expect(find.text('San Francisco'), findsOneWidget);

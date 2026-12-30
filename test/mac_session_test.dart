@@ -1,5 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fortis_vpn/account.dart';
+import 'package:fortis_vpn/palette.dart';
 import 'package:fortis_vpn/desktop_tray.dart';
 import 'package:fortis_vpn/country_header.dart';
 import 'package:fortis_vpn/city_card.dart';
@@ -296,6 +297,9 @@ void main() {
       expect(find.byTooltip('Open blockchain.fortisnet.io'), findsNothing);
       await t.tap(find.byKey(const ValueKey('globe-node-one')));
       await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('statistics-grip')), findsOneWidget);
+      await t.tap(find.text('Show in servers'));
+      await t.pumpAndSettle();
       // Drag both ways without touching the arrow, including partial reveals.
       for (final w in [409, 450, 560, 670, 719, 720, 900, 600, 408, 390, 408]) {
         t.view.physicalSize = Size(w.toDouble(), 610);
@@ -495,6 +499,9 @@ void main() {
       await t.enterText(find.byType(TextField), 'Paris');
       await t.pumpAndSettle();
       await t.tap(cluster);
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('statistics-grip')), findsOneWidget);
+      await t.tap(find.text('Show in servers'));
       await t.pumpAndSettle();
       expect(
         t.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -1041,6 +1048,9 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({});
       final fake = FakeWorker()..reply = 'connected ${one.ip}';
       var ip = two.ip;
+      Color? barColor() => t.widget<Material>(
+        find.byKey(const ValueKey('dashboard-navigation-bar')),
+      ).color;
       await t.pumpWidget(
         AccountGate(
           child: MaterialApp(
@@ -1054,6 +1064,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('VPN disconnected'), findsNothing);
       expect(find.byIcon(Icons.gpp_bad_outlined), findsOneWidget);
+      expect(barColor(), Palette.sidebar);
       fake.reply = 'recovering ${one.ip}';
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
@@ -1062,6 +1073,7 @@ void main() {
       await t.pump(const Duration(seconds: 5));
       await t.pumpAndSettle();
       expect(find.text('You are protected'), findsOneWidget);
+      expect(barColor(), Palette.protectedBar);
       expect(find.byIcon(Icons.gpp_bad_outlined), findsNothing);
       expect(find.image(const AssetImage('assets/fortis_mark.png')), findsOneWidget);
       fake.reply = 'disconnected';
@@ -1069,6 +1081,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('VPN disconnected'), findsOneWidget);
       expect(find.text('You are protected'), findsNothing);
+      expect(barColor(), Palette.sidebar);
       await t.pumpWidget(const SizedBox.shrink());
     },
   );

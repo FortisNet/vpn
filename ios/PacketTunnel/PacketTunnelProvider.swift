@@ -125,6 +125,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
   // Inner IP bytes accepted in each direction. Access only on queue.
   private var uploaded: UInt64 = 0
   private var downloaded: UInt64 = 0
+  // UI continuity belongs to this tunnel, not to a gateway association.
+  // Keep the pre-VPN address only in the provider's volatile memory.
+  private var displayID = UUID()
+  private var originalAddress: String?
   private var adapterDrops = 0
   private var transport = TransportGate()
   private var retry = RetryBudget()
@@ -163,6 +167,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return
       }
       guard self.session?.ready == true, let peer = self.peer else { completionHandler?(nil); return }
+      #if os(iOS)
+      if messageData.first == 6 {
+        guard messageData.count <= 96,
+              let text = String(data: messageData.dropFirst(), encoding: .utf8) else {
+          completionHandler?(nil)
+          return
+        }
+        let fields = text.split(separator: " ", omittingEmptySubsequences: false)
+        guard fields.count == 2, fields[0] == self.displayID.uuidString else {
+          completionHandler?(nil)
+          return
+        }
+        let address = String(fields[1])
+        if self.originalAddress == nil, IPv4Address(address) != nil || IPv6Address(address) != nil {
+          self.originalAddress = address
+        }
+        completionHandler?(self.originalAddress.map { Data($0.utf8) })
+        return
+      }
+      #endif
       if messageData == Data([3]) {
         completionHandler?(try? JSONEncoder().encode(ExchangeLog.shared.drain()))
         return
@@ -174,7 +198,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
           + " q:\(health.loss):\(health.jitter)"
         #if os(iOS)
         guard let id = self.session?.association else { completionHandler?(nil); return }
-        completionHandler?(Data((peer + " " + id + fields).utf8))
+        completionHandler?(Data((peer + " " + id + fields + " session:" + self.displayID.uuidString).utf8))
         #else
         completionHandler?(Data((peer + fields).utf8))
         #endif
@@ -467,6 +491,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         }
       }
       self.uploaded = 0
+      self.displayID = UUID()
+      self.originalAddress = nil
       self.downloaded = 0
       self.peer = config.serverAddress
       self.failed.removeAll()
@@ -954,6 +980,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     cancelHeal()
     productTask?.cancel()
     productTask = nil
+    originalAddress = nil
     profileID = nil
     routesInstalled = false
     blocked = false

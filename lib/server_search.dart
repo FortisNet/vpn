@@ -128,7 +128,10 @@ class ServerSearchField extends StatelessWidget {
       autocorrect: false,
       enableSuggestions: false,
       enableIMEPersonalizedLearning: false,
-      textInputAction: TextInputAction.search,
+      // Filtering runs on each edit. Keep the first country and server
+      // visible above the keyboard so closing it is never a search step.
+      textInputAction: TextInputAction.done,
+      scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 172),
       onTapOutside: (_) => FocusScope.of(context).unfocus(),
       decoration: InputDecoration(
         hintText: strings.localize('Servers'),

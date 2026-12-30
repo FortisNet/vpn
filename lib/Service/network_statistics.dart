@@ -5,6 +5,8 @@ import 'dart:io';
 import '../diagnostics.dart';
 import 'app_release.dart';
 
+part 'network_breakdown.dart';
+
 const networkWindows = <String, String>{
   '1h': '1 hour',
   '12h': '12 hours',
@@ -129,13 +131,32 @@ class NetworkStatistics {
   }
 }
 
-Future<NetworkStatistics> fetchStatistics(String period) async {
+Future<NetworkStatistics> fetchStatistics(String period) =>
+    _fetchReport(period, false, (text) {
+      final result = NetworkStatistics.parse(text);
+      if (result.period != period) throw const FormatException();
+      return result;
+    });
+
+Future<NetworkBreakdown> fetchBreakdown(NetworkStatistics chart) =>
+    _fetchReport(
+      chart.period,
+      true,
+      (text) => NetworkBreakdown.parse(text, chart),
+    );
+
+Future<T> _fetchReport<T>(
+  String period,
+  bool detailed,
+  T Function(String) parse,
+) async {
   if (!networkWindows.containsKey(period)) throw ArgumentError.value(period);
-  final trace = diagnostics.statistics();
+  final trace = diagnostics.statistics(detailed: detailed);
+  final report = detailed ? 'network' : 'countries';
   final http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-  Future<NetworkStatistics> read() async {
+  Future<T> read() async {
     final request = await http.getUrl(
-      Uri.https('vpn.fortisnet.io', '/api/statistics/countries/$period'),
+      Uri.https('vpn.fortisnet.io', '/api/statistics/$report/$period'),
     );
     request.prepareFortisRequest();
     trace.sending(request);
@@ -147,7 +168,7 @@ Future<NetworkStatistics> fetchStatistics(String period) async {
     }
     final bytes = <int>[];
     await for (final part in reply) {
-      if (bytes.length + part.length > 524288) {
+      if (bytes.length + part.length > (detailed ? 2097152 : 524288)) {
         throw const FormatException('Statistics too large');
       }
       bytes.addAll(part);
@@ -156,9 +177,7 @@ Future<NetworkStatistics> fetchStatistics(String period) async {
     trace.responseRead();
     final text = utf8.decode(bytes);
     trace.responseText(text);
-    final result = NetworkStatistics.parse(text);
-    if (result.period != period) throw const FormatException();
-    return result;
+    return parse(text);
   }
 
   try {

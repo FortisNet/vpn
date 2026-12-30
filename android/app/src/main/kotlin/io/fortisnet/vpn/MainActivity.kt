@@ -85,6 +85,14 @@ class MainActivity : FlutterFragmentActivity() {
         channel.setMethodCallHandler { call, result ->
                 val managed = ManagedDevice(applicationContext)
                 when (call.method) {
+                    "openAppSettings" -> {
+                        val settings = Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", packageName, null)
+                        )
+                        result.success(runCatching { startActivity(settings) }.isSuccess)
+                        return@setMethodCallHandler
+                    }
                     "prepareVpn" -> {
                         val prompt = VpnService.prepare(this)
                         when {
@@ -153,7 +161,8 @@ class MainActivity : FlutterFragmentActivity() {
                         return@setMethodCallHandler
                     }
                     "vpnSettings" -> {
-                        val opened = managed.present() && runCatching {
+                        // Viewing system settings never requires an enrolled profile.
+                        val opened = runCatching {
                             startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
                         }.isSuccess
                         result.success(opened)
@@ -177,6 +186,10 @@ class MainActivity : FlutterFragmentActivity() {
                         if (address == null || !FortisService.requestSwitch(address) { result.success(it) }) {
                             result.success("switchFailed")
                         }
+                        return@setMethodCallHandler
+                    }
+                    "sessionOrigin" -> {
+                        result.success(FortisService.sessionOrigin(call.argument("id"), call.argument("address")))
                         return@setMethodCallHandler
                     }
                     "processMetrics" -> {
@@ -212,7 +225,8 @@ class MainActivity : FlutterFragmentActivity() {
                 val metrics = if (snapshot.startsWith("active/")) {
                     processMetrics()?.joinToString("/", prefix = "/metrics/").orEmpty()
                 } else ""
-                result.success(snapshot + metrics)
+                val tag = if (snapshot.startsWith("active/")) FortisService.displayTag() else ""
+                result.success(snapshot + metrics + tag)
             }
     }
 

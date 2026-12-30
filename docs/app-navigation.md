@@ -20,10 +20,36 @@ a different network if you switched from Wi-Fi to mobile data. **Visible IP**
 comes from the latest directory response. The app only describes a verified
 VPN exit when the observed address matches the verified gateway.
 
-Opening the popup makes no network request. The app keeps the original
-address in memory only. If it started with the VPN already running, the
-original address may be unavailable. The app never connects around the
-tunnel to discover it. The tablet eye control also masks the popup.
+Opening the popup makes no network request. The dashboard remembers the
+address observed before an explicit Connect. Once the tunnel is active,
+it shares that address with the Android VPN service or iOS packet tunnel
+extension in memory. The native side accepts it once for that tunnel.
+After the dashboard is recreated it can ask the surviving service for the
+same address. The app never connects around the tunnel to discover it.
+If the service has no address, **Original IP** says **Not available**.
+The tablet eye control also masks the popup.
+
+### Leaving the app while connected
+
+The screen and the tunnel have different lifetimes. Leaving Home invalidates
+the visible address and proof of protection. On return, the app checks the
+tunnel again before showing green. The original address is historical. It
+can be different from the network the phone is on now.
+
+| What happened | What to expect on return |
+| --- | --- |
+| Phone locked or another app opened | The same running tunnel keeps its counters and original address. Fresh status and exit checks establish protection again. |
+| App screen removed, provider still running | A new screen can read the original address from provider memory. With client statistics enabled, the saved transfer minutes and totals load from the local cache. |
+| Gateway changes inside one tunnel | The current gateway’s rate chart starts again. Cumulative byte totals and the original address follow the tunnel. |
+| VPN disconnected, free time expired, or native service terminated | The old address cannot be restored from disk. A different tunnel starts a fresh counter baseline even on the same server. |
+| VPN started outside the app | If there was no observed address before Connect, the popup leaves it unavailable. |
+| Statistics disabled | No transfer checkpoint, saved timeline or historical recovery. Current tunnel readings and exit verification work independently. |
+
+Closing the app from the task switcher may or may not leave the tunnel
+running. A forced stop, a reboot, and uninstalling the app are different
+tests. The UI never starts another connection to recover historical data.
+If the provider stops while the UI is away, bytes transferred after the
+last saved reading may be unavailable.
 
 ### Search servers
 
@@ -66,9 +92,12 @@ more than one core is used. Memory is shown in MiB. While connected, the iOS
 reading includes the packet tunnel.
 
 Each footer chart keeps at most 120 samples in RAM. Disconnecting and switching
-servers preserve the history. Closing the app process clears it. If the OS
-suspends sampling, the charts leave a gap. For example, if the phone sleeps
-from 10:10 to 10:25, the panel will not imply that CPU usage fell to zero.
+servers preserve the history. Closing the UI process clears the detailed CPU
+and memory samples. With **Save client statistics** enabled, the local cache
+also holds up to 120 minutes of measured transfers. A new process loads these
+minutes without inventing a per-minute distribution for any missed interval.
+If sampling pauses from 10:10 to 10:25, the chart leaves those CPU readings
+blank.
 
 ### Starting a free window
 
@@ -122,8 +151,11 @@ policy rollback clears it on the next check.
   and **My Client**. Drag the globe with one finger to rotate it. Spread two
   fingers to zoom in or pinch to zoom out (0.5× to 3×). The + and − buttons
   use the same limits. Reset restores the initial zoom and orientation.
-  Selecting a marker returns to the servers. A selection
-  is a preference and never authorizes a connection.
+  A flick slows to a stop. A new touch stops the glide immediately. Pinching
+  and reduced motion skip the glide. Country captions fade towards the rim.
+  Tap a marker to inspect the city and its gateways in a bottom sheet.
+  Swipe down or tap outside to keep browsing the same view. Only **Show in
+  servers** reveals the city in the server list. It never starts a connection.
   **The network** places the country and time range side by side. It refreshes
   automatically every 15 minutes while open. The time range defaults
   to one day and offers eight ranges. **My Client** defaults to seven days
@@ -157,10 +189,14 @@ preference. Only the native VPN client can confirm the tunnel.
    on Home. A failed lookup shows **Retry connection**. For example,
    if the server returns 503, retry checks the offer again. A server that
    explicitly requires an account follows the account flow.
+   If you decline system approval, a warning card appears above the dashboard.
+   **Allow VPN setup** asks for permission again. **Open app settings** opens
+   the phone’s settings for Fortis VPN. Neither action starts a session.
+   After approval, tap Connect again to use your free time.
 3. Open Statistics while a lookup is slow. The pending tap is cancelled.
    A late response cannot connect from the Statistics screen. If an account
    action opens the profile page, Back returns to Statistics.
-4. Select London on the globe to return to Home. The free action now names
+4. Tap London, then **Show in servers** to return to Home. The free action now names
    London. Tap it separately to connect. A free period requires VPN permission
    and server acceptance. Disconnecting does not pause the period.
 
@@ -373,6 +409,10 @@ exists, [the signed-out tabs](../lib/account_intro.dart) work locally.
   Viewing it does not register a key, start free access or use a device slot.
   When a guest profile exists, its registered device row takes precedence.
   If that row is missing, the local card remains available.
+- **Cog → Settings → System VPN** opens the VPN pane on Android and macOS.
+  On iPhone and iPad, the shortcut explains how to reach **Settings → General
+  → VPN & Device Management → VPN** from the app’s Settings page. Opening
+  settings does not start a tunnel or grant VPN permission.
 - **Cog → Settings** opens a separate page for privacy and local history. Signed-in users can also manage alerts, recovery and sign-out here. Back returns to the dashboard.
 
 **Continue and sign in** and the footer sign-in action lead to the same
@@ -407,7 +447,8 @@ flowchart TD
     B --> C[Country arrow]
     C --> D[Expand or collapse]
     B --> E[City marker]
-    E --> F[Clear filter, expand country and reveal city]
+    E --> S[Inspect location in sheet]
+    S -->|Show in servers| F[Clear filter, expand country and reveal city]
     B --> G[Quick Connect or country body]
     G --> H[Check access, refresh and rank candidates]
     B --> I[City card]
@@ -422,7 +463,7 @@ flowchart TD
 ```
 
 **Example with two London nodes.** The globe shows one marker labelled 2.
-Click it to see both IP cards. Browsing keeps the current connection highlight
+Tap it to inspect both gateways. Choose **Show in servers** for their IP cards. Browsing keeps the current connection highlight
 unchanged. Clicking the UK country body asks for the best eligible
 gateway in that country. Clicking a London IP requests that specific gateway.
 If it becomes ineligible, surface the failure instead of silently choosing a
@@ -572,8 +613,7 @@ for routing tests and report skipped cases explicitly.
 **The Globe** is the default. Switching views preserves the globe position and
 does not select a gateway. **The network** fetches the public
 [country report](https://vpn.fortisnet.io/api/statistics/countries/1d) for the
-selected period when opened, when changing to an uncached period, on manual
-refresh and every 15 minutes while selected. The tab caches up to eight periods
+selected period when opened, when changing to an uncached period, and every 15 minutes while selected. The tab caches up to eight periods
 in memory. Switching countries or switching between CPU, availability and slot
 use redraws the chart locally. No country choice is sent to the server.
 The world group weights checks across gateways. Sparse chart columns represent
@@ -584,6 +624,22 @@ periods. A failed refresh keeps the current view visible. Data over 30 minutes
 old carries a warning. Availability is the fraction of valid directory samples
 that reported ready. CPU is weighted by CPU sample count. A missing observation
 cannot establish uptime. The portal's probe times may differ from your own.
+
+Tap a measured column to open [interval details](../lib/statistics_details.dart).
+The first tap fetches the public [gateway report](https://vpn.fortisnet.io/api/statistics/network/1d)
+for the chart period. Other columns reuse this snapshot. The left and right arrows skip missing readings. The sheet shows local
+times, clipped to the last published sample when available. It uses the selected
+country filter and groups nodes by their reported country and region. A node
+without a region stays under its country. The historical location can differ
+from the current directory if a gateway moved.
+
+The [reader](../lib/Service/network_breakdown.dart) requires the same period,
+sample timestamp, start and column width as the chart. If reports are out
+of sync, the chart values remain visible and **Retry** requests fresh details.
+Public measurements are rounded by the collector. For each region add ready
+seconds and divide by known seconds. For CPU add CPU totals and divide by
+sample counts. For example, one 80% observation and three observations totalling
+40% give 30% across the four samples. Missing readings show a dash.
 
 **My Client** starts with a [device card](../lib/client_identity.dart). The account shell projects only the current session’s `thisDevice` record, account type, last known deadlines and refresh status. The dashboard supplies the gateway when verified and listed. The row can show the registered ID even when the key store is unavailable. Expanding the row reads only the existing public key via `devicePublicKey`. Apple uses the shared TunnelManager and Identity code. Android reads the public certificate from ManagedDevice. Do not substitute `accountProof`, which signs a challenge and may create a new key.
 
@@ -649,8 +705,21 @@ CPU needs two readings. A dash means a reading is unavailable.
 **Usage history** shows traffic, observed time, app resource use,
 loss and jitter from [existing native counter updates](../lib/traffic_chart.dart).
 No additional gateway probes run. Only successive observations 0.5–15 seconds
-apart with nondecreasing counters contribute. Time without updates, including
-when the app is suspended, can be missing. These figures are unsuitable for billing.
+apart with nondecreasing counters contribute to rates and observed time.
+On mobile the native counter lifetime has a random UUID. A hash of that UUID,
+the last counters and sample times are saved atomically with local usage.
+The raw UUID and original address stay out of the cache. A match never
+authorizes VPN access or proves protection.
+
+For example, suppose the download counter reads 10 MiB before locking
+the phone and 16 MiB on return. With the same counter lifetime, increasing
+native time and nondecreasing counters, the app adds 6 MiB once to the totals.
+A note identifies that amount. The bars show only measured intervals. The
+app has no evidence of which minute carried those bytes. A reset, a different
+tunnel or an unreadable identifier cannot bridge the gap. Recovery amounts
+are grouped by the quarter hour when observed and included only if the
+selected range covers the earliest start of the grouped gaps. These figures
+are unsuitable for billing.
 
 [ClientHistory](../lib/Service/client_history.dart) uses 672 quarter-hour slots
 in the local app cache. The OS can evict it. Writes are batched for up to a
