@@ -200,6 +200,48 @@ def exercise(tmp, port):
     if 'name="started" value="true"' in shell("run-as", APP, "cat", "shared_prefs/protection.xml"):
         raise RuntimeError("Restart is still armed after expiry")
     print(f"PASS early denial blocked before expiry, route released after {elapsed:.2f}s, independent TCP restored", flush=True)
+    # The HTTP stub refuses extensions. This must not erase the remainder of
+    # an active credential. Verify a different process actually owns the TUN.
+    t = start(32)
+    time.sleep(4)
+    old = shell("pidof", APP)
+    if not old.isdigit():
+        raise RuntimeError("No single VPN process")
+    shell("run-as", APP, "kill", "-9", old)
+
+    def replaced():
+        pid = shell("pidof", APP, "||", "true")
+        return pid.isdigit() and pid != old and route()
+
+    wait_for(replaced, 22)
+    probe(port, "blocked")
+    wait_for(lambda: not route(), 34)
+    elapsed = time.monotonic() - t
+    if not 31.8 <= elapsed <= 35:
+        raise RuntimeError("Restart changed the original free deadline")
+    probe(port, "open")
+    print(f"PASS managed process death after refused renewal, expired after {elapsed:.2f}s total", flush=True)
+
+    # A shorter credential may already have expired. Rebuild a blocking
+    # route without launching a worker with that expired credential.
+    t = start(30, credential=5)
+    time.sleep(7)
+    old = shell("pidof", APP)
+    if not old.isdigit():
+        raise RuntimeError("Missing VPN process after credential expiry")
+    attempts = shell("run-as", APP, "cat", "files/attempts")
+    shell("run-as", APP, "kill", "-9", old)
+    wait_for(replaced, 18)
+    probe(port, "blocked")
+    if attempts != shell("run-as", APP, "cat", "files/attempts"):
+        raise RuntimeError("Tried to use an expired credential")
+    wait_for(lambda: not route(), 30)
+    elapsed = time.monotonic() - t
+    if not 29.8 <= elapsed <= 34:
+        raise RuntimeError("Blocking route did not honor original deadline")
+    probe(port, "open")
+    print("PASS expired credential restored only blocking until planned end", flush=True)
+
     # Denying permission can kill the process, so do this between sessions.
     shell("pm", "revoke", APP, "android.permission.POST_NOTIFICATIONS")
     start(8)

@@ -38,10 +38,16 @@ blocked() { echo "BLOCKED: $1" >&2; exit 3; }
 if adb devices | grep -q "^${FW_EMULATOR}[[:space:]]"; then
   blocked 'emulator port 5584 is already in use'
 fi
-docker image inspect "$BUILDER" "$NODE_OS_IMAGE" fortis-node-native-build:local-aarch64 >/dev/null 2>&1 ||
-  blocked "Docker images $BUILDER, $NODE_OS_IMAGE and fortis-node-native-build:local-aarch64 are required"
-image='system-images;android-35;google_apis_playstore;arm64-v8a'
-test -d "$ANDROID_HOME/system-images/android-35/google_apis_playstore/arm64-v8a" || blocked "SDK component $image"
+docker image inspect "$BUILDER" "$NODE_OS_IMAGE" >/dev/null 2>&1 ||
+  blocked "Docker images $BUILDER and $NODE_OS_IMAGE are required"
+if test -z "${FW_GATEWAY_PACKAGE:-}"; then
+  docker image inspect fortis-node-native-build:local-aarch64 >/dev/null 2>&1 ||
+    blocked "Static gateway compiler image required when no prebuilt package is provided"
+fi
+api=${FORTIS_LAB_API:-35}
+case "$api" in 34|35|36) ;; *) blocked 'Choose Android API 34, 35 or 36' ;; esac
+image="system-images;android-$api;google_apis_playstore;arm64-v8a"
+test -d "$ANDROID_HOME/system-images/android-$api/google_apis_playstore/arm64-v8a" || blocked "SDK component $image"
 test -s "$app/../fortiswire/.deps/openssl-4.1.1.tar.gz" || blocked 'pinned OpenSSL archive in ../fortiswire/.deps'
 test -s "$app/../fortiswire/.deps/libaegis-fb173f3ea32e16c1c93c43035804ba6daf3adc59.tar.gz" || blocked 'pinned libaegis archive in ../fortiswire/.deps'
 aapt="$ANDROID_HOME/build-tools/36.0.0/aapt2"

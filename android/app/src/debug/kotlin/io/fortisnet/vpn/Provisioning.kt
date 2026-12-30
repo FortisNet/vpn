@@ -21,6 +21,17 @@ internal object Provisioning {
         }
     }
 
+    // Disposable ARM emulator only. The existing signed fixture must still
+    // authenticate. The test can shorten its lifetime, never grant a tunnel.
+    fun fixtureEnd(ctx: Context): FreeEnd? {
+        if (!hasFixture(ctx)) return null
+        val file = File(dir(ctx), "fixture-deadline")
+        if (!file.isFile) return null
+        val due = file.readText().trim().toLong()
+        require(due > 0 && due <= android.os.SystemClock.elapsedRealtime() + 300_000L)
+        return FreeEnd(due / 1000, due)
+    }
+
     fun hasFixture(ctx: Context) = Build.HARDWARE == "ranchu" && DeviceIdentity.available(dir(ctx))
 
     fun scope(ctx: Context): String {

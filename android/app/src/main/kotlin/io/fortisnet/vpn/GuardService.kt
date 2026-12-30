@@ -66,6 +66,7 @@ class GuardService : Service() {
         try {
             token.linkToDeath(next, 0)
         } catch (_: android.os.RemoteException) {
+            RecoveryTrace.LOST.mark()
             schedule(policy.lost(SystemClock.elapsedRealtime()))
             return
         }
@@ -89,6 +90,7 @@ class GuardService : Service() {
     @Synchronized private fun lost(who: Owner) {
         if (closed || owner !== who) return
         owner = null
+        RecoveryTrace.LOST.mark()
         schedule(policy.lost(SystemClock.elapsedRealtime()))
     }
 
@@ -102,6 +104,7 @@ class GuardService : Service() {
         try {
             // Android exempts the app holding VPN consent from the limits on
             // foreground starts from the background.
+            RecoveryTrace.REQUEST.mark()
             startForegroundService(Intent(this, FortisService::class.java).setAction(RESTART))
         } catch (error: Exception) {
             android.util.Log.w("FortisGuard", "Restart refused: ${error.javaClass.simpleName}")
