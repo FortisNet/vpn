@@ -422,14 +422,16 @@ When opening the parent FortisNet folder, copy the [VPN launch configuration](.v
 If the debug console reports a write denial for `main.dart.incremental.dill`, confirm the selected configuration uses the project launcher. Stop an older session once with Shift+F5 while disconnected, then press F5. Closing only the window leaves the tray app running.
 
 
-### Android wake and existing connections
+### Android wake and system traffic
+
+See [the Android continuity report](docs/android-protection-continuity.md) for packet evidence, timed restart tests and the proposed physical-device matrix.
 
 Run `sh tool/lifecycle-android.sh doze doze_lockdown` on the disposable emulator.
 Record the positive control, idle states, TUN continuity, TCP checks, measured
 recovery, and **both** packet verdicts separately for each mode. A successful
-HTTPS request through the gateway proves that request's route only. A socket
-that was open before Connect can send more data on wake. An ACK or encrypted
-payload on that socket still counts. Never allowlist a destination or infer
+HTTPS request through the gateway proves that request's route only. System traffic
+can use a socket that predates Connect or one opened after the first tunnel
+packet. Waking can trigger a send on either socket. Count every ACK and payload. Never allowlist a destination or infer
 a process from a hostname. Match the full socket tuple against a contemporaneous
 UID observation on a disposable device. Shared UIDs cannot identify one process.
 
@@ -444,7 +446,7 @@ app cannot close another app's sockets. Android controls device-wide blocking.
 The home screen says **VPN connected** after exit verification. The Android
 blocking setting cannot certify that every socket follows the new route.
 On the API 35 Play Store emulator a shared Google services UID sent 95 bytes
-on an older socket after wake even with blocking enabled. Keep this a failed
+on a direct socket after wake even with blocking enabled. Keep this a failed
 strict result and check real phones before claiming full-device coverage. The settings link only navigates. With blocking enabled,
 network access can remain blocked after disconnect or free expiry. Never
 change the user's Always-on or blocking preference automatically.
