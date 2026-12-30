@@ -15,7 +15,7 @@ cmake -DCMAKE_C_FLAGS="-I$cpu" -G Ninja -S src -B lib -DCMAKE_TOOLCHAIN_FILE="$n
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF
 cmake --build lib -j4
-ssl="$root/build/android-wire/openssl-3.5.10"
+ssl="$root/build/android-wire/openssl-4.1.1"
 mode=-DFW_AEGIS_LOOPBACK
 if test "${2:-}" = london; then mode=-DFW_AEGIS_LONDON; fi
 compile() {

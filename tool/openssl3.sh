@@ -1,6 +1,5 @@
-# Sourced by build and test scripts: selects OpenSSL 3 for headers, libraries and
-# the command line tool. The app ships OpenSSL 3.5, and Homebrew's default can be 4,
-# which deprecates calls used here. OPENSSL_PREFIX selects another OpenSSL 3 copy.
+# Select OpenSSL 3 for host tools and legacy fixtures. Managed tunnels use
+# their own static libraries. OPENSSL_PREFIX selects another host installation.
 if test -z "${OPENSSL_PREFIX:-}" && test "$(uname -s)" = Darwin; then
   for formula in openssl@3.5 openssl@3; do
     OPENSSL_PREFIX=$(brew --prefix --installed "$formula" 2>/dev/null) && break

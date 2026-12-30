@@ -490,7 +490,7 @@
 				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
-				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED -DFW_NATIVE_DTLS13 -DOPENSSL_API_COMPAT=30500";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
@@ -664,7 +664,7 @@
 				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
-				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED -DFW_NATIVE_DTLS13 -DOPENSSL_API_COMPAT=30500";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",
@@ -870,7 +870,7 @@
 				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = C7Z98WBK8H;
-				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED";
+				OTHER_CPLUSPLUSFLAGS = "$(inherited) -DFW_AEGIS_MANAGED -DFW_NATIVE_DTLS13 -DOPENSSL_API_COMPAT=30500";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/../build/ios-wire/$(PLATFORM_NAME)/include",

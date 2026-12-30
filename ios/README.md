@@ -30,7 +30,7 @@ sh tool/build-ios-wire.sh
 flutter build ios --debug --no-codesign
 ```
 
-The build script checks the sibling Node archive against its pinned SHA-256 and builds static OpenSSL 3.5.10 for ARM64 iPhone and ARM64 simulator. Rebuild after `flutter clean`. Only the packet extension links these libraries. Include the OpenSSL license and third-party notices in any distribution.
+The build script checks the sibling Node archive against its pinned SHA-256 and builds static OpenSSL 4.1.1 for ARM64 iPhone and ARM64 simulator. Rebuild after `flutter clean`. Only the packet extension links these libraries. Include the OpenSSL license and third-party notices in any distribution.
 
 Open `ios/Runner.xcworkspace`. Both targets use iOS 15 or later, team `C7Z98WBK8H`, the packet tunnel Network Extension capability and Keychain Sharing. The native tests target iOS 17 or later.
 
@@ -65,7 +65,7 @@ Before local deletion, select **Check iOS VPN status** while disconnected, then 
 
 [TunnelManager](Runner/TunnelManager.swift) uses [NETunnelProviderManager](https://developer.apple.com/documentation/networkextension/netunnelprovidermanager) to save, reload, start and stop the VPN. The system configuration contains the gateway and a profile digest. Flutter receives status and public enrollment data. A connected system status alone cannot establish internet reachability.
 
-[PacketTunnelProvider](PacketTunnel/PacketTunnelProvider.swift) runs [Wire.cpp](PacketTunnel/Wire.cpp) on a background thread. The shared C++ worker negotiates DTLS over a connected UDP socket. The [OpenSSL adapter](../native/platform_key.hpp) delegates ECDSA signatures to the Apple key. The existing worker selects AES-128-GCM or ChaCha20-Poly1305 according to device policy. Multipath TCP is unused. The engine checks the chain, name, exact gateway pin, ALPN and lease. The extension checks the authenticated slot against the signed profile and waits for the worker's ready message before installing routes.
+[PacketTunnelProvider](PacketTunnel/PacketTunnelProvider.swift) runs [Wire.cpp](PacketTunnel/Wire.cpp) on a background thread. The shared C++ worker negotiates managed DTLS 1.3 over a connected UDP socket. The [OpenSSL adapter](../native/platform_key.hpp) delegates ECDSA signatures to the Apple key. The existing worker selects AES-128-GCM or ChaCha20-Poly1305 according to device policy. Multipath TCP is unused. The engine checks the chain, name, exact gateway pin, ALPN and lease. The extension checks the authenticated slot against the signed profile and waits for the worker's ready message before installing routes.
 
 The extension requests both default routes, MTU 1420, all-domain DNS via 1.1.1.1 and full network inclusion. IPv4 uses a per-slot /32. IPv6 uses a per-slot /128. IPv4-only sessions capture and discard IPv6. The dual-stack path requires matching server support. Apple controls system exceptions. No universal leak protection is claimed. The [packet flow](https://developer.apple.com/documentation/networkextension/nepackettunnelflow) exchanges individual IP datagrams with a bounded nonblocking socket pair. No private TUN descriptor API is used. Full queues can drop packets.
 
@@ -130,3 +130,7 @@ server returned a challenge string. It does not expose the challenge or
 confirm that its format passed validation. Unknown error text, raw JSON,
 proofs, device identities, sessions and authorization headers stay out of
 the display and export.
+
+### Managed device key regression test
+
+On Apple Silicon, after building the macOS wire libraries, run `FW_MANAGED_PREFIX="$PWD/build/macos-wire/arm64" sh tool/test-platform-key.sh` from the app root. This exercises the shared signing bridge with the managed DTLS libraries and temporary identities. A physical device is still needed to verify the OS key store and VPN permissions.

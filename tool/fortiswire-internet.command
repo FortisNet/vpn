@@ -11,7 +11,7 @@ case "$#:${1:-}" in
     export BUILDER=${BUILDER:-fortis-kernel-toolchain-qualification:20261202}
     export NODE_OS_IMAGE=${NODE_OS_IMAGE:-fortis-node-os:fortiswire-exit-aarch64}
     docker image inspect "$BUILDER" "$NODE_OS_IMAGE" fortis-node-native-build:local-aarch64 >/dev/null
-    test -s ../fortiswire/.deps/openssl-3.5.10.tar.gz
+    test -s ../fortiswire/.deps/openssl-4.1.1.tar.gz
     test -s ../fortiswire/.deps/libaegis-fb173f3ea32e16c1c93c43035804ba6daf3adc59.tar.gz
     ;;
   *) echo "usage: fortiswire-internet.command [--private]" >&2; exit 2 ;;

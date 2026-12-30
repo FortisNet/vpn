@@ -42,7 +42,7 @@ docker image inspect "$BUILDER" "$NODE_OS_IMAGE" fortis-node-native-build:local-
   blocked "Docker images $BUILDER, $NODE_OS_IMAGE and fortis-node-native-build:local-aarch64 are required"
 image='system-images;android-35;google_apis_playstore;arm64-v8a'
 test -d "$ANDROID_HOME/system-images/android-35/google_apis_playstore/arm64-v8a" || blocked "SDK component $image"
-test -s "$app/../fortiswire/.deps/openssl-3.5.10.tar.gz" || blocked 'pinned OpenSSL archive in ../fortiswire/.deps'
+test -s "$app/../fortiswire/.deps/openssl-4.1.1.tar.gz" || blocked 'pinned OpenSSL archive in ../fortiswire/.deps'
 test -s "$app/../fortiswire/.deps/libaegis-fb173f3ea32e16c1c93c43035804ba6daf3adc59.tar.gz" || blocked 'pinned libaegis archive in ../fortiswire/.deps'
 aapt="$ANDROID_HOME/build-tools/36.0.0/aapt2"
 test -x "$aapt" || blocked 'SDK Build Tools 36.0.0'

@@ -40,7 +40,7 @@ rsync -a --exclude=.gradle --exclude=build --exclude=Pods --exclude=.symlinks --
   --exclude=local.properties --exclude=Generated.xcconfig --exclude=flutter_export_environment.sh \
   lib android ios native tool pubspec.yaml pubspec.lock "$out/"
 for dir in assets fonts; do if test -d "$dir"; then cp -R "$dir" "$out/"; fi; done
-if test "$1" != ios && test -d build/android-wire/openssl-3.5.10; then cp -R build/android-wire/openssl-3.5.10 "$out/build/android-wire/"; fi
+if test "$1" != ios && test -d build/android-wire/openssl-4.1.1; then cp -R build/android-wire/openssl-4.1.1 "$out/build/android-wire/"; fi
 if test "$tier" != production; then
   python3 -B tool/consumer-sources.py "$out" "$tier"
 fi

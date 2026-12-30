@@ -34,7 +34,7 @@ fi
    # The disposable peer needs the explicit lab controls. Do not contact the
    # account service, resolve a live directory, or install missing build inputs.
    test -f .dart_tool/package_config.json
-   test -s ../fortiswire/.deps/openssl-3.5.10.tar.gz
+   test -s ../fortiswire/.deps/openssl-4.1.1.tar.gz
    test -s ../fortiswire/.deps/libaegis-fb173f3ea32e16c1c93c43035804ba6daf3adc59.tar.gz
    (cd android; ./gradlew --offline :app:assembleDebug -Ptarget-platform=android-arm64 \
       -Pdart-defines="$(printf %s FORTIS_ACCOUNT=false | base64)")
