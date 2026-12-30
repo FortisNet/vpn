@@ -44,7 +44,7 @@ internal class ManagedDevice(private val context: Context) {
         ProductProfile(record.decodeToString(), pair(), boot())
     }
 
-    private fun boot() = android.provider.Settings.Global.getInt(context.contentResolver,
+    fun boot() = android.provider.Settings.Global.getInt(context.contentResolver,
         android.provider.Settings.Global.BOOT_COUNT, -1)
 
     fun freeEnd() = product().freeEnd(boot(), android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis())
@@ -95,8 +95,11 @@ internal class ManagedDevice(private val context: Context) {
         }
     }
 
-    fun productSession(preferred: String?) : GatewaySession {
-        val route = product()
+    // Choose the route and deadline from one authenticated read. The worker
+    // still verifies the latest credential on every admission.
+    fun startProfile(): ProductProfile? = if (hasProduct()) product() else null
+
+    fun productSession(route: ProductProfile, preferred: String?): GatewaySession {
         return route.session(preferred, { product().gateways }) { peer ->
             val current = product()
             require(current.slot == route.slot && current.servers.keys == route.servers.keys)
@@ -293,6 +296,7 @@ internal class ManagedDevice(private val context: Context) {
     }
 
     fun forget() = synchronized(lock) {
+        RecoveryStore(context.getSharedPreferences("protection", Context.MODE_PRIVATE)).save(false)
         accountMarker.delete()
         store.deleteEntry(SIGN)
         store.deleteEntry(MAC)

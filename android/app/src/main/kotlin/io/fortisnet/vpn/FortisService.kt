@@ -35,11 +35,15 @@ class FortisService : VpnService() {
             context.getSharedPreferences("protection", Context.MODE_PRIVATE).getBoolean("started", false))
 
         internal fun notice(context: Context, text: String, ongoing: Boolean): Notification {
-            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW))
+            // Existing low-importance channels cannot be promoted on Android.
+            // Only loss of protection should interrupt the user.
+            val channel = if (text == Notice.INTERRUPTED)
+                NotificationChannel("interruption", "VPN interruption", NotificationManager.IMPORTANCE_HIGH)
+            else NotificationChannel("wire", "FortisWire", NotificationManager.IMPORTANCE_LOW)
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE)
-            return Notification.Builder(context, "wire")
+            return Notification.Builder(context, channel.id)
                 .setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("FortisNet VPN")
                 .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing)
                 .setContentText(text).setContentIntent(open).build()
@@ -122,6 +126,7 @@ class FortisService : VpnService() {
     @Volatile private var generation = 0
     private val handler = Handler(Looper.getMainLooper())
 
+    private val recovery by lazy { RecoveryStore(getSharedPreferences("protection", MODE_PRIVATE)) }
     private val guard by lazy { GuardLink(applicationContext) }
 
     private var stopWatching: (() -> Unit)? = null
@@ -182,7 +187,7 @@ class FortisService : VpnService() {
             settings.getBoolean("started", false))) {
             StartAction.DISCONNECT -> {
                 // Android may keep a VpnService bound until the TUN closes.
-                settings.edit().remove("started").apply()
+                recovery.save(false)
                 finish(ConnectionEvent.DISCONNECT_REQUESTED)
                 stopSelf()
                 return START_NOT_STICKY
@@ -190,7 +195,7 @@ class FortisService : VpnService() {
             StartAction.KEEP -> {
                 if (expireFree()) return START_NOT_STICKY
                 if (freeEnd == null && StartPolicy.wishes(StartAction.KEEP, false, false, intent?.action == SERVICE_INTERFACE)) {
-                    settings.edit().putBoolean("started", true).apply()
+                    recovery.save(true)
                 }
                 if (guarded) runCatching {
                     startForeground(42, notice(this, Notice.text(connection.state,
@@ -230,6 +235,7 @@ class FortisService : VpnService() {
                 runCatching { manager.notify(42, notice(this, text, true)) }
             }
         }
+        val automatic = StartPolicy.unattended(intent != null, intent?.action == SERVICE_INTERFACE)
         var retain = false
         try {
             val ready = provisioned(this)
@@ -237,12 +243,40 @@ class FortisService : VpnService() {
             val action = StartPolicy.admit(intent != null, ready, consent)
             retain = action == StartAction.FAIL && StartPolicy.retains(ready, consent)
             check(action != StartAction.FAIL)
+            val profile = managed.startProfile()
+            val product = profile != null
+            val saved = recovery.window
+            // Never fall back to a different profile after losing a free one.
+            freeEnd = if (profile != null)
+                profile.freeEnd(managed.boot(), SystemClock.elapsedRealtime(), System.currentTimeMillis())
+            else Provisioning.fixtureEnd(this)
+            check(!automatic || saved == null || product || freeEnd != null)
+            freeEnd?.let { current ->
+                val boot = managed.boot()
+                when (val decision = windowDecision(automatic, recovery.wanted, saved, current, boot, SystemClock.elapsedRealtime())) {
+                    WindowDecision.START -> Unit
+                    WindowDecision.RESUME -> freeEnd = checkNotNull(saved?.restore(current, boot))
+                    WindowDecision.EXPIRED, WindowDecision.REFUSE -> {
+                        recovery.save(false)
+                        finish(ConnectionEvent.DISCONNECT_REQUESTED)
+                        stopSelf()
+                        if (decision == WindowDecision.EXPIRED) notifyFreeEnd()
+                        else if (saved != null) notifyInterrupted()
+                        return START_NOT_STICKY
+                    }
+                }
+            }
             System.loadLibrary("fortis_client")
             val selected = intent?.getStringExtra("gateway")
-            val target = if (managed.hasProduct()) {
+            // A short credential can expire during a longer free window.
+            // Rebuild only a blocking route until the original planned end.
+            // No gateway worker, renewal request or expired token is used.
+            val target = if (automatic && freeEnd != null && profile != null && profile.remaining() <= 0) {
+                null
+            } else if (profile != null) {
                 // ProductRoutes validates the selection against the local pins.
                 // A different pin may be the only confirmed one at startup.
-                managed.productSession(selected)
+                managed.productSession(profile, selected)
             } else if (managed.present()) {
                 val profile = managed.read()
                 val preferred = selected ?: profile.gateway
@@ -274,14 +308,15 @@ class FortisService : VpnService() {
                 check(selected == null)
                 Provisioning.fixture(this)
             }
-            val full = target.full
+            val full = target?.full ?: true
             val networks = getSystemService(ConnectivityManager::class.java)
             val link = networks.activeNetwork?.takeIf {
                 networks.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
             }?.let { networks.getLinkProperties(it) }
             // Freeze the requested profile across reconnects on this TUN.
             // The worker drops IPv6 read from the TUN unless the session is dual.
-            val plan = TunnelPlan.of(target.address, full, target.dual, managed.present(),
+            val address = target?.address ?: checkNotNull(profile).address
+            val plan = TunnelPlan.of(address, full, target?.dual == true, managed.present(),
                 Build.VERSION.SDK_INT, link?.mtu, packageName)
             val builder = Builder().setSession("FortisNet VPN").setMtu(plan.mtu).setBlocking(false)
             plan.addresses.forEach { builder.addAddress(it.address, it.length) }
@@ -296,18 +331,26 @@ class FortisService : VpnService() {
             // Read after establishment. The system's own start is proof on its own.
             val alwaysOn = StartPolicy.alwaysOn(Build.VERSION.SDK_INT >= 29 && isAlwaysOn,
                 intent?.action == SERVICE_INTERFACE)
-            freeEnd = if (managed.hasProduct()) managed.freeEnd() else null
-            val wish = StartPolicy.wishes(action, managed.hasProduct(), full, alwaysOn)
+            val wish = StartPolicy.wishes(action, product || freeEnd != null, full, alwaysOn)
+            // Persist before the first handshake. Never use this as a request
+            // for another credential, a new window or a background Connect.
+            check(recovery.save(wish, freeEnd?.let { WindowRecovery(it, managed.boot()) }))
+            if (expireFree()) return START_NOT_STICKY
             // Count system starts that never authenticated. A user start begins again.
-            val resumes = if (StartPolicy.unattended(intent != null, intent?.action == SERVICE_INTERFACE))
+            val resumes = if (automatic)
                 settings.getInt("resumes", 0) + 1 else 0
             settings.edit().apply {
-                if (freeEnd != null) remove("started") else if (wish) putBoolean("started", true)
                 if (resumes > 0) putInt("resumes", resumes) else remove("resumes")
             }.commit()
             protection = {
                 if (Build.VERSION.SDK_INT >= 29) Protection.of(Build.VERSION.SDK_INT, isAlwaysOn, isLockdownEnabled)
                 else Protection.UNKNOWN
+            }
+            if (target == null) {
+                advance(ConnectionEvent.CREDENTIALS_INVALID)
+                statusNotice?.invoke(state)
+                scheduleFreeEnd(checkNotNull(freeEnd))
+                return START_STICKY
             }
             if (target.overlap && target.temporary) {
                 val (reader, writer) = ParcelFileDescriptor.createSocketPair()
@@ -335,17 +378,18 @@ class FortisService : VpnService() {
                 coverageExtended = {
                     if (tun === device && renewalGate.paid()) scheduleProduct(managed, device, 0)
                 }
-                freeEnd?.let { scheduleFreeEnd(it) }
             }
+            freeEnd?.let { scheduleFreeEnd(it) }
             return if (StartPolicy.sticky(action)) START_STICKY else START_NOT_STICKY
         } catch (_: Exception) {
-            if (!retain) settings.edit().remove("started").commit()
+            if (!retain) recovery.save(false)
             finish(ConnectionEvent.STARTUP_FAILED)
-            reconcile(this)
+            if (automatic) notifyInterrupted() else reconcile(this)
             stopSelf()
         } catch (_: UnsatisfiedLinkError) {
-            settings.edit().remove("started").apply()
+            recovery.save(false)
             finish(ConnectionEvent.STARTUP_FAILED)
+            if (automatic) notifyInterrupted()
             stopSelf()
         }
         return START_NOT_STICKY
@@ -472,8 +516,9 @@ class FortisService : VpnService() {
                                 displayID = java.util.UUID.randomUUID().toString()
                                 originalAddress = SessionOrigin(requireNotNull(displayID), appStart)
                                 since = SystemClock.elapsedRealtime()
+                                if (peer.full && freeEnd == null) recovery.save(true)
                                 if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
-                                    .edit().putBoolean("started", freeEnd == null).remove("resumes")
+                                    .edit().remove("resumes")
                                     .putLong("lastAdmission", System.currentTimeMillis()).apply()
                             }
                             association = id
@@ -799,8 +844,7 @@ class FortisService : VpnService() {
                         val delay = policy.nextDelay(renewal, failure, writeFailed,
                             Reach.of(transport.online, answered, elapsed), coldAlternate)
                         // Rejected access must not restart on its own.
-                        if (failure.terminal) getSharedPreferences("protection", MODE_PRIVATE)
-                            .edit().remove("started").apply()
+                        if (failure.terminal) recovery.save(false)
                         advance(ConnectionMachine.afterWorker(failure, delay != null))
                         if (delay == null && policy.healing) awaitPath {
                             if (session == generation) {
@@ -889,9 +933,8 @@ class FortisService : VpnService() {
         val end = freeEnd ?: return false
         var latest: FreeEnd? = null
         val action = decideEnd(end, SystemClock.elapsedRealtime(), renewed) {
-            ManagedDevice(this).freeEnd().also { latest = it }
+            (Provisioning.fixtureEnd(this) ?: ManagedDevice(this).freeEnd()).also { latest = it }
         }
-        val settings = getSharedPreferences("protection", MODE_PRIVATE)
         when (action) {
             EndAction.WAIT, EndAction.IGNORE -> return false
             EndAction.RETRY -> {
@@ -902,21 +945,35 @@ class FortisService : VpnService() {
                 cancelFreeTimer?.invoke()
                 cancelFreeTimer = null
                 freeEnd = latest
-                if (action == EndAction.REPLACE) scheduleFreeEnd(checkNotNull(latest))
-                else settings.edit().putBoolean("started", true).apply()
+                if (action == EndAction.REPLACE) {
+                    val next = checkNotNull(latest)
+                    recovery.save(true, WindowRecovery(next, ManagedDevice(this).boot()))
+                    scheduleFreeEnd(next)
+                } else recovery.save(true)
                 return false
             }
             // Consume before stopping. A second alarm must not notify twice.
             EndAction.DISCONNECT -> freeEnd = null
         }
-        settings.edit().remove("started").commit()
+        recovery.save(false)
         finish(ConnectionEvent.DISCONNECT_REQUESTED)
         stopSelf()
+        notifyFreeEnd()
+        return true
+    }
+
+    private fun notifyInterrupted() {
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                .notify(42, notice(this, Notice.INTERRUPTED, false))
+        }
+    }
+
+    private fun notifyFreeEnd() {
         val manager = getSystemService(NotificationManager::class.java)
         val text = if (java.util.Locale.getDefault().language == "pl")
             "Bezpłatny czas minął. VPN jest wyłączony." else "Free time ended. VPN is off."
         if (manager.areNotificationsEnabled()) runCatching { manager.notify(43, notice(this, text, false)) }
-        return true
     }
 
     private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor,
@@ -952,9 +1009,9 @@ class FortisService : VpnService() {
                             scheduleProduct(managed, owner, 0)
                             return@post
                         }
-                        // Coverage that cannot be renewed is not resumed after a restart.
-                        if (tun === owner && declined) getSharedPreferences("protection", MODE_PRIVATE)
-                            .edit().remove("started").apply()
+                        // A refused extension is expected near a free deadline.
+                        // The current credential still requires gateway admission.
+                        if (tun === owner && declined && freeEnd == null) recovery.save(false)
                         if (tun === owner && delay > 0) scheduleProduct(managed, owner, delay, failures, path)
                     }
                 }
@@ -1012,7 +1069,7 @@ class FortisService : VpnService() {
     }
 
     override fun onRevoke() {
-        getSharedPreferences("protection", MODE_PRIVATE).edit().remove("started").apply()
+        recovery.save(false)
         mainExecutor.execute { finish(ConnectionEvent.REVOKED); stopSelf() }
     }
 

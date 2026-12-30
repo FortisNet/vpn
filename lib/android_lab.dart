@@ -612,7 +612,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       context,
       exitVerified,
       // Even with lockdown, a shared Android service UID was observed
-      // using an earlier socket after Doze. Report only what we verified.
+      // sending outside the tunnel after Doze. Report only what we verified.
       exitOnly: true,
       disconnected: foreground && statusKnown && view.disconnected,
     );
@@ -631,8 +631,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           ? DashboardNotice(
               kind: NoticeKind.warning,
               message: pl
-                  ? 'Wcześniejsze połączenia mogą omijać VPN po wybudzeniu. W ustawieniach Fortis VPN włącz „VPN zawsze włączony” i „Blokuj połączenia bez VPN”. Blokada działa także po rozłączeniu lub upływie darmowego czasu.'
-                  : 'Existing connections may bypass the VPN after wake. In Fortis VPN settings, enable Always-on VPN and Block connections without VPN. This also blocks internet after disconnect or when free time ends.',
+                  ? 'Niektóre usługi Androida mogą łączyć się poza VPN. W ustawieniach Fortis VPN włącz „VPN zawsze włączony” i „Blokuj połączenia bez VPN”. Blokada działa także po rozłączeniu lub upływie darmowego czasu.'
+                  : 'Some Android services may connect outside the VPN. For stronger protection, enable Always-on VPN and Block connections without VPN. This also blocks internet after disconnect or when free time ends.',
               action: (
                 label: pl ? 'Ustawienia VPN' : 'Android VPN settings',
                 onPressed: openVpnSettings,
@@ -806,8 +806,10 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             onPressed: openVpnSettings,
             child: const Text('Android VPN settings'),
           ),
-          const Text(
-            'Android controls blocking. Existing system connections may still use another network after wake. Blocking stays enabled after Disconnect.',
+          Text(
+            pl
+                ? 'Nawet przy włączonej blokadzie niektóre usługi Androida mogą łączyć się poza VPN. Blokada pozostaje aktywna po rozłączeniu.'
+                : 'Even with blocking enabled, some Android services may connect outside the VPN. Blocking stays enabled after Disconnect.',
           ),
         ],
         const SizedBox(height: 32),
