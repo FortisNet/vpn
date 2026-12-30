@@ -8,8 +8,10 @@ internal class GuardPolicy {
         const val STABLE_MS = 60_000L
         /** A guard restarted without its owner first lets a living one rebind. */
         const val ORPHAN_MS = 1_000L
-        // After a death. The first wait lets Android finish handling it.
-        private val DEATHS = longArrayOf(250, 1_000, 5_000, 30_000)
+        // Binder has already reported owner death. Leave a short scheduling
+        // margin for Android cleanup, then back off on repeated crashes.
+        // This is a restart delay, never a guarantee about packet routing.
+        private val DEATHS = longArrayOf(100, 1_000, 5_000, 30_000)
         // After a start that brought no owner. Leaves room for a cold start.
         private val RETRIES = longArrayOf(3_000, 10_000, 30_000)
     }

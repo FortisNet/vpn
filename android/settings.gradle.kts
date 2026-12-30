@@ -25,3 +25,6 @@ plugins {
 
 include(":app")
 include(":probe")
+
+// Opt-in test receiver. Never on the consumer app's dependency graph.
+if (providers.gradleProperty("fortisPushLab").orNull == "true") include(":pushlab")

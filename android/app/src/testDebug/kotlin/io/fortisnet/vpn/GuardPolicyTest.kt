@@ -4,11 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GuardPolicyTest {
-    @Test fun aKillIsAnsweredAtOnce() {
+    @Test fun aFirstKillAllowsOneShortCleanupInterval() {
         val guard = GuardPolicy()
         guard.held(0)
         assertTrue(guard.held)
-        assertEquals(250L, guard.lost(5_000))
+        assertEquals(100L, guard.lost(5_000))
         assertFalse(guard.held)
     }
 
@@ -25,13 +25,13 @@ class GuardPolicyTest {
             guard.held(it * 100_000L)
             guard.lost(it * 100_000L + GuardPolicy.STABLE_MS - 1)
         }
-        assertEquals(listOf(250L, 1_000L, 5_000L, 30_000L, 30_000L), waits)
+        assertEquals(listOf(100L, 1_000L, 5_000L, 30_000L, 30_000L), waits)
     }
 
     @Test fun aFollowUpCheckDoesNotCountAsADeath() {
         val guard = GuardPolicy()
         guard.held(0)
-        assertEquals(250L, guard.lost(1))
+        assertEquals(100L, guard.lost(1))
         guard.next()
         guard.held(2)
         assertEquals(1_000L, guard.lost(3))
@@ -45,7 +45,7 @@ class GuardPolicyTest {
             guard.lost(1)
         }
         guard.held(10)
-        assertEquals(250L, guard.lost(10 + GuardPolicy.STABLE_MS))
+        assertEquals(100L, guard.lost(10 + GuardPolicy.STABLE_MS))
     }
 
     @Test fun anOrphanedGuardStartsFromTheBeginning() {

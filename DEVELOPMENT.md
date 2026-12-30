@@ -424,7 +424,7 @@ If the debug console reports a write denial for `main.dart.incremental.dill`, co
 
 ### Android wake and system traffic
 
-See [the Android continuity report](docs/android-protection-continuity.md) for packet evidence, timed restart tests and the proposed physical-device matrix.
+See [the Android continuity report](docs/android-protection-continuity.md) for recovery rules and the [Stage 3.24 lab](docs/android-system-protection-lab.md) for process loss, dual captures, DNS, IPv6 and push receipt testing.
 
 Run `sh tool/lifecycle-android.sh doze doze_lockdown` on the disposable emulator.
 Record the positive control, idle states, TUN continuity, TCP checks, measured

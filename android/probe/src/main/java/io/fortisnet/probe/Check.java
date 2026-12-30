@@ -486,6 +486,7 @@ public final class Check extends Activity {
                         if (line.startsWith("ip=")) {
                             if (!vpn.equals(cm.getActiveNetwork())) return "NETWORK_CHANGED";
                             if (line.matches("ip=[0-9.]{7,15}")) stage = "exit_" + line.substring(3);
+                            if (line.equals("ip=" + expected)) android.util.Log.i("FortisClock", "EXIT " + SystemClock.elapsedRealtime());
                             return line.equals("ip=" + expected) ? "EXIT_MATCH" : "WRONG_EXIT";
                         }
                     }

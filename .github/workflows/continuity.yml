@@ -49,7 +49,7 @@ jobs:
       - name: Analyze and test Flutter
         run: |
           python3 -B tool/test-gateway-trust.py
-          (cd tool && python3 -B -m unittest test_pcap_verdict)
+          (cd tool && python3 -B -m unittest test_pcap_verdict test_system_protection)
           python3 -B tool/test-renew-london.py
           flutter analyze --no-pub
           flutter test --no-pub -r expanded

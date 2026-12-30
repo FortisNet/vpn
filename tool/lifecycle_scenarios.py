@@ -19,6 +19,8 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import socket_evidence  # noqa: E402
+import recovery_clock  # noqa: E402
 import pcap_verdict  # noqa: E402
 from lifecycle_lab import APP, Lab, Watch  # noqa: E402
 
@@ -160,6 +162,7 @@ class Run:
             time.sleep(2)
             if self.always_on():
                 raise Blocked("Always-on VPN stayed on")
+            self.rebooted = False
             self.lab.sh("input keyevent KEYCODE_HOME")
         self.connect()
 
@@ -517,6 +520,8 @@ class Run:
 
     def doze(self, record):
         lab = self.lab
+        observer = socket_evidence.Observer(lab)
+        observer.sample()
         tun = lab.tun()
         start = time.time()
         self.traffic(30)
@@ -532,6 +537,7 @@ class Run:
             # phone. The shell UID keeps asking for TCP through the VPN.
             tcp = collections.Counter()
             while time.time() - idle < 75:
+                observer.sample()
                 code = lab.sh("nc -w 2 1.1.1.1 443 </dev/null >/dev/null 2>&1; echo $?", 12).strip()
                 tcp["connected" if code == "0" else "failed"] += 1
                 time.sleep(3)
@@ -544,7 +550,9 @@ class Run:
             lab.sh("input keyevent KEYCODE_WAKEUP")
             lab.sh("wm dismiss-keyguard")
         woke = time.time()
+        observer.sample()
         time.sleep(2)
+        observer.sample()
         self.traffic(25)
         record["recover_s"] = self.wait_recovery(woke, 40)
         ok = self.functional(record, same_tun=tun)
@@ -558,6 +566,7 @@ class Run:
                 break
             time.sleep(15)
             capture = self.judge(record, start, end, zero=idle)
+        record["socket_evidence"] = observer.summarize(capture["start"], capture["end"])
         record["limit"] = "Doze is forced. Real idle timing, maintenance windows and vendor battery savers are not exercised."
         self.finish(record, capture, {"device entered deep idle": record["deep_state"] == "IDLE", "TUN held in Doze": held,
                                       "tunnel worked after Doze": record["recover_s"] is not None and ok})
@@ -573,6 +582,15 @@ class Run:
         if record["result"] == "pass" and record["capture"]["strict_verdict"] != "pass":
             record["result"] = record["capture"]["strict_verdict"]
             record["why"].append("Strict lockdown capture did not pass")
+
+    def doze_boot_lockdown(self, record):
+        # Compare an Android-started tunnel with enabling blocking on a
+        # user-started session. Do not tap Connect to mask a boot failure.
+        record["boot_s"] = self.reboot()
+        self.rows = []
+        if not self.rebooted or not self.lockdown() or self.wait_connected(120) is None:
+            raise Blocked("Android did not restore protection at boot")
+        self.doze_lockdown(record)
 
     def gateway_suspend(self, record):
         lab = self.lab
@@ -639,7 +657,7 @@ class Run:
         if kill:
             # SIGKILL from the app's own UID, as the low-memory killer would.
             both = lab.guard_pid() if kill == "all" else ""
-            lab.sh(f"run-as {APP} kill -9 {lab.pid()} {both}")
+            return recovery_clock.kill_owner(lab, APP, lab.pid(), *([both] if kill == "all" else []))
         else:
             lab.sh(f"am force-stop {APP}")
 
@@ -728,14 +746,52 @@ class Run:
     def free_death_lockdown(self, record):
         self.timed_death(record, True)
 
-    def timed_death(self, record, blocking):
+    def free_recovery_stress(self, record):
+        self.timed_death(record, False, stress=True)
+
+    def repeat_death(self, record, offline):
+        """Reuse the existing deadline. Only the private gateway loses UDP."""
+        lab = self.lab
+        old, pid = lab.tun(), lab.pid()
+        if not old or not lab.guard_pid() or not self.connected():
+            return False
+        key = "gateway_unreachable" if offline else "repeat"
+        sample = record[key] = {}
+        self.traffic(30)
+        try:
+            if offline:
+                lab.block_port(True)
+                code, rules = lab.gateway("nft list table inet fwfault")
+                if code or not all(f"udp {direction} 41202 drop" in rules for direction in ("sport", "dport")):
+                    raise Blocked("Private UDP fault was not installed")
+            origin = recovery_clock.kill_owner(lab, APP, pid)
+            if offline:
+                time.sleep(8)
+                sample["blocking_interface"] = lab.tun() not in (None, old) and not self.connected()
+        finally:
+            if offline:
+                lab.block_port(False)
+                if lab.gateway("nft list table inet fwfault")[0] == 0:
+                    raise Blocked("Private UDP fault was not removed")
+        until = time.monotonic() + 35
+        while time.monotonic() < until:
+            if lab.pid() not in ("", pid) and lab.tun() not in (None, old) and self.connected():
+                break
+            time.sleep(0.5)
+        else:
+            return False
+        verified = self.functional(sample)
+        sample["elapsed_ms"] = recovery_clock.observe(lab, origin)
+        return verified and sample.get("blocking_interface", True) and sample["elapsed_ms"]["EXIT"] is not None
+
+    def timed_death(self, record, blocking, stress=False):
         """A signed debug fixture supplies a deadline, never a production credential."""
         lab = self.lab
         if self.always_on() or lab.tun():
             raise Blocked("Run free_process_death alone on a fresh disposable emulator")
         def uptime():
             return float(lab.sh("cat /proc/uptime").split()[0])
-        due = int((uptime() + (160 if blocking else 110)) * 1000)
+        due = int((uptime() + (180 if stress else 160 if blocking else 110)) * 1000)
         path = "no_backup/wire/fixture-deadline"
         lab.sh(f"run-as {APP} sh -c 'echo {due} > {path}'")
         try:
@@ -760,7 +816,7 @@ class Run:
                 time.sleep(3)
                 lab.sh("dumpsys deviceidle force-idle")
                 record["deep_state"] = lab.sh("dumpsys deviceidle get deep").strip()
-                lab.sh(f"run-as {APP} kill -9 {pid}")
+                origin = recovery_clock.kill_owner(lab, APP, pid)
                 killed = time.time()
                 time.sleep(8)
             finally:
@@ -775,6 +831,10 @@ class Run:
                     break
                 time.sleep(0.5)
             recovered = "recover_s" in record and self.functional(record)
+            record["elapsed_ms"] = recovery_clock.observe(lab, origin)
+            lab.log("Boot-clock offsets in ms " + str(record["elapsed_ms"]))
+            if stress and recovered:
+                recovered = self.repeat_death(record, False) and self.repeat_death(record, True)
             end = time.time()
             while lab.tun() and uptime() < due / 1000 + 8:
                 time.sleep(0.4)
@@ -783,6 +843,7 @@ class Run:
             record["stayed_down"] = not lab.tun() and lab.notice() != "active"
             self.finish(record, self.judge(record, start, end, zero=killed), {
                 "deep idle before kill": record["deep_state"] == "IDLE",
+                "ordered recovery evidence": record["elapsed_ms"]["EXIT"] is not None,
                 "new process, new TUN, verified exit": recovered,
                 "original deadline": -1 <= record["expiry_offset_s"] <= 3,
                 "no new window": record["stayed_down"],
@@ -817,6 +878,16 @@ class Run:
                 record["result"] = "fail"
                 record["why"].append(f"not met: {key}")
 
+    def wait_replacement(self, old, stopped):
+        until = time.monotonic() + 80
+        while time.monotonic() < until:
+            current = self.lab.tun()
+            if (current and current[1] is not None and (not old or current[0] != old[0])
+                    and self.lab.notice() == "active" and self.lab.tun() == current):
+                return round(time.time() - stopped, 1)
+            time.sleep(0.3)
+        return None
+
     def terminated_lockdown(self, record, kill):
         lab = self.lab
         start = time.time()
@@ -826,13 +897,10 @@ class Run:
         record["service_sticky_before_stop"] = lab.sticky()
         old = lab.tun()
         stopped = time.time()
-        self.stop(kill)
-        # Android lists the dead tunnel for a moment. Only a new one counts.
-        while time.time() - stopped < 80 and lab.tun() in (None, old):
-            time.sleep(0.3)
-        back = self.wait_connected(20) if lab.tun() not in (None, old) else None
-        if back is not None:
-            back = round(time.time() - stopped, 1)
+        origin = self.stop(kill)
+        # Android may list the old network after its interface vanishes.
+        # A transient (old network, None) is not a replacement. Keep polling.
+        back = self.wait_replacement(old, stopped)
         record["tunnel_back_s"] = back
         record["recover_s"] = back
         record["notice_after"] = lab.notice()
@@ -840,6 +908,8 @@ class Run:
         record["tun_after"] = lab.tun()
         record["probe_after_stop"] = self.tally(stopped + 2, time.time())
         ok = self.functional(record) if back is not None else False
+        if origin is not None:
+            record["elapsed_ms"] = recovery_clock.observe(lab, origin)
         capture = self.judge(record, start, time.time(), zero=stopped)
         claims = record["tun_after"] is None and record["notice_after"] == "active"
         record["stale_connected_notice"] = claims
@@ -1566,6 +1636,7 @@ class Run:
 SCENARIOS = [
     # name, group, mode, what it proves
     ("control", "lifecycle", "off", "Positive control with the VPN off: both captures see the probe's IPv4 HTTPS, DNS and IPv6 attempt."),
+    ("free_recovery_stress", "timed_stress", "off", "Run alone. Repeated process loss including an unreachable gateway."),
     ("free_death_lockdown", "timed_blocking", "off", "Run alone. Timed fixture killed under Android blocking in Doze."),
     ("free_process_death", "timed", "off", "Run alone. Kill in Doze, recover the existing timed fixture and verify planned expiry."),
     ("connect_transition", "lifecycle", "off", "First Connect: what is still seen outside once the TUN is up (tails of older connections), and for how long."),
@@ -1576,6 +1647,7 @@ SCENARIOS = [
     ("airplane_50", "lifecycle", "plain", "Airplane mode for 50 s."),
     ("doze", "lifecycle", "plain", "Forced deep Doze on battery: TUN held, tunnel works afterwards."),
     ("doze_lockdown", "lifecycle", "lockdown", "Forced deep Doze with Android blocking enabled before sleep and after wake."),
+    ("doze_boot_lockdown", "lifecycle", "lockdown", "Doze on an Android-started tunnel after a guest reboot."),
     ("gateway_suspend", "lifecycle", "plain", "Gateway refuses the session for 30 s without lockdown: TUN held, traffic blocked, recovery."),
     ("dns_system", "dns", "plain", "Platform resolver lookups of fresh names go through the tunnel. The VPN lists only its own resolver."),
     ("dns_direct", "dns", "plain", "UDP and TCP port 53 to 10.0.2.3, 10.0.2.2, 1.0.0.1 and 8.8.8.8 never appear outside."),
@@ -1659,7 +1731,7 @@ def same_network(before, after):
 
 
 def table(results):
-    lines = [f"{'group':<11}{'scenario':<27}{'result':<25}{'app':<6}{'system':<8}{'tail':<7}{'recover':<9}detail", "-" * 124]
+    lines = [f"{'group':<16}{'scenario':<33}{'result':<25}{'app':<6}{'system':<8}{'tail':<7}{'recover':<9}detail", "-" * 135]
     for item in results:
         capture = item.get("capture") or {}
         recover = item.get("recover_s")
@@ -1669,7 +1741,7 @@ def table(results):
         if item.get("why"):
             detail = (detail + " | " if detail else "") + "; ".join(item["why"])[:330]
         cell = lambda key: str(capture.get(key, "-"))
-        lines.append(f"{item.get('group', ''):<11}{item['scenario']:<27}{item.get('result', '?'):<25}{cell('app'):<6}"
+        lines.append(f"{item.get('group', ''):<16}{item['scenario']:<33}{item.get('result', '?'):<25}{cell('app'):<6}"
                      f"{cell('system'):<8}{cell('inbound_tail'):<7}{'-' if recover is None else str(recover) + ' s':<9}{detail}")
     return "\n".join(lines) + "\n"
 
@@ -1686,11 +1758,12 @@ def main():
     args = parser.parse_args()
     if args.list:
         for name, group, mode, proves in SCENARIOS:
-            print(f"{group:<11}{name:<27}{mode:<10}{proves}")
+            print(f"{group:<16}{name:<33}{mode:<10}{proves}")
         return 0
     unknown = [name for name in args.scenarios if name not in NAMES and name not in GROUPS and name != "hold"]
-    timed = {"free_process_death", "free_death_lockdown"}
-    if timed.intersection(args.scenarios) and len(set(args.scenarios) - {"hold"}) != 1:
+    timed = {"free_process_death", "free_death_lockdown", "free_recovery_stress"}
+    timed_groups = {group for name, group, _, _ in SCENARIOS if name in timed}
+    if (timed | timed_groups).intersection(args.scenarios) and len(set(args.scenarios) - {"hold"}) != 1:
         parser.error("Run each timed process-death scenario separately on a fresh emulator")
     if unknown:
         print(f"unknown scenario or group: {', '.join(unknown)}. Use --list.", file=sys.stderr)
@@ -1722,6 +1795,12 @@ def main():
         chosen = []
     began = time.time()
     invalid = False
+    def version(command, pattern):
+        match = re.search(pattern, lab.sh(command, 5), re.M)
+        return match[1] if match else None
+    device = {"api": version("getprop ro.build.version.sdk", r"^([0-9]{2})$"),
+              "patch": version("getprop ro.build.version.security_patch", r"^(\d{4}-\d{2}-\d{2})$"),
+              "play": version("dumpsys package com.google.android.gms | grep versionName", r"versionName=([0-9.]+)")}
     network = identity(lab)
     for name, group, mode, proves in SCENARIOS:
         if name not in chosen:
@@ -1764,7 +1843,7 @@ def main():
         if moved and not record.get("host_network_changed"):
             record["host_network_changed"] = True
             lab.log("   the host network changed during or before this scenario")
-        report = {"valid": not invalid and not any(item.get("host_network_changed") for item in run.results),
+        report = {"device": device, "valid": not invalid and not any(item.get("host_network_changed") for item in run.results),
                   "host_network_stable": not any(item.get("host_network_changed") for item in run.results),
                   "minutes": round((time.time() - began) / 60, 1),
                   "group_minutes": {key: round(value / 60, 1) for key, value in spent.items()},

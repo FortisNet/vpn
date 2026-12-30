@@ -218,6 +218,7 @@ class FortisService : VpnService() {
                 return START_NOT_STICKY
             }
         }
+        RecoveryTrace.START.mark()
         val managed = ManagedDevice(this)
         appStart = intent?.hasExtra("gateway") == true && intent.action != SERVICE_INTERFACE
         // A system start reports opening too, so the client can still disconnect.
@@ -317,7 +318,7 @@ class FortisService : VpnService() {
             // The worker drops IPv6 read from the TUN unless the session is dual.
             val address = target?.address ?: checkNotNull(profile).address
             val plan = TunnelPlan.of(address, full, target?.dual == true, managed.present(),
-                Build.VERSION.SDK_INT, link?.mtu, packageName)
+                Build.VERSION.SDK_INT, if (Build.VERSION.SDK_INT >= 29) link?.mtu else null, packageName)
             val builder = Builder().setSession("FortisNet VPN").setMtu(plan.mtu).setBlocking(false)
             plan.addresses.forEach { builder.addAddress(it.address, it.length) }
             plan.routes.forEach { builder.addRoute(it.address, it.length) }
@@ -328,6 +329,7 @@ class FortisService : VpnService() {
             val device = checkNotNull(builder.establish())
             tun = device
             check(advance(ConnectionEvent.TUN_ESTABLISHED))
+            RecoveryTrace.INTERFACE.mark()
             // Read after establishment. The system's own start is proof on its own.
             val alwaysOn = StartPolicy.alwaysOn(Build.VERSION.SDK_INT >= 29 && isAlwaysOn,
                 intent?.action == SERVICE_INTERFACE)
@@ -523,6 +525,7 @@ class FortisService : VpnService() {
                             }
                             association = id
                             advance(ConnectionEvent.AUTHENTICATED)
+                            RecoveryTrace.AUTH.mark()
                         }
                     }
                 }
@@ -608,8 +611,11 @@ class FortisService : VpnService() {
                         val key = token.incrementAndGet()
                         val local = FileDescriptor()
                         val remote = FileDescriptor()
-                        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_NONBLOCK,
-                            0, local, remote)
+                        // API 28 has no Java SOCK_NONBLOCK field. In the Android
+                        // arm64 ABI SOCK_NONBLOCK equals O_NONBLOCK (NDK sys/socket.h).
+                        val flags = if (Build.VERSION.SDK_INT >= 29) OsConstants.SOCK_NONBLOCK
+                                    else OsConstants.O_NONBLOCK
+                        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or flags, 0, local, remote)
                         var opened: ParcelFileDescriptor? = null
                         try {
                             val finished = CountDownLatch(1)
@@ -621,6 +627,7 @@ class FortisService : VpnService() {
                                 else StandbyPolicy.keepAdmission(next.gateway, requested?.ip)
                             }.verify(next)
                             android.util.Log.i("FortisWire", "Standby verified")
+                            if (item == null) RecoveryTrace.STANDBY.mark()
                             return WarmPath(next, key, channel, local, finished, cipher)
                         } catch (e: Exception) {
                             opened?.let { closeChannel(it) }

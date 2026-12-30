@@ -1,6 +1,6 @@
 # Android VPN continuity and traffic outside the tunnel
 
-**Stage 3.23 implemented · Stage 3.24 proposed · 30 December 2026**
+**Stage 3.23 implemented · Stage 3.24 lab implemented, qualification open · 30 December 2026**
 
 Fortis can recover a free session after Android kills the VPN process without
 starting a new free window. The user does not need to reset the network.
@@ -217,10 +217,11 @@ Keep raw captures and identifying logs private.
 5. Compare ordinary settings with blocking enabled. Do not waive a failure
    because another trial passed. Never whitelist an entire Google UID or port.
 
-## Stage 3.24 proposal and acceptance evidence
+## Stage 3.24 acceptance evidence
 
-This section is a plan. None of the measurements above qualifies real push
-delivery, every Android vendor or uninterrupted protection after process death.
+See the [system protection lab and results](android-system-protection-lab.md)
+for the automation, release decision and remaining device work. These criteria
+stay open wherever evidence is missing or a capture failed.
 
 | Work | Experiment | Evidence needed before closing |
 | --- | --- | --- |
@@ -253,9 +254,9 @@ kills both processes and T1 is missing, mark it unavailable. Include failed
 and timed-out trials in the report. Compare median and tail latency only
 across comparable workloads and retain sample sizes.
 
-Preserve the existing [guard backoff](../android/app/src/main/kotlin/io/fortisnet/vpn/GuardPolicy.kt)
-until timing data identifies a bottleneck. Faster restart attempts may make
-repeated crashes worse. Reject a change that starts a second worker, extends
+The [guard](../android/app/src/main/kotlin/io/fortisnet/vpn/GuardPolicy.kt)
+now schedules its first request after 100 ms. The next delays remain 1, 5
+and 30 seconds. Faster repeated attempts may make crash loops worse. Reject a change that starts a second worker, extends
 free time or weakens gateway authentication.
 
 ### Physical push test
