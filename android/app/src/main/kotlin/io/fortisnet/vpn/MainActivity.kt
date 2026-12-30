@@ -15,6 +15,7 @@ class MainActivity : FlutterFragmentActivity() {
         super.cleanUpFlutterEngine(engine)
     }
 
+    private var localPermission: MethodChannel.Result? = null
     private var notificationRequest: MethodChannel.Result? = null
 
     private fun notificationToken(result: MethodChannel.Result, prompt: Boolean) {
@@ -24,7 +25,7 @@ class MainActivity : FlutterFragmentActivity() {
         }
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            if (!prompt || notificationRequest != null) {
+            if (!prompt || notificationRequest != null || localPermission != null) {
                 result.success(null)
                 return
             }
@@ -44,6 +45,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grants)
+        if (code == 4830) {
+            val pending = localPermission
+            localPermission = null
+            pending?.success(SessionAlerts.settings(this))
+        }
         if (code == 4829) {
             val result = notificationRequest ?: return
             notificationRequest = null
@@ -76,6 +82,27 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger, "io.fortisnet.vpn/notifications").setMethodCallHandler { call, result ->
             if (call.method == "token") notificationToken(result, call.arguments == true)
             else result.notImplemented()
+        }
+        MethodChannel(engine.dartExecutor.binaryMessenger, "io.fortisnet.vpn/session-alerts").setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "request" -> if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                        localPermission == null && notificationRequest == null &&
+                        SessionAlerts.shouldAsk(this, call.arguments == true)) {
+                        localPermission = result
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4830)
+                        return@setMethodCallHandler
+                    }
+                    "sync", "clear", "set" -> SessionAlerts.update(this, call.method, call.arguments as? Map<*, *>)
+                    "settings" -> Unit
+                    else -> return@setMethodCallHandler result.notImplemented()
+                }
+                result.success(SessionAlerts.settings(this))
+            } catch (_: Exception) {
+                if (localPermission === result) localPermission = null
+                result.error("alerts", "Session alerts unavailable", null)
+            }
         }
         Provisioning.initialize(applicationContext)
         FortisService.reconcile(applicationContext)

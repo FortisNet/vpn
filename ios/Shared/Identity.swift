@@ -373,6 +373,12 @@ enum Identity {
         guard next.slot == old.slot, next.servers == old.servers,
               next.ca == old.ca, next.expires > old.expires else { return }
         try installProduct(next)
+        #if os(iOS)
+        // Native renewal may learn about a purchase while Flutter is asleep.
+        if old.freeUntil != nil && next.freeUntil == nil {
+          SessionAlerts.cancel(SessionAlert.allCases, delivered: true)
+        }
+        #endif
         failures = 0
       } catch is ProductRenewal.Denied {
         return

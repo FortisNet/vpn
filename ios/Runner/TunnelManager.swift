@@ -253,7 +253,11 @@ final class TunnelManager {
             DispatchQueue.main.async { result(expiry) }
           } else {
             guard let text = call.arguments as? String, text.utf8.count <= 65536 else { throw WireError.profile }
-            try Identity.installProduct(JSONDecoder().decode(ProductProfile.self,from:Data(text.utf8)))
+            let product = try JSONDecoder().decode(ProductProfile.self, from: Data(text.utf8))
+            try Identity.installProduct(product)
+            #if os(iOS)
+            if product.freeUntil == nil { DispatchQueue.main.async { SessionAlerts.clear() } }
+            #endif
             DispatchQueue.main.async { result("ok") }
           }
         } catch { DispatchQueue.main.async { result(FlutterError(code:"product",message:nil,details:nil)) } }
@@ -504,6 +508,9 @@ final class TunnelManager {
         return
       }
       if call.method == "disconnect" {
+        #if os(iOS)
+        SessionAlerts.disconnect()
+        #endif
         UserDefaults.standard.removeObject(forKey: Self.temporaryKey)
         UserDefaults.standard.set(false, forKey: Self.wantedKey)
         // On demand goes first. Otherwise the system restarts the tunnel at once.
@@ -668,6 +675,9 @@ final class TunnelManager {
             }
             #endif
             try manager.connection.startVPNTunnel(options: options)
+            #if os(iOS)
+            if let end = try? Identity.product()?.freeEnd { SessionAlerts.connected(end) }
+            #endif
             finish("connecting")
           } catch {
             if [.connecting, .connected, .reasserting].contains(manager.connection.status) {

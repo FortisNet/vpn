@@ -8,6 +8,7 @@ import 'guest_recovery.dart';
 import 'journey_strings.dart';
 import 'statistics_panel.dart';
 import 'system_vpn_setting.dart';
+import 'session_notifications.dart';
 import 'section_tabs.dart';
 
 import 'package:local_auth/local_auth.dart';
@@ -1452,23 +1453,33 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       throw const AccountFailure('Could not start VPN setup. Try again.');
     }
     _setupRequired = false;
-    // A rendered frame does not guarantee the permission sheet has
-    // returned control. Wait for resumed, or discard this tap on timeout.
-    if (mounted && !foreground) {
-      final waiting = _permissionResume = Completer<void>();
-      final timeout = Timer(const Duration(seconds: 2), _finishPermissionWait);
-      await waiting.future;
-      timeout.cancel();
-    }
-    if (!mounted ||
-        !foreground ||
-        !requested ||
-        intent != resumeConnection ||
-        api.session != session ||
-        plan?.eligible != true) {
+    // Both OS sheets can return before the activity resumes. Never spend
+    // a window after a different tap, account change or interrupted setup.
+    Future<bool> stillRequested() async {
+      if (mounted && !foreground) {
+        final waiting = _permissionResume = Completer<void>();
+        final timeout = Timer(
+          const Duration(seconds: 2),
+          _finishPermissionWait,
+        );
+        await waiting.future;
+        timeout.cancel();
+      }
+      if (mounted &&
+          foreground &&
+          requested &&
+          intent == resumeConnection &&
+          api.session == session &&
+          plan?.eligible == true) {
+        return true;
+      }
       if (intent == resumeConnection) resumeConnection = null;
-      return;
+      return false;
     }
+
+    if (!await stillRequested()) return;
+    await SessionNotifications.askOnce();
+    if (!await stillRequested()) return;
     await activateDevice(connect: true, expectedDevice: device);
   }
 
@@ -2719,7 +2730,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
           snapshot != null &&
           result['access'] is Map &&
           result['devices'] is List;
-      if (included) plan = snapshot.bound(result);
+      if (included) {
+        plan = snapshot.bound(result);
+        SessionNotifications.update(plan);
+      }
       final initial = productExpiry == 0;
       final recovering = needsReissue;
       productExpiry = installed;
@@ -2790,6 +2804,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     certificateCheck = null;
     stopWatchingPayment();
     plan = null;
+    SessionNotifications.update(null);
     publicCommerce = CommercePolicy.hidden;
     previewAvailable = false;
     payments = null;
@@ -2911,6 +2926,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         offers = offers.where((item) => ids.contains(item.id)).toList();
       }
       plan = next;
+      SessionNotifications.update(next);
       // Reconcile by tab identity, never by the index of a disappearing tab.
       if (!commerce.payments && _selectedTab == _AccountTab.payments) {
         selectAccountTab(_AccountTab.subscriptions);

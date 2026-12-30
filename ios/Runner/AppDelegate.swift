@@ -9,7 +9,15 @@ import DeviceCheck
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    UNUserNotificationCenter.current().delegate = self
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    let local = SessionAlert.allCases.contains { $0.id == notification.request.identifier }
+    if local { completionHandler([.banner, .list, .sound]) }
+    else { super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler) }
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -23,6 +31,34 @@ import DeviceCheck
       DCDevice.current.generateToken { data, _ in
         DispatchQueue.main.async { result(data?.base64EncodedString()) }
       }
+    }
+    let sessions = FlutterMethodChannel(name: "io.fortisnet.vpn/session-alerts", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    sessions.setMethodCallHandler { call, result in
+      let center = UNUserNotificationCenter.current()
+      let reply = {
+        center.getNotificationSettings { settings in
+          let allowed = [.authorized, .provisional].contains(settings.authorizationStatus)
+          DispatchQueue.main.async { result(SessionAlerts.preferences(allowed: allowed)) }
+        }
+      }
+      switch call.method {
+      case "settings": break
+      case "set": SessionAlerts.set(call.arguments as? [String: Bool] ?? [:])
+      case "sync": SessionAlerts.sync(call.arguments as? [String: NSNumber] ?? [:])
+      case "clear": SessionAlerts.clear()
+      case "request":
+        if SessionAlerts.shouldAsk(once: call.arguments as? Bool == true) {
+          center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            DispatchQueue.main.async {
+              if granted { SessionAlerts.schedule() }
+              reply()
+            }
+          }
+          return
+        }
+      default: result(FlutterMethodNotImplemented); return
+      }
+      reply()
     }
     let notifications = FlutterMethodChannel(name: "io.fortisnet.vpn/notifications", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     notifications.setMethodCallHandler { [weak self] call, result in

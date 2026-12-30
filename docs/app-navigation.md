@@ -11,6 +11,52 @@ the device has VPN access. **Not now** dismisses the sign-in question.
 link before it is applied. **Signed in** opens the profile page directly.
 While a saved session is being checked, **Account** opens its current status.
 
+### Free session notifications
+
+On iPhone and Android, open **Settings → Notifications** from the cog.
+The three switches work for guests too. They are separate from billing
+push notifications. No account, push token or remote sender is needed.
+
+| Switch | Default | Trigger |
+| --- | --- | --- |
+| 2 minutes before free time ends | On | Two minutes before the end of the connected free session |
+| Free session ended | On | When the free window expires |
+| Free access available again | Off | When the server's next start time arrives |
+
+The first confirmed free start checks VPN permission and then asks for
+notification permission before requesting free time. Declining alerts
+does not decline VPN setup. If the phone blocks notifications, use
+**Allow notifications** in that section to review system permission.
+Turning off a switch removes its pending alert. These preferences survive
+sign-out and apply to this device. English and Polish are supported.
+
+**Example.** A new user starts a one-hour window at 09:00. The server
+reports an end at 10:00 and another start at 12:00. The warning is due
+at 09:58, expiry at 10:00 and the optional reminder at 12:00. The next
+window might be only 15 minutes. Opening a notification never starts
+free time. The next Connect still goes through normal eligibility checks.
+
+* Disconnect at 09:20. Cancel both protection alerts. Keep the optional
+  noon reminder. Disconnecting does not pause the original deadline.
+* Reconnect at 09:59. Keep the 10:00 end and skip the warning already due.
+  Renewing a shorter gateway credential does not restart the window.
+* Buy a plan. When the phone learns of paid coverage, clear all three
+  reminders. A purchase on another device cannot cancel a local request
+  while this phone is offline and unaware of the change.
+* Sign out or delete the profile. Remove the previous account's schedule.
+  A later window uses the new server snapshot.
+* Close the app. Android uses elapsed-time system alarms and a private
+  receiver. A running service also checks the deadline directly. iOS queues
+  dated local requests in the notification center. Neither platform needs
+  a Dart countdown or a push server to deliver them.
+* The OS controls timing and visibility. Doze may batch Android alarms.
+  Force-stop, restart, Focus, notification permissions and channel settings
+  can affect delivery. Android alarms do not survive reboot. Reopening the
+  app lets the next account read refresh the schedule. Delivery never
+  controls the tunnel or changes Android blocking policy.
+
+See [the local scheduler and test guide](session-notifications.md).
+
 ### Visible IP
 
 Tap **Visible IP** for a snapshot of the addresses seen by FortisNet. With

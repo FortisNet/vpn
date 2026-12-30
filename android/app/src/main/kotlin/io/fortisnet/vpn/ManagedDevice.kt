@@ -89,6 +89,8 @@ internal class ManagedDevice(private val context: Context) {
         try {
             out.write(tag(bytes) + bytes)
             productFile.finishWrite(out)
+            if (next.freeUntil == null) runCatching { SessionAlerts.update(context, "clear") }
+            Unit
         } catch (e: Exception) {
             productFile.failWrite(out)
             throw e

@@ -935,6 +935,12 @@ extension _View on _AccountGateState {
                     return await native.invokeMethod<bool>(method) == true;
                   },
                 ),
+              if (SessionNotifications.supported)
+                SessionNotificationSettings(
+                  openSettings: () async =>
+                      await native.invokeMethod<bool>('openAppSettings') ==
+                      true,
+                ),
               if (reconnect == true)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
