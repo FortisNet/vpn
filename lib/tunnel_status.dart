@@ -243,7 +243,8 @@ class AndroidTunnelView {
   bool get running => state.running;
   bool get disconnected => state.disconnected;
 
-  /// The only condition under which the UI says "Protected".
+  /// A verified exit proves the route of our check, not that Android
+  /// has blocked other apps’ pre-existing sockets.
   bool get exitVerified =>
       managed &&
       state == RouteState.active &&
@@ -270,6 +271,8 @@ class AndroidTunnelView {
                   managed
                       ? (!exitVerified
                             ? 'Exit IP unverified'
+                            : !blockedOutside
+                            ? 'VPN connected'
                             : hideIp
                             ? 'Protected'
                             : 'Protected · Verified exit · $gatewayIP')

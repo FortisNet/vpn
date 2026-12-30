@@ -547,10 +547,31 @@ class Run:
         self.traffic(25)
         record["recover_s"] = self.wait_recovery(woke, 40)
         ok = self.functional(record, same_tun=tun)
-        capture = self.judge(record, start, time.time(), zero=idle)
+        # The idle cellular NIC may not have emitted a frame since wake.
+        # Wait for independent evidence past the ORIGINAL end, never shift
+        # the window or discard an observed violation to get a pass.
+        end = time.time()
+        capture = self.judge(record, start, end, zero=idle)
+        for _ in range(4):
+            if capture["complete"] or capture["outside"]["count"] or not capture["tunnel"]:
+                break
+            time.sleep(15)
+            capture = self.judge(record, start, end, zero=idle)
         record["limit"] = "Doze is forced. Real idle timing, maintenance windows and vendor battery savers are not exercised."
         self.finish(record, capture, {"device entered deep idle": record["deep_state"] == "IDLE", "TUN held in Doze": held,
                                       "tunnel worked after Doze": record["recover_s"] is not None and ok})
+
+    def doze_lockdown(self, record):
+        # Use the identical idle workload. Only the Android routing policy changes.
+        if not self.always_on() or not self.lockdown():
+            raise Blocked("Always-on and blocking must both be enabled")
+        self.doze(record)
+        if not self.always_on() or not self.lockdown():
+            record["result"] = "fail"
+            record["why"].append("Android lost its blocking policy during idle")
+        if record["result"] == "pass" and record["capture"]["strict_verdict"] != "pass":
+            record["result"] = record["capture"]["strict_verdict"]
+            record["why"].append("Strict lockdown capture did not pass")
 
     def gateway_suspend(self, record):
         lab = self.lab
@@ -1479,6 +1500,7 @@ SCENARIOS = [
     ("wifi_cellular", "lifecycle", "plain", "Wi-Fi to cellular and back on the same TUN."),
     ("airplane_50", "lifecycle", "plain", "Airplane mode for 50 s."),
     ("doze", "lifecycle", "plain", "Forced deep Doze on battery: TUN held, tunnel works afterwards."),
+    ("doze_lockdown", "lifecycle", "lockdown", "Forced deep Doze with Android blocking enabled before sleep and after wake."),
     ("gateway_suspend", "lifecycle", "plain", "Gateway refuses the session for 30 s without lockdown: TUN held, traffic blocked, recovery."),
     ("dns_system", "dns", "plain", "Platform resolver lookups of fresh names go through the tunnel. The VPN lists only its own resolver."),
     ("dns_direct", "dns", "plain", "UDP and TCP port 53 to 10.0.2.3, 10.0.2.2, 1.0.0.1 and 8.8.8.8 never appear outside."),

@@ -21,7 +21,7 @@ class Screen {
     verified: verified,
     gatewayIP: last?.peer,
   );
-  bool get claimsProtection => !error && view.exitVerified;
+  bool get hasExitProof => !error && view.exitVerified;
   String get line => error ? 'VPN status unavailable' : view.statusLine();
 
   void feed(String? raw) {
@@ -39,9 +39,9 @@ class Screen {
       state = next.state;
     }
     lines.add(line);
-    // The invariant of every scenario: "Protected" needs a readable active
+    // Exit verification needs a readable active
     // snapshot that names its association and gateway.
-    if (claimsProtection) {
+    if (hasExitProof) {
       expect(next.proven, isTrue, reason: '$raw');
       expect(next.state, RouteState.active, reason: '$raw');
     }
@@ -57,6 +57,7 @@ class Screen {
 }
 
 const peer = '192.0.2.1';
+const connected = 'VPN connected';
 const protected = 'Protected · Verified exit · $peer';
 String live(int association, [int elapsed = 1]) =>
     'active/$association/aes128/$elapsed/10/20/$peer/q:0:4';
@@ -336,6 +337,16 @@ void main() {
   });
 
   group('Android status line', () {
+    test('verification alone never promises Android blocking', () {
+      for (final policy in ProtectionLevel.values) {
+        final view = AndroidTunnelView(state: RouteState.active,
+            managed: true, verified: true, gatewayIP: peer, protection: policy);
+        expect(view.exitVerified, isTrue);
+        expect(view.statusLine(hideIp: true),
+            policy.lockdown ? 'Protected' : 'VPN connected');
+      }
+    });
+
     test('only a verified managed exit says Protected', () {
       for (final state in RouteState.values) {
         for (final managed in [false, true]) {
@@ -414,12 +425,12 @@ void main() {
         'Waiting for Android permission',
         'Authenticating gateway…',
         'Checking exit IP…',
-        protected,
-        protected,
+        connected,
+        connected,
         'Service unreachable · Retrying · Traffic blocked',
         'Reconnecting · Traffic blocked',
         'Checking exit IP…',
-        protected,
+        connected,
       ]);
     });
 
@@ -429,8 +440,8 @@ void main() {
         ..feed(live(1))
         ..prove()
         ..feed(live(2));
-      expect(screen.lines, ['Checking exit IP…', protected, 'Checking exit IP…']);
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.lines, ['Checking exit IP…', connected, 'Checking exit IP…']);
+      expect(screen.hasExitProof, isFalse);
     });
 
     test('Wi-Fi drops and never returns', () {
@@ -452,7 +463,7 @@ void main() {
         'Gateway lost · Traffic blocked',
       ]);
       expect(screen.view.running, isTrue);
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.hasExitProof, isFalse);
       // Without lockdown the app may not say Android blocks the bypass.
       expect(screen.view.blockedOutside, isFalse);
       screen.protection = ProtectionLevel.continuous;
@@ -469,8 +480,8 @@ void main() {
           ..prove()
           ..feed(entry.key)
           ..prove();
-        expect(screen.lines, ['Checking exit IP…', protected, entry.value, entry.value]);
-        expect(screen.claimsProtection, isFalse);
+        expect(screen.lines, ['Checking exit IP…', connected, entry.value, entry.value]);
+        expect(screen.hasExitProof, isFalse);
         expect(screen.view.running, isTrue);
       }
     });
@@ -483,7 +494,7 @@ void main() {
         ..prove();
       const revoked = 'Protection turned off by Android or another VPN app · Reconnect';
       expect(screen.lines, ['Checking exit IP…', protected, revoked, revoked]);
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.hasExitProof, isFalse);
       expect(screen.view.running, isFalse);
       expect(screen.view.blockedOutside, isFalse);
       // The normal way back: permission, handshake, a new association.
@@ -491,7 +502,7 @@ void main() {
         ..feed('permission')
         ..feed('opening')
         ..feed(live(2));
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.hasExitProof, isFalse);
       screen.prove();
       expect(screen.lines.last, protected);
     });
@@ -506,11 +517,11 @@ void main() {
         ..prove();
       expect(screen.lines, [
         'Checking exit IP…',
-        protected,
+        connected,
         'Disconnected',
         'Authenticating gateway…',
         'Checking exit IP…',
-        protected,
+        connected,
       ]);
       // After a kill Android reports the interruption with the down state.
       final killed = Screen(protection: ProtectionLevel.interrupted)..feed('down');
@@ -524,14 +535,14 @@ void main() {
         ..prove()
         ..feed(live(3, 2))
         ..feed(live(3, 2));
-      expect(screen.claimsProtection, isTrue);
+      expect(screen.hasExitProof, isTrue);
       // A late snapshot of the previous association is a different session.
       screen.feed(live(2, 40));
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.hasExitProof, isFalse);
       screen.feed(live(3, 3));
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.hasExitProof, isFalse);
       screen.prove();
-      expect(screen.claimsProtection, isTrue);
+      expect(screen.hasExitProof, isTrue);
       // A late outage report between two live ones drops the proof as well.
       screen
         ..feed('reconnecting')
@@ -542,7 +553,7 @@ void main() {
       screen
         ..prove()
         ..feed('active/3/aes128/5/10/20/192.0.2.2');
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.hasExitProof, isFalse);
     });
 
     test('garbage between two live snapshots', () {
@@ -552,10 +563,10 @@ void main() {
           ..prove()
           ..feed(raw);
         expect(screen.lines.last, 'VPN status unavailable', reason: '$raw');
-        expect(screen.claimsProtection, isFalse);
+        expect(screen.hasExitProof, isFalse);
         screen.feed(live(3));
         expect(screen.lines.last, 'Checking exit IP…');
-        expect(screen.claimsProtection, isFalse);
+        expect(screen.hasExitProof, isFalse);
       }
     });
 
@@ -568,7 +579,7 @@ void main() {
         ..feed('active/1/aes128/1/10/20')
         ..prove();
       expect(screen.lines.toSet(), {'Checking exit IP…'});
-      expect(screen.claimsProtection, isFalse);
+      expect(screen.hasExitProof, isFalse);
     });
   });
 

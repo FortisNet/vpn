@@ -213,7 +213,8 @@ The `lifecycle` group:
 | wifi_drop_5, wifi_drop_50 | Wi-Fi off with no other network, shorter and longer than the retry ladder. TUN held, recovery on the same TUN. |
 | wifi_cellular | Wi-Fi to cellular and back on the same TUN. |
 | airplane_50 | Airplane mode for 50 seconds. |
-| doze | Forced deep Doze on battery. |
+| doze | Forced deep Doze on battery with ordinary Android VPN settings. |
+| doze_lockdown | Repeat the same workload with Always-on and blocking enabled. Both settings must remain enabled and the strict capture must pass. |
 | gateway_suspend | The gateway refuses the session for 30 seconds without lockdown. Traffic is blocked on the held TUN. |
 | consent_withdrawal | Forget VPN in Android Settings. The client must report revoked. The leak that follows is recorded. |
 | force_stop | Termination without lockdown. The leak is recorded. The stored wish must let the client report interrupted protection. |
@@ -419,3 +420,29 @@ The launcher requires Python 3 and an initialized Flutter SDK on PATH or in FLUT
 When opening the parent FortisNet folder, copy the [VPN launch configuration](.vscode/launch.json) into the parent’s `.vscode/launch.json`. Set `templateFor` to `vpn/lib/main.dart`, `cwd` to `${workspaceFolder}/vpn`, `program` to `${workspaceFolder}/vpn/lib/main.dart` and `osx.customTool` to `${workspaceFolder}/vpn/tool/flutter-macos-debug`. The template path is relative to the workspace root. From the VPN directory the equivalent terminal command is `tool/flutter-macos-debug run -d macos --dart-define=FORTIS_ACCOUNT=true`. Press `r` for a hot reload.
 
 If the debug console reports a write denial for `main.dart.incremental.dill`, confirm the selected configuration uses the project launcher. Stop an older session once with Shift+F5 while disconnected, then press F5. Closing only the window leaves the tray app running.
+
+
+### Android wake and existing connections
+
+Run `sh tool/lifecycle-android.sh doze doze_lockdown` on the disposable emulator.
+Record the positive control, idle states, TUN continuity, TCP checks, measured
+recovery, and **both** packet verdicts separately for each mode. A successful
+HTTPS request through the gateway proves that request's route only. A socket
+that was open before Connect can send more data on wake. An ACK or encrypted
+payload on that socket still counts. Never allowlist a destination or infer
+a process from a hostname. Match the full socket tuple against a contemporaneous
+UID observation on a disposable device. Shared UIDs cannot identify one process.
+
+The harness waits up to four additional 15-second intervals for a quiet interface
+to provide evidence beyond the original end. It never shortens the interval.
+Missing coverage stays inconclusive. A failed ordinary run is still a failure
+when the lockdown run passes.
+
+Fortis closes its repeatable account and dashboard reads on Android background
+and before connecting. It leaves transactions such as purchases alone. A VPN
+app cannot close another app's sockets. Android controls device-wide blocking.
+The home screen distinguishes **VPN connected** from **You are protected**.
+The latter requires a verified managed exit and a current positive Android
+blocking result. The settings link only navigates. With blocking enabled,
+network access can remain blocked after disconnect or free expiry. Never
+change the user's Always-on or blocking preference automatically.

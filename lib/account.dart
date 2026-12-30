@@ -251,7 +251,7 @@ class AccountClient {
   }
 }
 
-enum _Protection { disconnected, unverified, verified, unavailable }
+enum _Protection { disconnected, unverified, exitOnly, verified, unavailable }
 
 enum MobilePage { statistics, myClient, enrollment, logs, helpDesk, settings }
 
@@ -370,11 +370,14 @@ class AccountGate extends StatefulWidget {
     bool verified, {
     required bool disconnected,
     bool unavailable = false,
+    bool exitOnly = false,
   }) {
     final status = unavailable
         ? _Protection.unavailable
         : disconnected
         ? _Protection.disconnected
+        : verified && exitOnly
+        ? _Protection.exitOnly
         : verified
         ? _Protection.verified
         : _Protection.unverified;
@@ -386,10 +389,11 @@ class AccountGate extends StatefulWidget {
         gate.protection.value = context.mounted
             ? status
             : _Protection.disconnected;
-        if (status == _Protection.verified) gate.finishTrialMeasurement(true);
-        if (gate._held &&
-            (status == _Protection.verified ||
-                status == _Protection.disconnected)) {
+        // An exit match completes the connection even without Android lockdown.
+        final connected =
+            status == _Protection.verified || status == _Protection.exitOnly;
+        if (connected) gate.finishTrialMeasurement(true);
+        if (gate._held && (connected || status == _Protection.disconnected)) {
           gate.syncForeground();
         }
       }
@@ -516,7 +520,8 @@ class AccountGate extends StatefulWidget {
       0;
 
   static bool privacyLoaded(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.privacyReady ?? true;
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.privacyReady ??
+      true;
 
   static bool hideIp(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_Privacy>()?.hidden ?? false;

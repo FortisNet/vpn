@@ -351,6 +351,39 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('profile-page')), findsNothing);
   });
+  testWidgets('Android rechecks blocking after wake without reusing a stale answer', (t) async {
+    const channel = MethodChannel('fortiswire/android');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var policy = 'optional';
+    var opens = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return 'managed';
+      if (call.method == 'protectionPolicy') return policy;
+      if (call.method == 'vpnSettings') { opens++; return true; }
+      if (call.method == 'status') return 'active/1/aes128/1/10/20/192.0.2.1/q:0:4';
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(AccountGate(client: _Offers(), withheld: () async => false,
+      child: AndroidLab(checkExit: (_) async => ExitEvidence.matched)));
+    await t.pumpAndSettle();
+    expect(find.text('You are protected'), findsNothing);
+    expect(find.textContaining('Existing connections'), findsOneWidget);
+    await t.ensureVisible(find.text('Android VPN settings').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Android VPN settings').first);
+    await t.pump();
+    expect(opens, 1);
+    for (final next in ['continuous', 'alwaysOn', 'continuous', 'unknown']) {
+      backgroundApp(t);
+      await t.pump();
+      policy = next;
+      foregroundApp(t);
+      await t.pumpAndSettle();
+      expect(find.text('You are protected'), next == 'continuous' ? findsOneWidget : findsNothing);
+      expect(find.textContaining('Existing connections'), next == 'continuous' ? findsNothing : findsOneWidget);
+    }
+  });
   testWidgets('tablet retains both panels', (t) async {
     await home(t, width: 1180);
     expect(find.byType(NetworkGlobe), findsOneWidget);

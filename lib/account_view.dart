@@ -19,6 +19,8 @@ class _ProtectionLabel extends StatelessWidget {
               height: 20,
               excludeFromSemantics: true,
             )
+          else if (status == _Protection.exitOnly)
+            const Icon(Icons.vpn_key_outlined, size: 20, color: Palette.muted)
           else
             const Icon(Icons.gpp_bad_outlined, size: 20, color: Colors.grey),
           const SizedBox(width: 7),
@@ -26,6 +28,8 @@ class _ProtectionLabel extends StatelessWidget {
             child: Text(
               switch (status) {
                 _Protection.verified => strings.protectedStatus,
+                _Protection.exitOnly =>
+                  strings.polish ? 'Połączono z VPN' : 'VPN connected',
                 _Protection.unavailable => strings.localize(
                   'VPN status unavailable',
                 ),
@@ -42,6 +46,7 @@ class _ProtectionLabel extends StatelessWidget {
                 color: switch (status) {
                   _Protection.verified => Palette.accent,
                   _Protection.disconnected => const Color(0xffff627c),
+                  _Protection.exitOnly ||
                   _Protection.unverified ||
                   _Protection.unavailable => Palette.muted,
                 },
@@ -464,7 +469,10 @@ extension _View on _AccountGateState {
             ),
             if (updates?.notice case final update? when update.target != null)
               _updateCard(context, update),
-            if (_setupRequired && !active && updates?.blocked != true && !preparing)
+            if (_setupRequired &&
+                !active &&
+                updates?.blocked != true &&
+                !preparing)
               _setupCard(context)
             else if (guestFeedback != null && !busy)
               Padding(
@@ -921,7 +929,9 @@ extension _View on _AccountGateState {
                         ),
                       );
                     }
-                    final method = Platform.isIOS ? 'openAppSettings' : 'vpnSettings';
+                    final method = Platform.isIOS
+                        ? 'openAppSettings'
+                        : 'vpnSettings';
                     return await native.invokeMethod<bool>(method) == true;
                   },
                 ),

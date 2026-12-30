@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import '../diagnostics.dart';
 import 'app_release.dart';
+import 'route_reads.dart';
 
 part 'network_breakdown.dart';
 
@@ -153,7 +153,7 @@ Future<T> _fetchReport<T>(
   if (!networkWindows.containsKey(period)) throw ArgumentError.value(period);
   final trace = diagnostics.statistics(detailed: detailed);
   final report = detailed ? 'network' : 'countries';
-  final http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  final http = dashboardReads.start();
   Future<T> read() async {
     final request = await http.getUrl(
       Uri.https('vpn.fortisnet.io', '/api/statistics/$report/$period'),
@@ -188,6 +188,6 @@ Future<T> _fetchReport<T>(
     trace.failure(error);
     rethrow;
   } finally {
-    http.close(force: true);
+    dashboardReads.finish(http);
   }
 }

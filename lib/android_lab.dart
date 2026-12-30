@@ -3,6 +3,7 @@ import 'app_stats_footer.dart';
 import 'traffic_chart.dart';
 import 'diagnostics.dart';
 import 'account.dart';
+import 'dashboard_notice.dart';
 import 'journey_strings.dart';
 
 import 'dart:async';
@@ -19,7 +20,12 @@ import 'tunnel_status.dart';
 export 'tunnel_status.dart' show RouteState, TunnelUsage;
 
 class AndroidLab extends StatefulWidget {
-  const AndroidLab({super.key, this.probe = verifyWeb});
+  const AndroidLab({
+    super.key,
+    this.probe = verifyWeb,
+    this.checkExit = verifyExit,
+  });
+  final Future<ExitEvidence> Function(String?) checkExit;
   final Future<bool> Function() probe;
   @override
   State<AndroidLab> createState() => _AndroidLabState();
@@ -214,13 +220,17 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   ProtectionLevel? policy;
   DateTime? lastAdmission;
+  int policyRequest = 0;
   Future<void> readProtection() async {
     if (!AccountGate.present(context)) return;
+    final request = ++policyRequest;
     final revision = lifecycle;
     ProtectionLevel? value;
     try {
       value = ProtectionLevel.parse(
-        await channel.invokeMethod<String>('protectionPolicy'),
+        await channel
+            .invokeMethod<String>('protectionPolicy')
+            .timeout(const Duration(seconds: 2)),
       );
       if (value == ProtectionLevel.interrupted) {
         final t = await channel.invokeMethod<int>('lastAdmission');
@@ -231,7 +241,11 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     } catch (_) {
       value = null;
     }
-    if (mounted && foreground && revision == lifecycle && policy != value) {
+    if (mounted &&
+        foreground &&
+        request == policyRequest &&
+        revision == lifecycle &&
+        policy != value) {
       setState(() => policy = value);
     }
   }
@@ -350,9 +364,16 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState value) {
+    // Android may freeze Dart timers in Doze. Close repeatable sockets
+    // before suspension instead of relying on their timeout after wake.
+    if (value == AppLifecycleState.paused || value == AppLifecycleState.hidden) {
+      abortListings();
+      AccountClient.cutReads();
+    }
     final resumed = value == AppLifecycleState.resumed;
     if (resumed == foreground) return;
     foreground = resumed;
+    policy = null;
     statusKnown = false;
     invitation.clear();
     enrollmentMessage = null;
@@ -430,6 +451,14 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       final snapshot = AndroidSnapshot.parse(name, managed: managed);
       if (!snapshot.valid) throw const FormatException();
       statusKnown = true;
+      // Settings can change while the exit, counters and tunnel ID stay
+      // unchanged. Never reuse a prior session’s blocking guarantee.
+      if (snapshot.state != state ||
+          snapshot.counterSession != counterSession) {
+        policy = null;
+        policyRequest++;
+      }
+      if (managed && snapshot.state.routed) unawaited(readProtection());
       final wasDegraded = history.degraded;
       final metrics = snapshot.metrics;
       if (snapshot.state == RouteState.active) {
@@ -530,13 +559,12 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
   Future<void> check(int current) async {
     if (managed) {
       final peer = gatewayIP;
-      final evidence = await verifyExit(peer);
+      final evidence = await widget.checkExit(peer);
       if (mounted &&
           current == generation &&
           peer == gatewayIP &&
           foreground &&
           !switching) {
-        unawaited(readProtection());
         setState(() {
           proofAge
             ..reset()
@@ -583,6 +611,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     AccountGate.reportProtection(
       context,
       exitVerified,
+      exitOnly: !view.blockedOutside,
       disconnected: foreground && statusKnown && view.disconnected,
     );
     final running = view.running;
@@ -590,7 +619,24 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
       hideIp: AccountGate.hideIp(context),
       switchMessage: switchMessage,
     );
+    final pl = JourneyStrings.of(context).polish;
     return MobileDashboard(
+      notice:
+          foreground &&
+              exitVerified &&
+              !view.blockedOutside &&
+              AccountGate.present(context)
+          ? DashboardNotice(
+              kind: NoticeKind.warning,
+              message: pl
+                  ? 'Wcześniejsze połączenia mogą omijać VPN po wybudzeniu. W ustawieniach Fortis VPN włącz „VPN zawsze włączony” i „Blokuj połączenia bez VPN”. Blokada działa także po rozłączeniu lub upływie darmowego czasu.'
+                  : 'Existing connections may bypass the VPN after wake. In Fortis VPN settings, enable Always-on VPN and Block connections without VPN. This also blocks internet after disconnect or when free time ends.',
+              action: (
+                label: pl ? 'Ustawienia VPN' : 'Android VPN settings',
+                onPressed: openVpnSettings,
+              ),
+            )
+          : null,
       footer: (node, measuredAt, checking) =>
           ValueListenableBuilder<TunnelUsage?>(
             valueListenable: usage,
@@ -617,7 +663,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         statusKnown: foreground && statusKnown,
         counterSession: counterSession,
         sessionOrigin: (id, candidate) => channel.invokeMethod<String>(
-          'sessionOrigin', {'id': id, 'address': candidate},
+          'sessionOrigin',
+          {'id': id, 'address': candidate},
         ),
         degraded: history.degraded,
         connect: (ip) => refresh('connect', gateway: ip),
