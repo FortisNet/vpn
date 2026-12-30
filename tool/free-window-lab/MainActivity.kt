@@ -23,6 +23,14 @@ class MainActivity : Activity() {
                     "alternate" -> startForegroundService(service.putExtra("gateway", "127.0.0.2"))
                 }
             }
+            "alerts" -> {
+                SessionAlerts.update(this, "set", mapOf("ready" to true))
+                SessionAlerts.update(this, "sync", mapOf("next" to 8000L))
+            }
+            "resetAlerts" -> {
+                SessionAlerts.update(this, "clear")
+                SessionAlerts.update(this, "set", mapOf("ready" to false))
+            }
             "resume" -> startForegroundService(service)
             "stop" -> startService(service.setAction("disconnect"))
         }

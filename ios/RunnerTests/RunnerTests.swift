@@ -5,6 +5,29 @@ import Testing
 @testable import Runner
 
 struct RunnerTests {
+  @Test func localFreeTimersUseSeparateServerDeadlines() {
+    #expect(SessionAlert.warning.delay(active: true, left: 900, next: 10800) == 780)
+    #expect(SessionAlert.expiry.delay(active: true, left: 900, next: 10800) == 900)
+    #expect(SessionAlert.ready.delay(active: true, left: 900, next: 10800) == 10800)
+    #expect(Set(SessionAlert.allCases.map { $0.id }).count == 3)
+  }
+
+  @Test func manualStopOnlyKeepsAvailability() {
+    #expect(SessionAlert.warning.delay(active: false, left: 900, next: 10800) == nil)
+    #expect(SessionAlert.expiry.delay(active: false, left: 900, next: 10800) == nil)
+    #expect(SessionAlert.ready.delay(active: false, left: 900, next: 10800) == 10800)
+  }
+
+  @Test func lateReconnectSkipsPastAlerts() {
+    #expect(SessionAlert.warning.delay(active: true, left: 120, next: 600) == nil)
+    #expect(SessionAlert.warning.delay(active: true, left: 121, next: 600) == 1)
+    #expect(SessionAlert.expiry.delay(active: true, left: 0, next: 60) == nil)
+    #expect(SessionAlert.ready.delay(active: false, left: 0, next: -1) == nil)
+    for kind in SessionAlert.allCases {
+      #expect(kind.message(polish: false) != kind.message(polish: true))
+    }
+  }
+
   @Test func nativeLogOnlySendsFieldPresence() {
     let a = Data(#"{"device":"abc","proof":"def","private-key":"xyz"}"#.utf8)
     let b = Data(#"{"device":42,"proof":{},"other":"hidden"}"#.utf8)

@@ -242,6 +242,24 @@ def exercise(tmp, port):
     probe(port, "open")
     print("PASS expired credential restored only blocking until planned end", flush=True)
 
+    def posted(number):
+        return f"|{APP}|{number}|" in shell("cmd", "notification", "list")
+
+    step("resetAlerts")
+    start(128)
+    wait_for(lambda: posted(44), 16)
+    step("stop")
+    wait_for(lambda: not route() and not posted(44))
+    if posted(43):
+        raise RuntimeError("Manual disconnect triggered an expiry alert")
+    print("PASS two-minute warning and manual disconnect cleanup", flush=True)
+    step("alerts")
+    shell("am", "kill", APP)
+    wait_for(lambda: posted(45), 90)
+    step("resetAlerts")
+    wait_for(lambda: not posted(45))
+    print("PASS availability alarm with activity closed and cleanup", flush=True)
+
     # Denying permission can kill the process, so do this between sessions.
     shell("pm", "revoke", APP, "android.permission.POST_NOTIFICATIONS")
     start(8)
@@ -268,10 +286,14 @@ def exercise(tmp, port):
         raise RuntimeError("Cached reconnect restarted the clock")
     probe(port, "open")
     print(f"PASS manual disconnect and cached reconnect, expired after {elapsed:.2f}s total", flush=True)
+    # A visible alert here would be a false claim that paid access ended.
+    shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
     t = start(9)
     time.sleep(2)
     start(900, paid=True)
     time.sleep(max(0, t + 11 - time.monotonic()))
+    if notified() or posted(44) or posted(45):
+        raise RuntimeError("Stale free alert after paid replacement")
     if not route():
         raise RuntimeError("Stale timer tore down replacement")
     probe(port, "blocked")

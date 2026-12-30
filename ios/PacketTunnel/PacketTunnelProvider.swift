@@ -432,22 +432,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       armFreeTimer(next.due - now)
       return false
     case .paid:
+      SessionAlerts.cancel(SessionAlert.allCases, delivered: true)
       freeTimer?.cancel()
       freeEnd = nil
       return false
     case .disconnect:
       freeEnd = nil
     }
-    // Notifications are best effort. Never delay removing the route.
-    let center = UNUserNotificationCenter.current()
-    center.getNotificationSettings { settings in
-      guard [.authorized, .provisional].contains(settings.authorizationStatus) else { return }
-      let content = UNMutableNotificationContent()
-      content.title = "FortisNet VPN"
-      content.body = Locale.preferredLanguages.first?.hasPrefix("pl") == true
-        ? "Bezpłatny czas minął. VPN jest wyłączony." : "Free time ended. VPN is off."
-      center.add(UNNotificationRequest(identifier: "free-ended", content: content, trigger: nil))
-    }
+    // The containing app scheduled expiry with the OS at Connect.
+    // Do not race that request with a second notification here.
     terminate(WireError.stopped, planned: true)
     return true
   }
@@ -1015,6 +1008,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
   override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
     queue.async {
+      if reason == .userInitiated && self.freeEnd != nil {
+        SessionAlerts.cancel([.warning, .expiry], delivered: true)
+      }
       let cause = StopCause(system: reason.rawValue)
       let outcome = DropOutcome.decide(routesInstalled: self.routesInstalled, cause: .stop(cause))
       // The app cannot read this process after it exits. Keep the reason for the next query.

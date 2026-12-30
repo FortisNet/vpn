@@ -36,6 +36,9 @@ for f in ("Generated.xcconfig", "flutter_export_environment.sh", "ephemeral/flut
         raise SystemExit("Unexpected generated configuration link")
     p.write_text(p.read_text().replace(str(Path.cwd()), str(copy)))
 PY
+if test "${FORTIS_SESSION_ALERT_LAB:-0}" = 1; then
+  cat tool/ios/SessionAlertLab.swift >> "$tmp/vpn/ios/RunnerTests/RunnerTests.swift"
+fi
 cd "$tmp/vpn"
 device=$(xcrun simctl create "FortisLab-guest-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "${FORTIS_IOS_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-26-0}")
 xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \

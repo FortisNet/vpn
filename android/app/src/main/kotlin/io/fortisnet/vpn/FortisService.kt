@@ -186,6 +186,7 @@ class FortisService : VpnService() {
         when (StartPolicy.gate(intent?.action == "disconnect", intent != null, tun != null,
             settings.getBoolean("started", false))) {
             StartAction.DISCONNECT -> {
+                runCatching { SessionAlerts.update(this, "disconnect") }
                 // Android may keep a VpnService bound until the TUN closes.
                 recovery.save(false)
                 finish(ConnectionEvent.DISCONNECT_REQUESTED)
@@ -261,7 +262,7 @@ class FortisService : VpnService() {
                         recovery.save(false)
                         finish(ConnectionEvent.DISCONNECT_REQUESTED)
                         stopSelf()
-                        if (decision == WindowDecision.EXPIRED) notifyFreeEnd()
+                        if (decision == WindowDecision.EXPIRED) SessionAlerts.expired(this, current.window)
                         else if (saved != null) notifyInterrupted()
                         return START_NOT_STICKY
                     }
@@ -911,6 +912,7 @@ class FortisService : VpnService() {
     private var cancelFreeTimer: (() -> Unit)? = null
 
     private fun scheduleFreeEnd(end: FreeEnd) {
+        SessionAlerts.connected(this, end)
         val timer = object : Runnable {
             override fun run() {
                 if (freeEnd !== end) return
@@ -921,6 +923,11 @@ class FortisService : VpnService() {
                 if (left > 0) handler.postDelayed(this, left) else expireFree()
             }
         }
+        // Inexact OS alarms survive process death but can be batched.
+        // While awake, the live service can deliver the warning on time.
+        val warning = Runnable { if (freeEnd === end) SessionAlerts.warn(this, end) }
+        val untilWarning = end.remaining(SystemClock.elapsedRealtime()) - 120_000
+        if (untilWarning > 0) handler.postDelayed(warning, untilWarning)
         val alarm = AlarmManager.OnAlarmListener { timer.run() }
         val alarms = getSystemService(AlarmManager::class.java)
         val screen = object : android.content.BroadcastReceiver() {
@@ -928,6 +935,7 @@ class FortisService : VpnService() {
         }
         registerReceiver(screen, android.content.IntentFilter(Intent.ACTION_SCREEN_ON))
         cancelFreeTimer = {
+            handler.removeCallbacks(warning)
             handler.removeCallbacks(timer)
             runCatching { alarms.cancel(alarm) }
             runCatching { unregisterReceiver(screen) }
@@ -965,7 +973,7 @@ class FortisService : VpnService() {
         recovery.save(false)
         finish(ConnectionEvent.DISCONNECT_REQUESTED)
         stopSelf()
-        notifyFreeEnd()
+        SessionAlerts.expired(this, end.window)
         return true
     }
 
@@ -974,13 +982,6 @@ class FortisService : VpnService() {
             getSystemService(NotificationManager::class.java)
                 .notify(42, notice(this, Notice.INTERRUPTED, false))
         }
-    }
-
-    private fun notifyFreeEnd() {
-        val manager = getSystemService(NotificationManager::class.java)
-        val text = if (java.util.Locale.getDefault().language == "pl")
-            "Bezpłatny czas minął. VPN jest wyłączony." else "Free time ended. VPN is off."
-        if (manager.areNotificationsEnabled()) runCatching { manager.notify(43, notice(this, text, false)) }
     }
 
     private fun scheduleProduct(managed: ManagedDevice, owner: ParcelFileDescriptor,
@@ -1077,6 +1078,7 @@ class FortisService : VpnService() {
 
     override fun onRevoke() {
         recovery.save(false)
+        runCatching { SessionAlerts.update(this, "disconnect") }
         mainExecutor.execute { finish(ConnectionEvent.REVOKED); stopSelf() }
     }
 
