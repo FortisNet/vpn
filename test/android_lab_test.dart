@@ -180,7 +180,7 @@ void main() {
     expect(polls, 4);
     status = 'blocked';
     await nativeChange(tester);
-    expect(find.textContaining('Traffic blocked'), findsWidgets);
+    expect(find.textContaining('VPN traffic paused'), findsWidgets);
     status = 'down';
     await nativeChange(tester);
     expect(find.text('Disconnected'), findsOneWidget);
@@ -223,7 +223,7 @@ void main() {
     slow.complete('opening');
     await tester.pumpAndSettle();
     expect(reads, 3);
-    expect(find.textContaining('Traffic blocked'), findsWidgets);
+    expect(find.textContaining('VPN traffic paused'), findsWidgets);
     backgroundApp(tester);
     status = 'down';
     await nativeChange(tester);
@@ -355,7 +355,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 550));
       result.complete(true);
       await tester.pump();
-      expect(find.text('Gateway lost · Traffic blocked'), findsOneWidget);
+      expect(find.text('Gateway lost · VPN traffic paused'), findsOneWidget);
       expect(find.text('HTTPS verified'), findsNothing);
       await tester.tap(find.text('Disconnect'));
       await tester.pumpAndSettle();
@@ -364,9 +364,9 @@ void main() {
   );
 
   for (final entry in const {
-    'accessRejected': 'Access denied · Traffic blocked',
-    'invalidCredentials': 'Verification failed · Traffic blocked',
-    'networkRetry': 'Service unreachable · Retrying · Traffic blocked',
+    'accessRejected': 'Access denied · VPN traffic paused',
+    'invalidCredentials': 'Verification failed · VPN traffic paused',
+    'networkRetry': 'Service unreachable · Retrying · VPN traffic paused',
   }.entries) {
     testWidgets('keeps disconnect available for ${entry.key}', (tester) async {
       status = entry.key;
@@ -392,7 +392,7 @@ void main() {
     status = 'reconnecting';
     await tester.pump(const Duration(milliseconds: 550));
     await tester.pump();
-    expect(find.text('Reconnecting · Traffic blocked'), findsOneWidget);
+    expect(find.text('Reconnecting · VPN traffic paused'), findsOneWidget);
     expect(find.text('HTTPS verified'), findsNothing);
     status = 'active';
     await tester.pump(const Duration(milliseconds: 550));

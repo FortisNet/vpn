@@ -9,7 +9,7 @@ internal object Notice {
     fun text(state: ConnectionState, blocksOutside: Boolean = false): String? = when (state) {
         ConnectionState.OPENING -> CONNECTING
         ConnectionState.ACTIVE ->
-            if (blocksOutside) "Tunnel connected · Other traffic blocked"
+            if (blocksOutside) "Tunnel connected · Android blocking enabled"
             else "Tunnel connected · Open to check protection"
         ConnectionState.ACCESS_REJECTED, ConnectionState.INVALID_CREDENTIALS -> "Access needs attention · Traffic paused"
         ConnectionState.BLOCKED -> "Gateway unavailable · Traffic paused"

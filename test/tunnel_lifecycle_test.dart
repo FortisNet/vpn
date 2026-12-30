@@ -61,8 +61,8 @@ void main() {
       await start(tester, 'active/1/aes128/1/10/20');
       expect(find.text('HTTPS verified'), findsOneWidget);
       for (final entry in const {
-        'networkRetry': 'Service unreachable · Retrying · Traffic blocked',
-        'reconnecting': 'Reconnecting · Traffic blocked',
+        'networkRetry': 'Service unreachable · Retrying · VPN traffic paused',
+        'reconnecting': 'Reconnecting · VPN traffic paused',
       }.entries) {
         await report(tester, entry.key);
         expect(find.text(entry.value), findsOneWidget);
@@ -82,7 +82,7 @@ void main() {
       await report(tester, 'networkRetry');
       await report(tester, 'blocked');
       await tester.pump(const Duration(seconds: 30));
-      expect(find.text('Gateway lost · Traffic blocked'), findsOneWidget);
+      expect(find.text('Gateway lost · VPN traffic paused'), findsOneWidget);
       expect(find.text('HTTPS verified'), findsNothing);
       expect(probes, 1);
       await tester.tap(find.text('Disconnect'));
@@ -285,7 +285,7 @@ void main() {
         await event(tester, 'startFailure', entry.key);
         expect(find.text(entry.value), findsOneWidget);
         expect(find.textContaining('Protected'), findsNothing);
-        expect(find.textContaining('Traffic blocked'), findsNothing);
+        expect(find.textContaining('VPN traffic paused'), findsNothing);
         // The reason stays over later reads until the user acts.
         await event(tester, 'statusChanged');
         expect(find.text(entry.value), findsOneWidget);

@@ -39,7 +39,8 @@ class TabletVpn {
       message != 'Disconnected' &&
       !(active &&
           verified &&
-          (message == 'Protected' ||
+          (message == 'VPN connected' ||
+              message == 'Protected' ||
               message == 'Protected · Verified exit · $gateway'));
 
   bool canSwitch(RegisteredNode node, List<RegisteredNode> servers) =>

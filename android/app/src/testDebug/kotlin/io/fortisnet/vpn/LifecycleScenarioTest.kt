@@ -518,7 +518,7 @@ class LifecycleScenarioTest {
         assertTrue(sim.tun)
         sim.advanceTime(300)
         assertEquals(S.ACTIVE, sim.state)
-        assertEquals("Tunnel connected · Other traffic blocked", sim.notice)
+        assertEquals("Tunnel connected · Android blocking enabled", sim.notice)
     }
 
     @Test fun theSystemsStartAloneStoresTheWish() {
@@ -672,7 +672,7 @@ class LifecycleScenarioTest {
         assertEquals("Connecting…", sim.notice)
         assertEquals("continuous", sim.policy)
         sim.advanceTime(300)
-        assertEquals("Tunnel connected · Other traffic blocked", sim.notice)
+        assertEquals("Tunnel connected · Android blocking enabled", sim.notice)
         sim.down("wifi")
         sim.advanceTime(5000)
         assertEquals("Reconnecting · Traffic paused", sim.notice)

@@ -611,7 +611,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     AccountGate.reportProtection(
       context,
       exitVerified,
-      exitOnly: !view.blockedOutside,
+      // Even with lockdown, a shared Android service UID was observed
+      // using an earlier socket after Doze. Report only what we verified.
+      exitOnly: true,
       disconnected: foreground && statusKnown && view.disconnected,
     );
     final running = view.running;
@@ -805,7 +807,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
             child: const Text('Android VPN settings'),
           ),
           const Text(
-            'For continuous protection, enable Always-on VPN and Block connections without VPN. Blocking also applies after Disconnect until you turn it off in Settings.',
+            'Android controls blocking. Existing system connections may still use another network after wake. Blocking stays enabled after Disconnect.',
           ),
         ],
         const SizedBox(height: 32),
@@ -815,7 +817,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
                     ? 'Quick Connect chooses an available server. You can also choose a country.'
                     : 'Open Manual device setup before connecting.')
               : managed
-              ? 'All apps use this VPN. DNS uses 1.1.1.1. IPv6 is blocked. Disconnect to restore routing.'
+              ? 'The VPN requests device-wide routing. DNS uses 1.1.1.1. The tunnel blocks IPv6.'
               : device == true
               ? dual
                     ? 'All emulator apps use this test VPN. Public IPv4 TCP and UDP are forwarded. IPv6 is limited to the isolated test server.'

@@ -76,11 +76,11 @@ enum ProtectionLevel {
     _ => unknown,
   };
 
-  /// Android itself blocks connections that bypass the VPN.
+  /// The OS reports its blocking policy. This is not a packet measurement.
   bool get lockdown => this == continuous || this == blockedOutside;
 }
 
-/// May the UI say that traffic is blocked outside the tunnel? Only while the
+/// May the UI report that Android blocking is enabled? Only while the
 /// tunnel owns the routes and Android lockdown is on.
 bool mayClaimBlockedOutside(RouteState state, ProtectionLevel protection) =>
     state.routed && protection.lockdown;
@@ -271,11 +271,7 @@ class AndroidTunnelView {
                   managed
                       ? (!exitVerified
                             ? 'Exit IP unverified'
-                            : !blockedOutside
-                            ? 'VPN connected'
-                            : hideIp
-                            ? 'Protected'
-                            : 'Protected · Verified exit · $gatewayIP')
+                            : 'VPN connected')
                       : 'HTTPS verified',
                 false =>
                   managed
@@ -285,12 +281,12 @@ class AndroidTunnelView {
                       : 'Tunnel open · HTTPS failed',
                 null => managed ? 'Checking exit IP…' : 'Checking example.com…',
               },
-        RouteState.reconnecting => 'Reconnecting · Traffic blocked',
-        RouteState.accessRejected => 'Access denied · Traffic blocked',
-        RouteState.invalidCredentials => 'Verification failed · Traffic blocked',
+        RouteState.reconnecting => 'Reconnecting · VPN traffic paused',
+        RouteState.accessRejected => 'Access denied · VPN traffic paused',
+        RouteState.invalidCredentials => 'Verification failed · VPN traffic paused',
         RouteState.networkRetry =>
-          'Service unreachable · Retrying · Traffic blocked',
-        RouteState.blocked => 'Gateway lost · Traffic blocked',
+          'Service unreachable · Retrying · VPN traffic paused',
+        RouteState.blocked => 'Gateway lost · VPN traffic paused',
         RouteState.failed => 'Tunnel unavailable',
       };
 
@@ -299,7 +295,7 @@ class AndroidTunnelView {
     ProtectionLevel.continuous =>
       'Android Always-on VPN and blocking are enabled.',
     ProtectionLevel.blockedOutside =>
-      'Android blocks connections outside the VPN.',
+      'Android VPN blocking is enabled.',
     ProtectionLevel.alwaysOn =>
       'Always-on is enabled. Traffic outside the VPN is allowed.',
     ProtectionLevel.optional =>
@@ -563,7 +559,7 @@ class IosStatus {
     IosTunnelState.invalid =>
       'Check the enrollment data, certificate validity and access to the device key.',
     IosTunnelState.busy => 'Wait for the current operation or disconnect first.',
-    // Android adds "Traffic blocked" to these. On iOS the tunnel is down.
+    // Android adds "VPN traffic paused" to these. On iOS the tunnel is down.
     IosTunnelState.accessRejected => 'Access denied',
     IosTunnelState.invalidCredentials => 'Verification failed',
     IosTunnelState.revoked =>

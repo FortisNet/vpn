@@ -380,7 +380,8 @@ void main() {
       policy = next;
       foregroundApp(t);
       await t.pumpAndSettle();
-      expect(find.text('You are protected'), next == 'continuous' ? findsOneWidget : findsNothing);
+      expect(find.text('You are protected'), findsNothing);
+      expect(find.text('VPN connected'), findsWidgets);
       expect(find.textContaining('Existing connections'), next == 'continuous' ? findsNothing : findsOneWidget);
     }
   });

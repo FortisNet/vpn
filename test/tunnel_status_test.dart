@@ -328,7 +328,7 @@ void main() {
           protection: protection,
         ).protectionLine;
         expect(
-          line.contains('blocks connections') || line.contains('blocking are enabled'),
+          line.contains('blocking is enabled') || line.contains('blocking are enabled'),
           protection.lockdown,
           reason: protection.name,
         );
@@ -343,11 +343,11 @@ void main() {
             managed: true, verified: true, gatewayIP: peer, protection: policy);
         expect(view.exitVerified, isTrue);
         expect(view.statusLine(hideIp: true),
-            policy.lockdown ? 'Protected' : 'VPN connected');
+            'VPN connected');
       }
     });
 
-    test('only a verified managed exit says Protected', () {
+    test('only a verified managed exit says VPN connected', () {
       for (final state in RouteState.values) {
         for (final managed in [false, true]) {
           for (final verified in [null, false, true]) {
@@ -365,8 +365,8 @@ void main() {
                   verified == true &&
                   gateway != null;
               expect(view.exitVerified, expected);
-              expect(view.statusLine().contains('Protected'), expected);
-              expect(view.statusLine(hideIp: true) == 'Protected', expected);
+              expect(view.statusLine().contains('Protected'), isFalse);
+              expect(view.statusLine(hideIp: true) == 'VPN connected', expected);
             }
           }
         }
@@ -427,8 +427,8 @@ void main() {
         'Checking exit IP…',
         connected,
         connected,
-        'Service unreachable · Retrying · Traffic blocked',
-        'Reconnecting · Traffic blocked',
+        'Service unreachable · Retrying · VPN traffic paused',
+        'Reconnecting · VPN traffic paused',
         'Checking exit IP…',
         connected,
       ]);
@@ -455,12 +455,12 @@ void main() {
         ..feed('blocked')
         ..prove();
       expect(screen.lines.sublist(2), [
-        'Reconnecting · Traffic blocked',
-        'Service unreachable · Retrying · Traffic blocked',
-        'Reconnecting · Traffic blocked',
-        'Gateway lost · Traffic blocked',
-        'Gateway lost · Traffic blocked',
-        'Gateway lost · Traffic blocked',
+        'Reconnecting · VPN traffic paused',
+        'Service unreachable · Retrying · VPN traffic paused',
+        'Reconnecting · VPN traffic paused',
+        'Gateway lost · VPN traffic paused',
+        'Gateway lost · VPN traffic paused',
+        'Gateway lost · VPN traffic paused',
       ]);
       expect(screen.view.running, isTrue);
       expect(screen.hasExitProof, isFalse);
@@ -472,8 +472,8 @@ void main() {
 
     test('access rejected or credentials refused mid-session', () {
       for (final entry in const {
-        'accessRejected': 'Access denied · Traffic blocked',
-        'invalidCredentials': 'Verification failed · Traffic blocked',
+        'accessRejected': 'Access denied · VPN traffic paused',
+        'invalidCredentials': 'Verification failed · VPN traffic paused',
       }.entries) {
         final screen = Screen()
           ..feed(live(1))
@@ -493,7 +493,7 @@ void main() {
         ..feed('revoked')
         ..prove();
       const revoked = 'Protection turned off by Android or another VPN app · Reconnect';
-      expect(screen.lines, ['Checking exit IP…', protected, revoked, revoked]);
+      expect(screen.lines, ['Checking exit IP…', connected, revoked, revoked]);
       expect(screen.hasExitProof, isFalse);
       expect(screen.view.running, isFalse);
       expect(screen.view.blockedOutside, isFalse);
@@ -504,7 +504,7 @@ void main() {
         ..feed(live(2));
       expect(screen.hasExitProof, isFalse);
       screen.prove();
-      expect(screen.lines.last, protected);
+      expect(screen.lines.last, connected);
     });
 
     test('process restarted', () {

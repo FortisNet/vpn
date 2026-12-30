@@ -441,8 +441,10 @@ when the lockdown run passes.
 Fortis closes its repeatable account and dashboard reads on Android background
 and before connecting. It leaves transactions such as purchases alone. A VPN
 app cannot close another app's sockets. Android controls device-wide blocking.
-The home screen distinguishes **VPN connected** from **You are protected**.
-The latter requires a verified managed exit and a current positive Android
-blocking result. The settings link only navigates. With blocking enabled,
+The home screen says **VPN connected** after exit verification. The Android
+blocking setting cannot certify that every socket follows the new route.
+On the API 35 Play Store emulator a shared Google services UID sent 95 bytes
+on an older socket after wake even with blocking enabled. Keep this a failed
+strict result and check real phones before claiming full-device coverage. The settings link only navigates. With blocking enabled,
 network access can remain blocked after disconnect or free expiry. Never
 change the user's Always-on or blocking preference automatically.
