@@ -4,6 +4,7 @@ import 'app_release.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'route_reads.dart';
 
 import 'package:path_provider/path_provider.dart';
 part 'directory_cache.dart';
@@ -290,18 +291,8 @@ Future<bool> listingWithheld() async {
   }
 }
 
-final _listings = <HttpClient>{};
-int _aborts = 0;
-
-/// Cut off listings in flight. Their sockets were opened before the tunnel
-/// and would otherwise continue outside it.
-void abortListings() {
-  _aborts++;
-  for (final client in _listings.toList()) {
-    _listings.remove(client);
-    client.close(force: true);
-  }
-}
+/// Cancel pending directory retries, exit checks and statistics requests.
+void abortListings() => dashboardReads.abort();
 
 enum ExitEvidence { matched, mismatch, unavailable }
 
@@ -350,10 +341,10 @@ Future<DirectorySnapshot> fetchDirectory() async {
 }
 
 Future<DirectorySnapshot> fetchScope(String path) async {
-  final started = _aborts;
+  final started = dashboardReads.generation;
   final snapshot = await readDirectoryWithRetry((timeout) {
     // Also covers the pause before the retry.
-    if (started != _aborts) throw DirectoryWithheld();
+    if (started != dashboardReads.generation) throw DirectoryWithheld();
     return _readDirectory(path, timeout);
   });
   final platform = Platform.operatingSystem;
@@ -386,8 +377,7 @@ Future<DirectorySnapshot> _readDirectory(
 ]) async {
   final ipOnly = path == '/api/ip';
   final trace = ipOnly ? diagnostics.exitIp() : diagnostics.directory(path);
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-  _listings.add(client);
+  final client = dashboardReads.start();
   try {
     Future<DirectorySnapshot> read() async {
       final request = await client.getUrl(Uri.https('vpn.fortisnet.io', path));
@@ -450,10 +440,9 @@ Future<DirectorySnapshot> _readDirectory(
     return listing;
   } catch (error) {
     trace.failure(error);
-    if (!_listings.contains(client)) throw DirectoryWithheld();
+    if (!dashboardReads.owns(client)) throw DirectoryWithheld();
     rethrow;
   } finally {
-    _listings.remove(client);
-    client.close(force: true);
+    dashboardReads.finish(client);
   }
 }

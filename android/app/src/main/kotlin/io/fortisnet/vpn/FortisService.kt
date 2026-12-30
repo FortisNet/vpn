@@ -86,15 +86,9 @@ class FortisService : VpnService() {
         // Same lifetime as the cumulative byte counters. An Activity can
         // disappear without stopping the service. Never persist this address.
         private var displayID: String? = null
-        private var originalAddress: String? = null
-        fun sessionOrigin(id: String?, address: String?): String? {
-            if (id == null || displayID != id || state != "active") return null
-            if (originalAddress == null && address != null &&
-                android.util.Patterns.IP_ADDRESS.matcher(address).matches()) {
-                originalAddress = address
-            }
-            return originalAddress
-        }
+        private var originalAddress: SessionOrigin? = null
+        fun sessionOrigin(id: String?, address: String?): String? =
+            if (state == "active") originalAddress?.exchange(id, address) else null
         fun displayTag() = displayID?.let { "/session:$it" }.orEmpty()
         private var since = 0L
         private var uploaded = 0L
@@ -176,6 +170,8 @@ class FortisService : VpnService() {
         stopWatching = { manager.unregisterNetworkCallback(callback) }
     }
 
+    private var appStart = false
+
     override fun onStartCommand(command: Intent?, flags: Int, startId: Int): Int {
         // The guard's start stands for the restart Android drops after a kill.
         // It is a foreground start, so every path below must take the foreground.
@@ -218,6 +214,7 @@ class FortisService : VpnService() {
             }
         }
         val managed = ManagedDevice(this)
+        appStart = intent?.hasExtra("gateway") == true && intent.action != SERVICE_INTERFACE
         // A system start reports opening too, so the client can still disconnect.
         advance(if (intent == null) ConnectionEvent.PROCESS_RESTARTED else ConnectionEvent.START_REQUESTED)
         val manager = getSystemService(NotificationManager::class.java)
@@ -473,6 +470,7 @@ class FortisService : VpnService() {
                             currentIP = if (peer.temporary) peer.gateway else null
                             if (since == 0L) {
                                 displayID = java.util.UUID.randomUUID().toString()
+                                originalAddress = SessionOrigin(requireNotNull(displayID), appStart)
                                 since = SystemClock.elapsedRealtime()
                                 if (peer.full) getSharedPreferences("protection", MODE_PRIVATE)
                                     .edit().putBoolean("started", freeEnd == null).remove("resumes")

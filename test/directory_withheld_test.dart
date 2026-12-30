@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fortis_vpn/Service/directory.dart';
+import 'package:fortis_vpn/Service/network_statistics.dart';
 import 'package:fortis_vpn/mobile_dashboard.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,6 +41,20 @@ class _RefusingClient extends _HangingClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('route change closes report sockets, including a fresh read after wake', () async {
+    final requests = <Uri>[];
+    await HttpOverrides.runZoned(() async {
+      for (var cycle = 1; cycle <= 2; cycle++) {
+        final report = expectLater(fetchStatistics('1h'), throwsA(isA<HttpException>()));
+        await Future<void>.delayed(Duration.zero);
+        expect(requests, hasLength(cycle));
+        abortListings();
+        abortListings();
+        await report.timeout(const Duration(seconds: 1));
+      }
+    }, createHttpClient: (_) => _HangingClient(requests));
+  });
 
   Future<void> aborted(
     HttpClient Function(List<Uri>) client,

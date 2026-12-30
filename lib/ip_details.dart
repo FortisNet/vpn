@@ -5,7 +5,7 @@ import 'palette.dart';
 
 /// Only display addresses observed by the directory. A selected gateway is
 /// not evidence of the address seen by websites, even during a connection.
-class IpDetailsButton extends StatelessWidget {
+class IpDetailsButton extends StatefulWidget {
   const IpDetailsButton({
     super.key,
     required this.visible,
@@ -21,27 +21,76 @@ class IpDetailsButton extends StatelessWidget {
   final Widget child;
 
   @override
+  State<IpDetailsButton> createState() => _IpDetailsButtonState();
+}
+
+class _IpDetailsButtonState extends State<IpDetailsButton> {
+  // The dialog lives on a separate route. Feed it the current state rather
+  // than capturing "verified" when it opened. Never retain the button tree.
+  final _dialog = ValueNotifier<_IpDialog?>(null);
+  DialogRoute<void>? _route;
+
+  _IpDialog get snapshot => _IpDialog(
+    visible: widget.masked ? null : widget.visible,
+    origin: widget.masked
+        ? null
+        : widget.disconnected
+        ? widget.visible
+        : widget.origin,
+    masked: widget.masked,
+    disconnected: widget.disconnected,
+    verified: widget.verified,
+  );
+
+  @override
+  void didUpdateWidget(IpDetailsButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_route == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _route != null) _dialog.value = snapshot;
+    });
+  }
+
+  @override
+  void dispose() {
+    final route = _route;
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) route.navigator?.removeRoute(route);
+      });
+    }
+    _dialog.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open() async {
+    if (_route != null) return;
+    _dialog.value = snapshot;
+    final route = DialogRoute<void>(
+      context: context,
+      builder: (_) => ValueListenableBuilder(
+        valueListenable: _dialog,
+        builder: (_, value, _) => value ?? const SizedBox.shrink(),
+      ),
+    );
+    _route = route;
+    await Navigator.of(context, rootNavigator: true).push(route);
+    if (mounted) {
+      _route = null;
+      await route.completed;
+      if (mounted && _route == null) _dialog.value = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => Semantics(
     button: true,
     child: InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: () => showDialog<void>(
-        context: context,
-        builder: (context) => _IpDialog(
-          visible: masked ? null : visible,
-          origin: masked
-              ? null
-              : disconnected
-              ? visible
-              : origin,
-          masked: masked,
-          disconnected: disconnected,
-          verified: verified,
-        ),
-      ),
+      onTap: _open,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
-        child: child,
+        child: widget.child,
       ),
     ),
   );

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+python3 -B tool/check-transport.py
 sh tool/build-hybrid.sh ios
 sh ../fortiswire/scripts/fetch-openssl.sh
 archive="$PWD/../fortiswire/.deps/openssl-4.1.1.tar.gz"

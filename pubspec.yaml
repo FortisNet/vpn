@@ -1,7 +1,7 @@
 name: fortis_vpn
 description: "FortisNet VPN desktop interface prototype."
 publish_to: 'none'
-version: 0.1.4+13
+version: 0.1.5+14
 
 environment:
   sdk: ^3.14.0

@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FortisNet/fortiswire
-          ref: 55a4dd104c9c83edbfbadb2a6121f179f2e40084
+          ref: 32c29a673bc2ccf9321ce9a01ad7bb8b642297fa
           path: fortiswire
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -49,6 +49,7 @@ jobs:
       - name: Analyze and test Flutter
         run: |
           python3 -B tool/test-gateway-trust.py
+          (cd tool && python3 -B -m unittest test_pcap_verdict)
           python3 -B tool/test-renew-london.py
           flutter analyze --no-pub
           flutter test --no-pub -r expanded

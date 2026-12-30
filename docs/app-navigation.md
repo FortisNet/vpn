@@ -27,7 +27,17 @@ extension in memory. The native side accepts it once for that tunnel.
 After the dashboard is recreated it can ask the surviving service for the
 same address. The app never connects around the tunnel to discover it.
 If the service has no address, **Original IP** says **Not available**.
-The tablet eye control also masks the popup.
+The popup follows live status changes. Until the privacy setting loads, the
+address stays hidden. Hiding it clears the provider copy for this tunnel.
+Turning visibility back on cannot recover an erased address.
+
+A missed response is different from an empty response. The app waits up to
+three seconds per exchange and retries after one, two and four seconds.
+Returning to the foreground renews the retry budget. A reply from a previous
+tunnel or an earlier foreground visit cannot overwrite current state. An
+empty acknowledgement means there is no address to recover. The provider
+accepts IPv4 and IPv6 literals only for a matching app-started session.
+A refused Connect cannot seed a later system start.
 
 ### Leaving the app while connected
 
@@ -42,7 +52,7 @@ can be different from the network the phone is on now.
 | App screen removed, provider still running | A new screen can read the original address from provider memory. With client statistics enabled, the saved transfer minutes and totals load from the local cache. |
 | Gateway changes inside one tunnel | The current gateway’s rate chart starts again. Cumulative byte totals and the original address follow the tunnel. |
 | VPN disconnected, free time expired, or native service terminated | The old address cannot be restored from disk. A different tunnel starts a fresh counter baseline even on the same server. |
-| VPN started outside the app | If there was no observed address before Connect, the popup leaves it unavailable. |
+| VPN started outside the app | The original address stays unavailable, even after a refused in-app Connect. |
 | Statistics disabled | No transfer checkpoint, saved timeline or historical recovery. Current tunnel readings and exit verification work independently. |
 
 Closing the app from the task switcher may or may not leave the tunnel
@@ -716,14 +726,18 @@ the phone and 16 MiB on return. With the same counter lifetime, increasing
 native time and nondecreasing counters, the app adds 6 MiB once to the totals.
 A note identifies that amount. The bars show only measured intervals. The
 app has no evidence of which minute carried those bytes. A reset, a different
-tunnel or an unreadable identifier cannot bridge the gap. Recovery amounts
-are grouped by the quarter hour when observed and included only if the
-selected range covers the earliest start of the grouped gaps. These figures
-are unsuitable for billing.
+tunnel or an unreadable identifier cannot bridge the gap. Each quarter hour keeps
+up to 16 separate gaps. For example, a range starting at 10:05 excludes a
+pause starting at 10:02 and includes a pause starting at 10:08. If a 17th
+gap arrives, the two oldest are combined using the earlier start. A narrow
+range may then omit the second gap. These figures are unsuitable for billing.
 
 [ClientHistory](../lib/Service/client_history.dart) uses 672 quarter-hour slots
-in the local app cache. The OS can evict it. Writes are batched for up to a
-minute and requested when leaving the foreground. Expired entries are discarded
+in the local app cache. The OS can evict it. The first counter checkpoint is
+scheduled after two seconds. Further writes are batched for up to a minute
+and requested when leaving the foreground. Killing the UI before a write
+can lose unsaved measurements. Without a saved baseline, even a surviving
+provider cannot reconstruct the earlier interval. Expired entries are discarded
 while running and at next launch. No node IDs, addresses, destinations or
 account data are saved in this cache. Usage belongs to this installation across
 sign-ins. Nothing from it is sent to the server.

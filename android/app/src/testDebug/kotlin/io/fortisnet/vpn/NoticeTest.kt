@@ -25,8 +25,8 @@ class NoticeTest {
         assertNotEquals(Notice.text(S.BLOCKED), Notice.text(S.ACCESS_REJECTED))
     }
 
-    @Test fun blockingOutsideIsOnlyClaimedWithLockdown() {
-        assertEquals("Tunnel connected · Other traffic blocked", Notice.text(S.ACTIVE, blocksOutside = true))
+    @Test fun blockingSettingIsOnlyShownWithLockdown() {
+        assertEquals("Tunnel connected · Android blocking enabled", Notice.text(S.ACTIVE, blocksOutside = true))
         assertEquals("Tunnel connected · Open to check protection", Notice.text(S.ACTIVE, blocksOutside = false))
         assertEquals(Notice.text(S.BLOCKED, true), Notice.text(S.BLOCKED, false))
     }

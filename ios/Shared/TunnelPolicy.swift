@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import NetworkExtension
 
 struct TunnelPolicy {
@@ -804,5 +805,28 @@ struct PathReducer {
     pending = nil
     guard !offline, let usable, let established else { return false }
     return usable != established || stale
+  }
+}
+
+/// Message 6 is local IPC only. An empty payload acknowledges that this
+/// session has no address. A missing reply means the read must be retried.
+struct SessionOrigin {
+  private var address: String?
+  private var erased = false
+
+  mutating func respond(_ message: Data, session: UUID, appStart: Bool) -> Data? {
+    guard message.first == 6, message.count <= 96,
+          let text = String(data: message.dropFirst(), encoding: .utf8) else { return nil }
+    let fields = text.split(separator: " ", omittingEmptySubsequences: false)
+    guard fields.count == 2, fields[0] == session.uuidString else { return nil }
+    let value = String(fields[1])
+    if value == "!" {
+      address = nil
+      erased = true
+    } else if appStart && !erased && address == nil &&
+      (IPv4Address(value) != nil || IPv6Address(value) != nil) {
+      address = value
+    }
+    return Data((address ?? "").utf8)
   }
 }

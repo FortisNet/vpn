@@ -351,6 +351,40 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('profile-page')), findsNothing);
   });
+  testWidgets('Android rechecks blocking after wake without reusing a stale answer', (t) async {
+    const channel = MethodChannel('fortiswire/android');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var policy = 'optional';
+    var opens = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return 'managed';
+      if (call.method == 'protectionPolicy') return policy;
+      if (call.method == 'vpnSettings') { opens++; return true; }
+      if (call.method == 'status') return 'active/1/aes128/1/10/20/192.0.2.1/q:0:4';
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(AccountGate(client: _Offers(), withheld: () async => false,
+      child: AndroidLab(checkExit: (_) async => ExitEvidence.matched)));
+    await t.pumpAndSettle();
+    expect(find.text('You are protected'), findsNothing);
+    expect(find.textContaining('Existing connections'), findsOneWidget);
+    await t.ensureVisible(find.text('Android VPN settings').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Android VPN settings').first);
+    await t.pump();
+    expect(opens, 1);
+    for (final next in ['continuous', 'alwaysOn', 'continuous', 'unknown']) {
+      backgroundApp(t);
+      await t.pump();
+      policy = next;
+      foregroundApp(t);
+      await t.pumpAndSettle();
+      expect(find.text('You are protected'), findsNothing);
+      expect(find.text('VPN connected'), findsWidgets);
+      expect(find.textContaining('Existing connections'), next == 'continuous' ? findsNothing : findsOneWidget);
+    }
+  });
   testWidgets('tablet retains both panels', (t) async {
     await home(t, width: 1180);
     expect(find.byType(NetworkGlobe), findsOneWidget);
@@ -381,6 +415,46 @@ void main() {
     );
   });
 
+  testWidgets('Android keeps Connect pending during VPN consent', (t) async {
+    const channel = MethodChannel('fortiswire/android');
+    final messenger = t.binding.defaultBinaryMessenger;
+    final reply = Completer<String>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return 'app';
+      if (call.method == 'connect') return reply.future;
+      return 'down';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: AndroidLab())));
+    await t.pumpAndSettle();
+    TabletVpn dashboard() => t.widget<MobileDashboard>(find.byType(MobileDashboard)).tablet!;
+    dashboard().connect('192.0.2.1');
+    await t.pump();
+    expect(dashboard().busy, isTrue);
+    reply.complete('down');
+    await t.pumpAndSettle();
+    expect(dashboard().busy, isFalse);
+  });
+
+  testWidgets('Android checks protection until native status arrives', (t) async {
+    const channel = MethodChannel('fortiswire/android');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final reply = Completer<String>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'scope') return 'app';
+      if (call.method == 'status') return reply.future;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(AccountGate(client: _Offers(), withheld: () async => false, child: const AndroidLab()));
+    await t.pumpAndSettle();
+    expect(find.text('Checking protection…'), findsWidgets);
+    expect(find.text('VPN disconnected'), findsNothing);
+    reply.complete('down');
+    await t.pumpAndSettle();
+    expect(find.text('VPN disconnected'), findsOneWidget);
+  });
+
   testWidgets('IP popup compares observed addresses without making a request', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(390, 820);
@@ -402,6 +476,11 @@ void main() {
             ]);
           },
           tablet: TabletVpn(active: active, verified: active, busy: false,
+            counterSession: active ? 'existing' : null,
+            sessionOrigin: (id, candidate) async {
+              expect(candidate, isNull);
+              return '192.0.2.7';
+            },
             gateway: active ? '192.0.2.10' : null, connect: (_) {}, disconnect: () {}),
         ),
       ),

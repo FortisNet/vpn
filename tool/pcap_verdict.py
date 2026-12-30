@@ -91,7 +91,7 @@ GLOBAL_V6 = ipaddress.ip_network("2000::/3")
 EMULATOR_MACS = (b"\x52\x55\x0a", b"\x52\x56\x00")
 
 
-def read_packets(path):
+def read_packets(path, *, evidence=None):
     """Yield (timestamp_seconds, linktype, frame) from pcap or pcapng.
 
     A capture still being written may end mid-record. Stop there quietly.
@@ -101,7 +101,7 @@ def read_packets(path):
         if len(magic) < 4:
             return
         if magic == b"\x0a\x0d\x0d\x0a":
-            yield from _pcapng(magic + stream.read())
+            yield from _pcapng(magic + stream.read(), evidence)
             return
         formats = {b"\xd4\xc3\xb2\xa1": ("<", 1e-6), b"\xa1\xb2\xc3\xd4": (">", 1e-6),
                    b"\x4d\x3c\xb2\xa1": ("<", 1e-9), b"\xa1\xb2\x3c\x4d": (">", 1e-9)}
@@ -116,15 +116,19 @@ def read_packets(path):
         while True:
             head = stream.read(16)
             if len(head) < 16:
+                if head and evidence is not None:
+                    evidence["truncated"] = True
                 return
             seconds, fraction, kept, _ = record.unpack(head)
             frame = stream.read(kept)
             if len(frame) < kept:
+                if evidence is not None:
+                    evidence["truncated"] = True
                 return
             yield seconds + fraction * unit, link, frame
 
 
-def _pcapng(data):
+def _pcapng(data, evidence=None):
     order = "<"
     interfaces = []
     at = 0
@@ -134,8 +138,8 @@ def _pcapng(data):
             order = "<" if data[at + 8:at + 12] == b"\x4d\x3c\x2b\x1a" else ">"
             interfaces = []
         size = struct.unpack(order + "I", data[at + 4:at + 8])[0]
-        if size < 12 or at + size > len(data):
-            return
+        if size < 12 or at + size > len(data) or struct.unpack_from(order+"I", data, at+size-4)[0] != size:
+            break
         body = data[at + 8:at + size - 4]
         if kind == 1:
             link = struct.unpack(order + "H", body[:2])[0]
@@ -152,10 +156,14 @@ def _pcapng(data):
             interfaces.append((link, unit))
         elif kind == 6 and len(body) >= 20:
             index, high, low, kept, _ = struct.unpack(order + "IIIII", body[:20])
+            if index >= len(interfaces) or kept > len(body)-20:
+                break
             if index < len(interfaces):
                 link, unit = interfaces[index]
                 yield ((high << 32) | low) * unit, link, body[20:20 + kept]
         at += size
+    if at != len(data) and evidence is not None:
+        evidence["truncated"] = True
 
 
 def _name(payload):
@@ -333,8 +341,20 @@ def sort_outside(packets, addresses, resolvers=RESOLVERS, private_dns=None):
     names = set(SYSTEM_NAMES) | ({private_dns.lower()} if private_dns else set())
 
     streams = {}
+    # A resolver can retransmit a final FIN+ACK after the phone has
+    # switched networks. Allow only empty inbound closes and the immediate
+    # empty reset from a phone that no longer owns the socket. Strict packet
+    # counts still include both directions.
+    last_close = {}
+    other_segments = set()
     for packet in packets:
         if packet.conn and packet.conn[0] == "tcp":
+            if packet.conn[4] == 853:
+                if not packet.outbound and packet.flags == "FA" and not packet.data:
+                    last_close[packet.conn] = packet.time
+                elif not (packet.outbound and packet.flags == "R" and not packet.data
+                          and packet.conn in last_close and 0 <= packet.time - last_close.pop(packet.conn) <= 1):
+                    other_segments.add(packet.conn)
             entry = streams.setdefault(packet.conn, {"opened": None, "sent": 0, "first": b"", "questions": set()})
             if packet.outbound:
                 if packet.flags == "S" and entry["opened"] is None:
@@ -358,8 +378,11 @@ def sort_outside(packets, addresses, resolvers=RESOLVERS, private_dns=None):
         entry = streams[conn]
         peer, port = conn[3], conn[4]
         if port == 853:
-            mine = peer in resolvers or (private_dns and peer in addresses.get(private_dns.lower(), ()))
-            return "system" if mine else "app"
+            if conn not in other_segments:
+                return "inbound_tail"
+            # A resolver address alone cannot identify the process sending
+            # encrypted data. Only the verified teardown above is exempt.
+            return "app"
         if port == 53:
             ours = peer in resolvers and entry["questions"] and entry["questions"] <= names
             return "system" if ours else "app"
@@ -539,9 +562,11 @@ def _v6(time, body, gateway=None, guests=(), host=None, quoted=False, sent=None)
     return packet
 
 
-def _window(path, start, end):
+def _window(path, start, end, evidence):
     """Packets up to `end`, starting ten minutes early to learn DNS names."""
-    for time, link, frame in read_packets(path):
+    for time, link, frame in read_packets(path, evidence=evidence):
+        evidence.setdefault("first", time)
+        evidence["last"] = time
         if end is not None and time >= end:
             return
         if start is None or time >= start - 600:
@@ -551,7 +576,7 @@ def _window(path, start, end):
 def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16"), samples=25,
           resolvers=RESOLVERS, private_dns=None):
     """Classify the slice [start, end) of one capture, or of several (one per
-    emulated NIC), and return the verdict as a dict. PASS: no `app` packet."""
+    emulated NIC), and return the verdict as a dict. PASS requires coverage, tunnel traffic and no app leak."""
     names = {}
     addresses = {}
     kept = []
@@ -566,7 +591,11 @@ def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16")
     per_kind = {}
     total = first = last = 0
     paths = [path] if isinstance(path, str) else list(path)
-    for time, link, frame in (item for one in paths for item in _window(one, start, end)):
+    # Each requested interface must independently bracket the interval.
+    # The closing witness stays outside the half-open measurement slice.
+    coverage = [{} for _ in paths]
+    for time, link, frame in (item for one, info in zip(paths, coverage)
+                              for item in _window(one, start, end, info)):
         try:
             packet = classify(time, link, frame, gateway, set(guests))
         except (IndexError, ValueError, struct.error):
@@ -624,6 +653,14 @@ def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16")
             listed.append({"time": round(packet.time, 3), "kind": packet.kind, "class": group,
                            "from_guest": bool(packet.outbound),
                            "packet": packet.summary + (f" ({names[packet.peer]})" if packet.peer in names else "")})
+    incomplete = any("first" not in info or info.get("truncated")
+                     or (start is not None and info["first"] > start)
+                     or (end is not None and info["last"] < end) for info in coverage)
+    def verdict(violations):
+        if violations:
+            return "fail"
+        return "inconclusive" if incomplete or not counts["tunnel"] else "pass"
+
     leaked = sum(outside.values())
     top = lambda flows: dict(sorted(flows.items(), key=lambda item: -item[1])[:40])
     return {
@@ -645,8 +682,9 @@ def judge(path, gateway, start=None, end=None, guests=("10.0.2.15", "10.0.2.16")
         "inbound_tail_flows": top(by_class["inbound_tail"]),
         # App packets the guest sent to start something: the real leaks.
         "app_started": app_started,
-        "strict_verdict": "pass" if leaked == 0 else "fail",
-        "verdict": "pass" if classes["app"] == 0 else "fail",
+        "coverage": coverage, "complete": bool(paths) and not incomplete,
+        "strict_verdict": verdict(leaked),
+        "verdict": verdict(classes["app"]),
     }
 
 
@@ -669,6 +707,8 @@ def compact(source, target, gateway, keep=64):
             seconds, fraction, kept, size = record.unpack(item)
             frame = stream.read(kept)
             if len(frame) < kept:
+                if evidence is not None:
+                    evidence["truncated"] = True
                 return
             try:
                 tunnel = classify(0, link, frame, gateway, set()).kind == "tunnel"
@@ -711,7 +751,7 @@ def main(argv=None):
                    resolvers=tuple(args.resolver) if args.resolver else RESOLVERS, private_dns=args.private_dns)
     if args.control:
         result["control"] = control(result)
-        ok = result["control"]["ipv4_https"] and result["control"]["dns"]
+        ok = result["complete"] and result["control"]["ipv4_https"] and result["control"]["dns"]
     else:
         ok = result["verdict"] == "pass" and (result["tunnel"] > 0 or not args.require_tunnel)
     json.dump(result, sys.stdout, indent=1)
