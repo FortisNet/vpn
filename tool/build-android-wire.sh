@@ -2,6 +2,7 @@
 # Build the shared ARM64 transport. Platform enrollment is selected by the Android source set.
 set -eu
 cd "$(dirname "$0")/.."
+python3 -B tool/check-transport.py
 sh tool/build-hybrid.sh android
 root=$PWD
 protocol=$(cd ../fortiswire && pwd)

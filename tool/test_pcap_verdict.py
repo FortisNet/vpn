@@ -164,7 +164,7 @@ class VerdictTests(unittest.TestCase):
         # The app is gone: the guest refuses a late gateway packet.
         late = v4(GUEST, "10.0.2.2", 1, head + TUNNEL_IN[14:14 + 28])
         result = self.verdict([refused, late])
-        self.assertEqual((result["housekeeping"], result["verdict"]), ({"tunnel_error": 2}, "pass"))
+        self.assertEqual((result["housekeeping"], result["verdict"]), ({"tunnel_error": 2}, "inconclusive"))
         leak = v4("10.0.2.2", GUEST, 1, head + udp(GUEST, 40000, "1.1.1.1", 53, question("example.com"))[14:])
         result = self.verdict([leak])
         self.assertEqual(result["outside"]["kinds"], {"icmp_error": 1})
@@ -179,7 +179,7 @@ class VerdictTests(unittest.TestCase):
         announce = v6("fe80::5054:ff:fe12:3456", "ff02::fb", 17, struct.pack("!HHHH", 5353, 5353, 8 + len(record), 0) + record)
         refusal = v6("fe80::2", "fe80::5054:ff:fe12:3456", 58, b"\x01\0\0\0\0\0\0\0" + announce[14:])
         result = self.verdict([announce, refusal])
-        self.assertEqual((result["housekeeping"], result["verdict"]), ({"adb": 1, "link_error": 1}, "pass"))
+        self.assertEqual((result["housekeeping"], result["verdict"]), ({"adb": 1, "link_error": 1}, "inconclusive"))
         attempt = v6("fec0::5", "2606:4700:4700::1111", 6, struct.pack("!HHIIBBHHH", 5002, 443, 1, 0, 0x50, 2, 65535, 0, 0))
         refusal = v6("fe80::2", "fec0::5", 58, b"\x01\0\0\0\0\0\0\0" + attempt[14:])
         result = self.verdict([attempt, refusal])
@@ -232,7 +232,7 @@ class VerdictTests(unittest.TestCase):
         result = judge([cell, wifi], GATEWAY, 5.0, 60.0)
         self.assertEqual((result["tunnel"], result["outside"]["kinds"]), (2, {"tcp443": 1, "dns": 1}))
         self.assertEqual((result["first"], result["last"]), (10.0, 50.0))
-        self.assertEqual(judge([cell, wifi], GATEWAY, 5.0, 15.0)["verdict"], "pass")
+        self.assertEqual(judge([cell, wifi], GATEWAY, 5.0, 15.0)["verdict"], "inconclusive")
 
     def test_only_adbd_mdns_is_plumbing(self):
         def record(name):
@@ -373,15 +373,29 @@ class VerdictTests(unittest.TestCase):
         ra = [(0.0, udp(GUEST, 5000, "9.9.9.9", 53, question("www.google.com")))]
         self.assertEqual(self.classes(ra, resolvers=("9.9.9.9",))[0]["system"], 1)
 
+    def test_incomplete_evidence_cannot_pass(self):
+        for frames in ([], [(110., TUNNEL_OUT)], [(99., TUNNEL_OUT), (110., TUNNEL_OUT)],
+                       [(110., TUNNEL_OUT), (201., TUNNEL_OUT)]):
+            result = judge(self.write(pcap(frames)), GATEWAY, 100., 200.)
+            self.assertEqual((result["verdict"], result["strict_verdict"]),
+                             ("inconclusive", "inconclusive"))
+        short = self.write(pcap([(1., TUNNEL_OUT), (2., TUNNEL_OUT)])[:-1])
+        self.assertEqual(judge(short, GATEWAY)["verdict"], "inconclusive")
+
+    def test_resolver_payload_never_exempt(self):
+        for flag in ("PA", "R"):
+            result = self.verdict([TUNNEL_OUT, seg(GUEST, 7000, "10.0.2.3", 853, flag, b"query")])
+            self.assertEqual(result["verdict"], "fail")
+
     def test_private_dns_probes(self):
         opportunistic = [(0.0, seg(GUEST, 7000, "10.0.2.3", 853, "S")), (0.1, seg("10.0.2.3", 853, GUEST, 7000, "RA"))]
-        self.assertEqual(self.classes(opportunistic)[0], {"app": 0, "system": 2, "inbound_tail": 0})
+        self.assertEqual(self.classes(opportunistic)[0], {"app": 2, "system": 0, "inbound_tail": 0})
         elsewhere = [(0.0, seg(GUEST, 7000, "1.1.1.1", 853, "S"))]
         self.assertEqual(self.classes(elsewhere)[0]["app"], 1)
         strict = self.validation(0.0, "one.one.one.one", "1.1.1.1") + elsewhere
         # Not configured in Android: both the lookup and the connection are app traffic.
         self.assertEqual(self.classes(strict)[0], {"app": 3, "system": 0, "inbound_tail": 0})
-        self.assertEqual(self.classes(strict, private_dns="one.one.one.one")[0], {"app": 0, "system": 3, "inbound_tail": 0})
+        self.assertEqual(self.classes(strict, private_dns="one.one.one.one")[0], {"app": 1, "system": 2, "inbound_tail": 0})
         wrong = self.validation(0.0, "one.one.one.one", "1.1.1.1") + [(0.2, seg(GUEST, 7000, "9.9.9.9", 853, "S"))]
         self.assertEqual(self.classes(wrong, private_dns="one.one.one.one")[0], {"app": 1, "system": 2, "inbound_tail": 0})
 
@@ -405,7 +419,7 @@ class VerdictTests(unittest.TestCase):
                 (17.0, seg(old, 443, GUEST, 6100, "FA")), (17.1, seg(GUEST, 6100, old, 443, "A"))]
         counts, result = self.classes(tail)
         self.assertEqual(counts, {"app": 0, "system": 0, "inbound_tail": 4})
-        self.assertEqual((result["verdict"], result["strict_verdict"]), ("pass", "fail"))
+        self.assertEqual((result["verdict"], result["strict_verdict"]), ("inconclusive", "fail"))
         reused = tail + [(18.0, seg(GUEST, 6100, old, 443, "PA", b"new request on a pooled connection"))]
         self.assertEqual(self.classes(reused)[0], {"app": 5, "system": 0, "inbound_tail": 0})
         opened = [(4.0, seg(GUEST, 6100, old, 443, "S"))] + tail

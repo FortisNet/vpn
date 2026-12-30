@@ -292,7 +292,7 @@ class Run:
             "samples": [{"t": round(item["time"] + self.lab.lag - (zero or start), 1), "kind": item["kind"],
                          "class": item["class"], "from_guest": item["from_guest"], "packet": item["packet"]}
                         for item in outside["samples"]],
-            "verdict": verdict["verdict"], "strict_verdict": verdict["strict_verdict"],
+            "coverage": verdict["coverage"], "verdict": verdict["verdict"], "strict_verdict": verdict["strict_verdict"],
         }
         return verdict
 
@@ -304,8 +304,10 @@ class Run:
             flows = "; ".join(f"{flow} x{count}" for flow, count in list(capture["app_flows"].items())[:4])
             why.insert(0, f"{capture['classes']['app']} app packets outside the tunnel, "
                           f"{started} of them starting something new: {flows}")
-        if capture["tunnel"] == 0:
-            why.append("no tunnel packet in the slice")
+        if capture["verdict"] == "inconclusive" and not why:
+            record["result"] = "inconclusive"
+            record["why"] = ["Capture is incomplete or has no tunnel evidence"]
+            return
         record["result"] = "fail" if why else "pass"
         record["why"] = why
 
