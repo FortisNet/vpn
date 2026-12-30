@@ -203,6 +203,7 @@ final class TunnelManager {
     #if os(iOS)
     // This optional UI read must never claim the command lock or delay Disconnect.
     if call.method == "sessionOrigin" {
+      let unavailable = FlutterError(code: "origin_unavailable", message: nil, details: nil)
       NETunnelProviderManager.loadAllFromPreferences { managers, error in
         let own = managers?.filter {
           ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.providerID
@@ -210,14 +211,18 @@ final class TunnelManager {
         guard error == nil, own.count == 1, let session = own.first?.connection as? NETunnelProviderSession,
               session.status == .connected,
               let args = call.arguments as? [String: Any], let id = args["id"] as? String,
-              UUID(uuidString: id) != nil else { result(""); return }
+              UUID(uuidString: id) != nil else { result(unavailable); return }
         let address = args["address"] as? String ?? ""
         var answered = false
         let complete: (Data?) -> Void = { data in
           DispatchQueue.main.async {
             guard !answered else { return }
             answered = true
-            result(data.flatMap { String(data: $0, encoding: .utf8) } ?? "")
+            guard let data, let value = String(data: data, encoding: .utf8) else {
+              result(unavailable)
+              return
+            }
+            result(value)
           }
         }
         do { try session.sendProviderMessage(Data([6]) + Data((id + " " + address).utf8), responseHandler: complete) }

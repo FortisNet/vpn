@@ -6,7 +6,8 @@ import 'account.dart';
 import 'dashboard_notice.dart';
 
 import 'dart:async';
-import 'dart:io' show InternetAddress;
+
+import 'Service/session_origin.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -483,67 +484,59 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   Future<void>? inFlight;
   bool loading = false, fresh = false;
   String? note, clientIp;
-  // Session-only comparison. Never start an extra request outside the tunnel.
-  String? originIp;
-  String? _session, _pendingOrigin;
-  bool _hidden = false;
+  late final _origin = SessionOrigin(() {
+    if (mounted) setState(() {});
+  });
+  String? get originIp => _origin.address;
+  bool _hidden = true, _privacyReady = false;
 
   void _connect(String ip) {
-    // Only an explicit start can seed a new tunnel. In particular a cold
-    // launch might read the exit address before native status arrives.
-    _pendingOrigin = _hidden || vpn?.statusKnown != true
-        ? null
-        : (originIp ?? clientIp);
-    vpn!.connect(ip);
+    final current = vpn!;
+    _origin.prepare(
+      !_hidden && current.statusKnown && !current.active ? clientIp : null,
+    );
+    current.connect(ip);
+    // A rejected tap can return without a status transition. Only an
+    // accepted start enters the preparing or active state in the next frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && vpn?.busy != true && vpn?.active != true) {
+        _origin.cancelAttempt();
+      }
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _hidden = AccountGate.hideIp(context);
-    if (_hidden) _session = originIp = _pendingOrigin = null;
+    _privacyReady = AccountGate.privacyLoaded(context);
     _syncOrigin();
   }
 
   void _syncOrigin() {
     final current = vpn;
-    if (current == null || !current.statusKnown || !foreground) return;
-    if (!current.active) {
-      if (!current.busy && _session != null) {
-        _session = originIp = _pendingOrigin = null;
+    if (!_privacyReady || current == null) {
+      _origin.reset();
+      return;
+    }
+    if (_hidden) _origin.cancelAttempt();
+    if (!current.statusKnown || !foreground) {
+      if (_hidden) {
+        _origin.reset();
+      } else {
+        _origin.suspend();
       }
       return;
     }
+    if (!current.active) {
+      if (!current.busy) _origin.reset();
+      return;
+    }
     final id = current.counterSession;
-    if (id == null || _session == id || _hidden) return;
-    _session = id;
-    final candidate = _pendingOrigin;
-    originIp = candidate;
-    _pendingOrigin = null;
-    final exchange = current.sessionOrigin;
-    if (exchange != null) unawaited(_readOrigin(exchange, id, candidate));
-  }
-
-  Future<void> _readOrigin(
-    Future<String?> Function(String, String?) exchange,
-    String id,
-    String? candidate,
-  ) async {
-    try {
-      final value = await exchange(
-        id,
-        candidate,
-      ).timeout(const Duration(seconds: 3));
-      if (!mounted ||
-          _hidden ||
-          _session != id ||
-          value == null ||
-          InternetAddress.tryParse(value) == null) {
-        return;
-      }
-      setState(() => originIp = value);
-    } catch (_) {
-      // An unavailable provider cannot authorize an out-of-tunnel lookup.
+    if (id != null) {
+      _origin.observe(id, current.sessionOrigin, hidden: _hidden);
+    } else {
+      _origin.suspend();
     }
   }
 
@@ -568,14 +561,6 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   void didUpdateWidget(ServerAtlas oldWidget) {
     super.didUpdateWidget(oldWidget);
     final old = oldWidget.tablet ?? oldWidget.phone;
-    if (foreground &&
-        vpn?.active == false &&
-        vpn?.statusKnown == true &&
-        vpn?.busy == false &&
-        (old?.active == true || old?.busy == true)) {
-      _pendingOrigin = null;
-      if (old?.active == true) _session = originIp = null;
-    }
     _syncOrigin();
     if (old?.gateway == vpn?.gateway &&
         old?.active == vpn?.active &&
@@ -604,6 +589,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       _syncOrigin();
       unawaited(refresh(automatic: true));
     } else {
+      _origin.suspend();
       epoch++;
       offlineRetry?.cancel();
       expiry?.cancel();
@@ -619,6 +605,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _origin.reset();
     search.dispose();
     statsRefresh.cancel();
     warmup.cancel();
@@ -701,7 +688,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
       if (vpn?.statusKnown == true &&
           vpn?.active == false &&
           vpn?.busy == false) {
-        originIp = AccountGate.hideIp(context) ? null : clientIp;
+        _origin.cancelAttempt();
       }
       warmup.observe(result, () {
         if (mounted && foreground && request == epoch) {

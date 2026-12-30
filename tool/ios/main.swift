@@ -30,9 +30,15 @@ func test() throws {
   }
   rejected { _ = try Identity.leaseTicket(Data(#"{"admission":null}"#.utf8)) }
   let log = ExchangeLog()
-  for code in 200...240 { log.record(1, code, DispatchTime.now().uptimeNanoseconds, true) }
+  let request = DeviceExchange.apiRequest(URL(string: "https://example.invalid/test")!)
+  for code in 200...240 {
+    log.record(1, code, DispatchTime.now().uptimeNanoseconds, true,
+               startedAt: Date(timeIntervalSince1970: 100), request: request,
+               responseJSON: true, reply: Data("{}".utf8))
+  }
   let recorded = log.drain()
   precondition(recorded.count == 32 && recorded.first?[1] == 209 && recorded.last?[1] == 240)
+  precondition(recorded.allSatisfy { $0.count == 9 && $0[4] == 14 && $0[7] == 100000 && $0[8] == 2 })
   precondition(log.drain().isEmpty)
   let failure = TunnelStartFailure.leaseFailed as NSError
   precondition(failure.domain == TunnelStartFailure.errorDomain && failure.code == 1)

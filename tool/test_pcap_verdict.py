@@ -385,6 +385,20 @@ class VerdictTests(unittest.TestCase):
         wrong = self.validation(0.0, "one.one.one.one", "1.1.1.1") + [(0.2, seg(GUEST, 7000, "9.9.9.9", 853, "S"))]
         self.assertEqual(self.classes(wrong, private_dns="one.one.one.one")[0], {"app": 1, "system": 2, "inbound_tail": 0})
 
+    def test_resolver_close_retransmissions_only(self):
+        peer = "1.1.1.1"
+        tail = [(t, seg(peer, 853, GUEST, 6100, "FA")) for t in (1., 2., 4.)]
+        counts, result = self.classes(tail)
+        self.assertEqual(counts, {"app": 0, "system": 0, "inbound_tail": 3})
+        self.assertEqual(result["strict_verdict"], "fail")
+        reset = seg(GUEST, 6100, peer, 853, "R")
+        self.assertEqual(self.classes(tail + [(4.01, reset)])[0]["inbound_tail"], 4)
+        self.assertEqual(self.classes(tail + [(6., reset)])[0]["app"], 4)
+        for extra in (reset, seg(GUEST, 6100, peer, 853, "S"),
+                      seg(GUEST, 6100, peer, 853, "PA", b"query"),
+                      seg(peer, 853, GUEST, 6100, "FA", b"reply")):
+            self.assertEqual(self.classes([(0., extra)] + tail)[0]["app"], 4)
+
     def test_inbound_tail_needs_no_open_and_no_guest_payload(self):
         old = "142.250.0.5"
         tail = [(5.0, seg(old, 443, GUEST, 6100, "FPA", b"late")), (5.1, seg(GUEST, 6100, old, 443, "R")),

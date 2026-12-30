@@ -515,6 +515,9 @@ class AccountGate extends StatefulWidget {
           ?.activationVersion ??
       0;
 
+  static bool privacyLoaded(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Privacy>()?.privacyReady ?? true;
+
   static bool hideIp(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_Privacy>()?.hidden ?? false;
 
@@ -566,8 +569,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     updateTimer = Timer(const Duration(minutes: 15), _checkUpdates);
   }
 
-  final protection = ValueNotifier(_Protection.disconnected);
-  var nextProtection = _Protection.disconnected;
+  static final _initialProtection = Platform.isAndroid || Platform.isIOS
+      ? _Protection.unverified
+      : _Protection.disconnected;
+  final protection = ValueNotifier(_initialProtection);
+  var nextProtection = _initialProtection;
   late final api = widget.client ?? AccountClient();
   static const storage = FlutterSecureStorage(
     iOptions: IOSOptions(
@@ -769,7 +775,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   final navigator = GlobalKey<NavigatorState>();
   MaterialPageRoute<void>? _profileRoute;
   bool get _profileOpen => _profileRoute?.isActive == true;
-  bool prompting = false, hidden = false;
+  bool prompting = false, hidden = true, privacyReady = false;
   bool preparing = false, needsRecovery = false, requestMissingProfile = false;
   void preparationState(bool working) {
     setState(() => preparing = working);
@@ -1634,6 +1640,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         await storage.delete(key: pendingKey);
       }
       hidden = await storage.read(key: privacyKey) == 'true';
+      privacyReady = true;
       if (api.session == null && widget.client == null && !welcomeDismissed) {
         welcomeDismissed = await storage.read(key: welcomeKey) != null;
       }
@@ -3053,6 +3060,7 @@ class _Privacy extends InheritedWidget {
     required this.primary,
     required this.activationVersion,
     required this.hidden,
+    required this.privacyReady,
     required this.personal,
     required this.waiting,
     required this.manualRemoval,
@@ -3067,7 +3075,7 @@ class _Privacy extends InheritedWidget {
   final bool? personal;
   final Widget? mobileTimer;
   final bool manualRemoval, waiting;
-  final bool hidden;
+  final bool hidden, privacyReady;
   @override
   bool updateShouldNotify(_Privacy oldWidget) =>
       preparation != oldWidget.preparation ||
@@ -3076,6 +3084,7 @@ class _Privacy extends InheritedWidget {
       notice != oldWidget.notice ||
       activationVersion != oldWidget.activationVersion ||
       hidden != oldWidget.hidden ||
+      privacyReady != oldWidget.privacyReady ||
       personal != oldWidget.personal ||
       mobileTimer != oldWidget.mobileTimer ||
       waiting != oldWidget.waiting ||

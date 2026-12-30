@@ -462,7 +462,8 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
           !switching &&
           verified != null &&
           proofAge.elapsed >= proofLifetime;
-      if (lastSnapshot == identity &&
+      if (!preparing &&
+          lastSnapshot == identity &&
           gatewayIP == peer &&
           error == null &&
           !expired) {
@@ -582,7 +583,7 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
     AccountGate.reportProtection(
       context,
       exitVerified,
-      disconnected: view.disconnected,
+      disconnected: foreground && statusKnown && view.disconnected,
     );
     final running = view.running;
     final message = view.statusLine(
@@ -626,7 +627,9 @@ class _AndroidLabState extends State<AndroidLab> with WidgetsBindingObserver {
         disconnect: () => refresh('disconnect'),
         active: running,
         verified: exitVerified,
-        busy: updating,
+        // Permission may be pending while native status still says down.
+        // Keep the pre-connect address until the result is known.
+        busy: updating || preparing,
         message:
             error ??
             (unconfigured &&

@@ -279,6 +279,8 @@ class Run:
             about = flow[len("icmp_error for "):] if flow.startswith("icmp_error for ") else flow
             by_origin[origin(about)] += count
         record[key] = {
+            # Keep exact capture-clock boundaries for reproducible offline review.
+            "capture_start": verdict["start"], "capture_end": verdict["end"],
             "seconds": round(end - start, 1), "packets": verdict["packets"], "tunnel": verdict["tunnel"],
             "housekeeping": verdict["housekeeping"],
             # The verdict is on `app`. `outside` is the strict total of all three.

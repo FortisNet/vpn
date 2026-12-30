@@ -17,10 +17,26 @@ class UsageBucket {
 
   final int slot;
   int down = 0, up = 0, milliseconds = 0;
-  // A pause has an exact byte delta but no trustworthy per-minute rates.
-  // Keep it outside the chart bars, with the earliest possible start.
-  int? gapStart;
-  int gapDown = 0, gapUp = 0;
+  // A pause has a byte delta, but no trustworthy per-minute rate. Keep
+  // separate start times so a range can include only the second pause.
+  static const maxGaps = 16;
+  final gaps = <({int start, int down, int up})>[];
+
+  void recover(int start, int down, int up) {
+    if (gaps.length == maxGaps) {
+      // On unusually frequent wakeups merge only the oldest pair. The
+      // earlier start prevents overstating totals for a partial interval.
+      final first = gaps.removeAt(0);
+      final second = gaps.first;
+      gaps[0] = (
+        start: first.start < second.start ? first.start : second.start,
+        down: first.down + second.down,
+        up: first.up + second.up,
+      );
+    }
+    gaps.add((start: start, down: down, up: up));
+  }
+
   int cpuTicks = 0, cpuMs = 0, peakMemory = 0;
   int lossSum = 0, lossCount = 0, jitterSum = 0, jitterCount = 0;
 
@@ -53,16 +69,18 @@ class UsageBucket {
     lossCount,
     jitterSum,
     jitterCount,
-    if (gapStart != null) ...[gapStart!, gapDown, gapUp],
+    for (final gap in gaps) ...[gap.start, gap.down, gap.up],
   ];
 
   factory UsageBucket.decode(Object? data) {
     if (data is! List ||
-        (data.length != 11 && data.length != 14) ||
+        data.length < 11 ||
+        data.length > 11 + 3 * maxGaps ||
+        (data.length - 11) % 3 != 0 ||
         data.any((v) => v is! int || v < 0)) {
       throw const FormatException();
     }
-    return UsageBucket(data[0])
+    final bucket = UsageBucket(data[0])
       ..down = data[1]
       ..up = data[2]
       ..milliseconds = data[3]
@@ -72,10 +90,11 @@ class UsageBucket {
       ..lossSum = data[7]
       ..lossCount = data[8]
       ..jitterSum = data[9]
-      ..jitterCount = data[10]
-      ..gapStart = data.length == 14 ? data[11] : null
-      ..gapDown = data.length == 14 ? data[12] : 0
-      ..gapUp = data.length == 14 ? data[13] : 0;
+      ..jitterCount = data[10];
+    for (var i = 11; i < data.length; i += 3) {
+      bucket.recover(data[i], data[i + 1], data[i + 2]);
+    }
+    return bucket;
   }
 }
 
@@ -142,11 +161,14 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
     var down = 0, up = 0;
     final now = slot;
     for (final b in _ring.whereType<UsageBucket>()) {
-      if (!_valid(b.slot, now) || b.gapStart == null || b.gapStart! < startMs) {
-        continue;
+      if (!_valid(b.slot, now)) continue;
+      for (final gap in b.gaps) {
+        if (gap.start < startMs || !_valid(gap.start ~/ interval, now)) {
+          continue;
+        }
+        down += gap.down;
+        up += gap.up;
       }
-      down += b.gapDown;
-      up += b.gapUp;
     }
     return (down: down, up: up);
   }
@@ -165,6 +187,11 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
     final at = clock().millisecondsSinceEpoch;
     final last = _checkpoint;
     _checkpoint = (hash: hash, at: at, tick: tick, down: down, up: up);
+    // Establish a durable baseline quickly, then batch steady-state writes.
+    if (last?.hash != hash) {
+      _flushTimer?.cancel();
+      _flushTimer = Timer(const Duration(seconds: 2), flush);
+    }
     _markDirty();
     if (last == null) _scheduleExpiry();
     if (measured ||
@@ -179,13 +206,7 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final bucket = _bucket(at ~/ interval);
-    if (bucket.gapStart == null ||
-        bucket.gapStart! < (slot + 1 - capacity) * interval) {
-      bucket.gapStart = last.at;
-      bucket.gapDown = bucket.gapUp = 0;
-    }
-    bucket.gapDown += down - last.down;
-    bucket.gapUp += up - last.up;
+    bucket.recover(last.at, down - last.down, up - last.up);
     notifyListeners();
   }
 
@@ -234,7 +255,7 @@ class ClientHistory extends ChangeNotifier with WidgetsBindingObserver {
         final partial = File('${cache.path}.tmp');
         if (await partial.exists()) await partial.delete();
         if (await cache.exists()) {
-          if (await cache.length() > 262144) throw const FormatException();
+          if (await cache.length() > 1048576) throw const FormatException();
           final saved = jsonDecode(await cache.readAsString());
           // Older installations stored only the quarter-hour list.
           final data = saved is Map ? saved['buckets'] : saved;

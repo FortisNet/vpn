@@ -583,6 +583,7 @@ extension _View on _AccountGateState {
                       ? devicePeriod
                       : null,
                   hidden: hidden,
+                  privacyReady: privacyReady,
                   child: widget.child,
                 ),
               ),

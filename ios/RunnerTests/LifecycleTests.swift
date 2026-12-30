@@ -1591,3 +1591,23 @@ extension LifecycleTests {
     #expect(reached == [.stopped, .starting, .protected, .recovering, .blocked])
   }
 }
+
+#if os(iOS)
+struct SessionOriginTests {
+  @Test func sessionIsolationAndPrivacy() {
+    let id = UUID()
+    func message(_ text: String) -> Data { Data([6]) + Data((id.uuidString + " " + text).utf8) }
+    for ip in ["192.0.2.5", "2001:db8::1"] {
+      var value = SessionOrigin()
+      #expect(value.respond(message(ip), session: UUID(), appStart: true) == nil)
+      #expect(value.respond(message(ip), session: id, appStart: false) == Data())
+      #expect(value.respond(message("example.org"), session: id, appStart: true) == Data())
+      #expect(value.respond(message(ip), session: id, appStart: true) == Data(ip.utf8))
+      #expect(value.respond(message("192.0.2.7"), session: id, appStart: true) == Data(ip.utf8))
+      #expect(value.respond(message(""), session: id, appStart: true) == Data(ip.utf8))
+      #expect(value.respond(message("!"), session: id, appStart: true) == Data())
+      #expect(value.respond(message(ip), session: id, appStart: true) == Data())
+    }
+  }
+}
+#endif

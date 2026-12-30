@@ -333,8 +333,20 @@ def sort_outside(packets, addresses, resolvers=RESOLVERS, private_dns=None):
     names = set(SYSTEM_NAMES) | ({private_dns.lower()} if private_dns else set())
 
     streams = {}
+    # A resolver can retransmit a final FIN+ACK after the phone has
+    # switched networks. Allow only empty inbound closes and the immediate
+    # empty reset from a phone that no longer owns the socket. Strict packet
+    # counts still include both directions.
+    last_close = {}
+    other_segments = set()
     for packet in packets:
         if packet.conn and packet.conn[0] == "tcp":
+            if packet.conn[4] == 853:
+                if not packet.outbound and packet.flags == "FA" and not packet.data:
+                    last_close[packet.conn] = packet.time
+                elif not (packet.outbound and packet.flags == "R" and not packet.data
+                          and packet.conn in last_close and 0 <= packet.time - last_close.pop(packet.conn) <= 1):
+                    other_segments.add(packet.conn)
             entry = streams.setdefault(packet.conn, {"opened": None, "sent": 0, "first": b"", "questions": set()})
             if packet.outbound:
                 if packet.flags == "S" and entry["opened"] is None:
@@ -358,6 +370,8 @@ def sort_outside(packets, addresses, resolvers=RESOLVERS, private_dns=None):
         entry = streams[conn]
         peer, port = conn[3], conn[4]
         if port == 853:
+            if conn not in other_segments:
+                return "inbound_tail"
             mine = peer in resolvers or (private_dns and peer in addresses.get(private_dns.lower(), ()))
             return "system" if mine else "app"
         if port == 53:

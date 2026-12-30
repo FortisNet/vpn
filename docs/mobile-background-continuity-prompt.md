@@ -66,3 +66,26 @@ and findings ordered by severity with file and line, reproduction steps,
 smallest safe fix and regression test. List commands, counts, skipped tests,
 device and OS versions. Separate reproduced failures from code inspection,
 expected privacy limits and anything untested.
+
+## Stage 3.20 regression checks
+
+- Drop both the first write and the first read in separate runs. Distinguish
+  an empty acknowledgement from a timeout. Hang a request past three seconds,
+  then deliver it after a new session has started. Check the one, two and
+  four second backoff and its foreground reset. There must be no retry loop.
+- Hold Android's permission dialog open, decline, change networks and start
+  from system settings. Repeat with an IPv6-only address and an accepted
+  in-app start. Check Android API 28 and iOS provider message 6. The initial
+  protection label must remain unverified until status arrives.
+- Delay the privacy setting read. Open the IP dialog during a tunnel drop,
+  hide the address during a delayed reply, then unhide it. Check that the
+  provider never restores a successfully erased address for that session.
+- Stop the UI before and after its first automatic checkpoint. Exercise two
+  gaps in one quarter hour and a query starting between them. Repeat with
+  17 gaps, check bounded storage and verify the conservative merge.
+- Run the Android lifecycle lab with a fresh gateway. Preserve strict
+  counts alongside the application verdict. For DNS over TLS inspect any
+  close retransmissions and resets. Verify that outgoing payload, new TCP
+  connections, and unmatched resets still fail. Use capture_start and
+  capture_end from the results for exact offline replay with the lab
+  resolver list. Never upload raw packet captures.
