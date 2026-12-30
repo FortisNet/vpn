@@ -38,14 +38,14 @@ def openssl(*args, data=None):
 APPROVER = 'ye3AX3tPQ8LL4XZYB0USg1kb5m6ZUgkjJr4WEInipqw='
 
 
-def verify_catalogue(group, der, now):
+def verify_catalogue(group, der, now, *, min_remaining=30*86400):
     # Verify the same canonical bytes the phone accepts. The signature
     # covers the CA, exact peer set, expiry and monotonic revision.
     version, until = group.get('revision'), group.get('until')
     if (group.get('ca') != base64.b64encode(der).decode()
             or type(version) is not int or type(until) is not int
             or not 1798512629 <= version <= now + 300
-            or not now + 30*86400 < until <= version + 121*86400
+            or not now + min_remaining < until <= version + 121*86400
             or not isinstance(group.get('signature'), str)):
         raise ValueError('invalid signed gateway metadata')
     servers = group['servers']

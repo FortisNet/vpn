@@ -51,6 +51,7 @@ jobs:
           python3 -B tool/test-gateway-trust.py
           (cd tool && python3 -B -m unittest test_pcap_verdict)
           python3 -B tool/test-renew-london.py
+          python3 -B tool/renewal/test_controller.py
           flutter analyze --no-pub
           flutter test --no-pub -r expanded
       - name: Run native FFI cases skipped by standalone Flutter

@@ -1,0 +1,24 @@
+[Unit]
+Description=Renew approved London gateway identities and publish private status
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=fortis-renewal
+Group=fortis-renewal
+StateDirectory=fortis-renewal
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/fortis-renewal
+LoadCredentialEncrypted=transport:/etc/credstore.encrypted/fortis-transport
+LoadCredentialEncrypted=approval.pem:/etc/credstore.encrypted/fortis-approval
+ExecStart=/usr/bin/python3 -I -u /usr/local/lib/fortis-renewal/renewal/controller.py --apply
+TimeoutStartSec=30min
+Restart=on-failure
+RestartSec=10min
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=full
+LimitCORE=0

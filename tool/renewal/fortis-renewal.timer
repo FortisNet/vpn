@@ -1,0 +1,12 @@
+[Unit]
+Description=Check London gateway trust at boot and every six hours
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*-*-* 00,06,12,18:10:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=fortis-renewal.service
+
+[Install]
+WantedBy=timers.target
