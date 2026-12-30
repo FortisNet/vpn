@@ -163,7 +163,7 @@ class Run:
             self.lab.sh("input keyevent KEYCODE_HOME")
         self.connect()
 
-    def ensure_lockdown(self):
+    def ensure_lockdown(self, settle=True):
         self.connect()
         if not self.lockdown():
             if not self.vpn_page():
@@ -178,7 +178,8 @@ class Run:
                 raise Blocked("Android did not store always-on with lockdown")
             self.lab.sh("input keyevent KEYCODE_HOME")
             self.wait_connected(60)
-            self.settle()
+            if settle:
+                self.settle()
         if not self.connected():
             self.connect()
 
@@ -720,6 +721,78 @@ class Run:
         if record["result"] == "pass":
             record["result"] = "expected-leak-recorded"
         self.connect()
+
+    def free_process_death(self, record):
+        self.timed_death(record, False)
+
+    def free_death_lockdown(self, record):
+        self.timed_death(record, True)
+
+    def timed_death(self, record, blocking):
+        """A signed debug fixture supplies a deadline, never a production credential."""
+        lab = self.lab
+        if self.always_on() or lab.tun():
+            raise Blocked("Run free_process_death alone on a fresh disposable emulator")
+        def uptime():
+            return float(lab.sh("cat /proc/uptime").split()[0])
+        due = int((uptime() + (160 if blocking else 110)) * 1000)
+        path = "no_backup/wire/fixture-deadline"
+        lab.sh(f"run-as {APP} sh -c 'echo {due} > {path}'")
+        try:
+            if not self.tap_connect():
+                raise Blocked("The initial timed tunnel did not connect")
+            lab.sh("input keyevent KEYCODE_HOME")
+            if blocking:
+                self.ensure_lockdown(settle=False)
+                if not self.lockdown() or not self.always_on():
+                    raise Blocked("Missing Android blocking policy")
+            record["protection"] = "always-on with lockdown" if blocking else "none"
+            lab.sync_clock()
+            old, pid = lab.tun(), lab.pid()
+            if not old or not pid.isdigit() or not lab.guard_pid():
+                raise Blocked("Guard or tunnel missing before kill")
+            start = time.time()
+            self.traffic(35)
+            time.sleep(5)
+            try:
+                lab.sh("dumpsys battery unplug")
+                lab.sh("input keyevent KEYCODE_SLEEP")
+                time.sleep(3)
+                lab.sh("dumpsys deviceidle force-idle")
+                record["deep_state"] = lab.sh("dumpsys deviceidle get deep").strip()
+                lab.sh(f"run-as {APP} kill -9 {pid}")
+                killed = time.time()
+                time.sleep(8)
+            finally:
+                lab.sh("dumpsys deviceidle unforce")
+                lab.sh("dumpsys battery reset")
+                lab.sh("input keyevent KEYCODE_WAKEUP")
+                lab.sh("wm dismiss-keyguard")
+            deadline = killed + 55
+            while time.time() < deadline:
+                if lab.pid() not in ("", pid) and lab.tun() != old and self.connected():
+                    record["recover_s"] = round(time.time() - killed, 1)
+                    break
+                time.sleep(0.5)
+            recovered = "recover_s" in record and self.functional(record)
+            end = time.time()
+            while lab.tun() and uptime() < due / 1000 + 8:
+                time.sleep(0.4)
+            record["expiry_offset_s"] = round(uptime() - due / 1000, 2)
+            time.sleep(5)
+            record["stayed_down"] = not lab.tun() and lab.notice() != "active"
+            self.finish(record, self.judge(record, start, end, zero=killed), {
+                "deep idle before kill": record["deep_state"] == "IDLE",
+                "new process, new TUN, verified exit": recovered,
+                "original deadline": -1 <= record["expiry_offset_s"] <= 3,
+                "no new window": record["stayed_down"],
+                "blocking retained": not blocking or (self.lockdown() and self.always_on()),
+            })
+            if record["result"] == "pass" and record["capture"]["strict_verdict"] != "pass":
+                record["result"] = record["capture"]["strict_verdict"]
+                record["why"].append("Strict capture did not pass")
+        finally:
+            lab.sh(f"run-as {APP} rm -f {path}")
 
     def process_kill(self, record):
         self.killed(record, self.lab.pid())
@@ -1493,6 +1566,8 @@ class Run:
 SCENARIOS = [
     # name, group, mode, what it proves
     ("control", "lifecycle", "off", "Positive control with the VPN off: both captures see the probe's IPv4 HTTPS, DNS and IPv6 attempt."),
+    ("free_death_lockdown", "timed_blocking", "off", "Run alone. Timed fixture killed under Android blocking in Doze."),
+    ("free_process_death", "timed", "off", "Run alone. Kill in Doze, recover the existing timed fixture and verify planned expiry."),
     ("connect_transition", "lifecycle", "off", "First Connect: what is still seen outside once the TUN is up (tails of older connections), and for how long."),
     ("at_rest", "lifecycle", "plain", "Connected for 60 s: nothing but outer UDP leaves, including IPv6 literals and DNS to other resolvers."),
     ("wifi_drop_5", "lifecycle", "plain", "Wi-Fi off for 5 s with no other network: TUN held, no packet outside, recovery on the same TUN."),
@@ -1554,7 +1629,7 @@ LIMITS = [
     "Doze is forced with dumpsys. Natural idle timing and vendor battery managers are not exercised.",
     "The emulator has no native IPv6 route to the internet. IPv6 attempts are visible leaving the guest, "
     "but nothing can answer them, so a working IPv6 leak path is weaker evidence than on a dual-stack network.",
-    "The lab profile is a debug fixture, not a product profile: sticky restart and stored-wish resume are not reachable.",
+    "The timed tests add a local deadline to the signed lab fixture. They do not issue an account credential.",
     "The lab gateway leaves through this Mac, so the exit address equals the direct one. The gateway's own "
     "counter, not the address, shows that HTTPS went through the tunnel.",
 ]
@@ -1614,6 +1689,9 @@ def main():
             print(f"{group:<11}{name:<27}{mode:<10}{proves}")
         return 0
     unknown = [name for name in args.scenarios if name not in NAMES and name not in GROUPS and name != "hold"]
+    timed = {"free_process_death", "free_death_lockdown"}
+    if timed.intersection(args.scenarios) and len(set(args.scenarios) - {"hold"}) != 1:
+        parser.error("Run each timed process-death scenario separately on a fresh emulator")
     if unknown:
         print(f"unknown scenario or group: {', '.join(unknown)}. Use --list.", file=sys.stderr)
         return 2
@@ -1637,7 +1715,8 @@ def main():
     lab.sh("svc data enable")
     lab.sync_clock()
     chosen = [name for name, group, _, _ in SCENARIOS
-              if (not args.scenarios or name in args.scenarios or group in args.scenarios or name == "control")
+              if ((not args.scenarios and name not in timed) or name in args.scenarios
+                  or group in args.scenarios or name == "control")
               and name not in settled]
     if args.scenarios == ["hold"]:
         chosen = []

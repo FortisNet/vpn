@@ -47,6 +47,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
     private val jwt = json["jwt"].asString
     val id = json["id"].asString
     val slot = json["slot"].asInt
+    val address get() = "192.0.2.${slot+1}"
     val expires = json["expires"].asLong
     // An expiry alarm is only a local stop signal. The gateway enforces exp.
     val freeUntil = json.get("freeUntil")?.asLong
@@ -123,7 +124,7 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         require(slot in 29..31)
         fun select(peer: String): GatewaySession {
             require(peer in servers)
-            return GatewaySession(peer, slot, "192.0.2.${slot+1}", overlap = true,
+            return GatewaySession(peer, slot, address, overlap = true,
                 pairedProduct = servers.size == 2,
                 failover = { failed ->
                     val current = allowed()

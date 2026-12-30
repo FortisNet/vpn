@@ -368,7 +368,7 @@ void main() {
       child: AndroidLab(checkExit: (_) async => ExitEvidence.matched)));
     await t.pumpAndSettle();
     expect(find.text('You are protected'), findsNothing);
-    expect(find.textContaining('Existing connections'), findsOneWidget);
+    expect(find.textContaining('Some Android services'), findsOneWidget);
     await t.ensureVisible(find.text('Android VPN settings').first);
     await t.pumpAndSettle();
     await t.tap(find.text('Android VPN settings').first);
@@ -382,7 +382,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('You are protected'), findsNothing);
       expect(find.text('VPN connected'), findsWidgets);
-      expect(find.textContaining('Existing connections'), next == 'continuous' ? findsNothing : findsOneWidget);
+      expect(find.textContaining('Some Android services'), next == 'continuous' ? findsNothing : findsOneWidget);
     }
   });
   testWidgets('tablet retains both panels', (t) async {
