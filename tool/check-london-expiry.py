@@ -12,8 +12,8 @@ DAY = 86400
 
 def check():
     group = trust["read_record"]("default")
-    if set(group["servers"]) != {"138.68.172.190", "157.245.44.97"}:
-        raise ValueError("Expected both London gateways")
+    if set(group["servers"]) != {"138.68.172.190"}:
+        raise ValueError("Unexpected default gateway membership")
     der = base64.b64decode(group["ca"], validate=True)
     now = int(time.time())
     # The embedded public approver authenticates replacement CAs. A fixed
