@@ -106,6 +106,13 @@ Future<Object?> gatewayGroup(String? preferred) async {
 
   try {
     final value = await fetch().timeout(const Duration(seconds: 8));
+    // Reject the wrong regional file before binding can start a free window.
+    if (preferred != null &&
+        (value is! Map ||
+            value['servers'] is! Map ||
+            !(value['servers'] as Map).containsKey(preferred))) {
+      throw const FormatException('Wrong gateway group');
+    }
     final trusted = await VerifiedGroup.accept(value);
     trace.success();
     return trusted;

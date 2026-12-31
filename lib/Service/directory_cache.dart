@@ -13,18 +13,27 @@ class DirectoryCache {
         'serverTime': now,
         'nodes': [
           for (final n in nodes)
-            {'id': n.id, 'location': n.location, 'ipv4': n.ip},
+            {
+              'id': n.id,
+              'location': n.location,
+              'ipv4': n.ip,
+              if (n.position case final point?)
+                'position': {
+                  'latitude': point.latitude,
+                  'longitude': point.longitude,
+                },
+            },
         ],
       }),
     );
-    if (bytes.length > 65536) return;
+    if (bytes.length > 1048576) return;
     final temp = File('${file.path}.tmp');
     await temp.writeAsBytes(bytes);
     await temp.rename(file.path);
   }
 
   Future<List<RegisteredNode>> read(int now) async {
-    if (!await file.exists() || await file.length() > 65536) return [];
+    if (!await file.exists() || await file.length() > 1048576) return [];
     final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     final stamp = data['serverTime'] as int;
     if (now < stamp || now - stamp >= 86400) return [];
@@ -35,6 +44,7 @@ class DirectoryCache {
         {
           'id': item['id'],
           'location': item['location'],
+          if (item['position'] != null) 'position': item['position'],
           'ipv4': item['ipv4'],
           'lastSeen': stamp,
           'vpnReady': false,

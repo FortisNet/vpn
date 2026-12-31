@@ -408,3 +408,17 @@ During pairing, [the identity helper](../lib/hybrid_identity.dart) runs the nati
 For replacement, revoke the old device in the account portal first. Confirm withdrawal, sign out, choose **Replace local SQIsign identity**, then approve a fresh pairing with the owner passkey. Deleting local data alone cannot revoke a remote credential. The device limit still applies. Never paste vault contents into diagnostics.
 
 The hybrid identity option leaves UDP key exchange unchanged. Test a revoked device, a replaced key, app restarts and both gateway directions before enabling strict enforcement.
+## Selecting a regional gateway · Stage 3.26
+
+The server directory answers where a customer can try to connect. A signed pin group determines which peers a credential may use. A server appearing on the globe cannot grant itself access.
+
+1. Load the fresh directory. City-centre coordinates may come from operator inventory even when a city is absent from the built-in preview list. The optional disk cache keeps public browsing information only.
+2. Resolve an exact selection or rank ready candidates within the requested country. Quick selection uses available load and directory quality information. A reported probe is from a network monitor, not a measurement from the phone.
+3. A regional peer outside the installed group requires a new binding. While connected, disconnect before changing groups. A stale cached listing cannot initiate an authorized tunnel.
+4. Fetch `/v1/pins/IP.json` or the default group when there is no selection. Reject the wrong group before a free window can start. Verify the signature, expiry and stored revision floor. Never trust a CA supplied by an ordinary directory reply.
+5. Send the selected IP in `gateway` on the device-authorized bind request. The server derives pool membership and checks the applicable paid or free headroom. Renewal follows the original proof's group.
+6. Install only a verified profile. Refresh native peer state before continuing. If a standby acknowledged first, the connection can still use the selected group's other authorized peer.
+
+For example, a customer with a Warsaw profile can browse Singapore. When disconnected, selecting Singapore requires a fresh profile even if the Warsaw credential is still valid. If Singapore has no free places, the Warsaw credential cannot be reused to bypass that limit. An old cached city is useful for display only. Adding a city after this app version ships requires a new signed catalogue, with no city-specific application release.
+
+Run `flutter test test/regional_gateway_test.dart`, the standard Flutter suite and `sh tool/test-direct-windows.sh`. Use a staging phone for the final check of native profile replacement, including a standby failure and an expired free window.

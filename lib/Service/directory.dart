@@ -4,6 +4,7 @@ import 'app_release.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'route_reads.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -22,6 +23,10 @@ class RegisteredNode {
   final bool sustainedLoad;
   final int? availableSlots;
   final int? freeSlots;
+  // A public listing can suggest a new region. Native authorization must
+  // be refreshed before the first connection outside the installed pair.
+  final bool needsBinding;
+  final ({double latitude, double longitude})? position;
   final int? gatewayCost;
   final bool saved;
   final int? connectedClients;
@@ -37,6 +42,10 @@ class RegisteredNode {
     null,
     null,
     true,
+    null,
+    null,
+    false,
+    position,
   );
   bool get canRecheck => saved || vpnReady;
 
@@ -64,6 +73,8 @@ class RegisteredNode {
     this.saved = false,
     this.connectedClients,
     this.freeSlots,
+    this.needsBinding = false,
+    this.position,
   ]);
 }
 
@@ -93,8 +104,9 @@ class DirectorySnapshot {
 
   // Keep every public entry visible. A listed node may be ineligible
   // for this device, including when its native profile cannot be read.
-  DirectorySnapshot forBrowsing(Set<String>? peers) {
+  DirectorySnapshot forBrowsing(Set<String>? peers, {bool regional = false}) {
     final permitted = authorized(peers).nodes.toSet();
+    final rebind = regional && peers != null && peers.isNotEmpty;
     return DirectorySnapshot(
       clientIp,
       [
@@ -107,7 +119,7 @@ class DirectorySnapshot {
               n.location,
               n.ip,
               n.age,
-              false,
+              rebind && n.vpnReady && (n.availableSlots ?? 0) > 0,
               false,
               n.cpuPercent,
               n.sustainedLoad,
@@ -116,6 +128,8 @@ class DirectorySnapshot {
               n.saved,
               n.connectedClients,
               n.freeSlots,
+              rebind,
+              n.position,
             ),
       ],
       profileUnavailable: peers?.isEmpty == true,
@@ -139,7 +153,8 @@ class DirectorySnapshot {
               n.location,
               n.ip,
               n.age,
-              n.vpnReady && (reconnect || n.freeSlots! > 0),
+              n.vpnReady &&
+                  ((reconnect && !n.needsBinding) || n.freeSlots! > 0),
               n.probeEnabled,
               n.cpuPercent,
               n.sustainedLoad,
@@ -148,6 +163,8 @@ class DirectorySnapshot {
               n.saved,
               n.connectedClients,
               n.freeSlots,
+              n.needsBinding,
+              n.position,
             ),
       ],
       pending: pending,
@@ -158,7 +175,7 @@ class DirectorySnapshot {
   factory DirectorySnapshot.parse(String raw, {int? now}) {
     final payload = jsonDecode(raw) as Map<String, dynamic>;
     final items = payload['nodes'] as List;
-    if (payload['version'] != 1 || items.length > 256) {
+    if (payload['version'] != 1 || items.length > 4096) {
       throw const FormatException('Unsupported directory');
     }
     final serverTime = payload['serverTime'] as int;
@@ -229,6 +246,16 @@ class DirectorySnapshot {
           age < -5) {
         throw const FormatException('Invalid node');
       }
+      final point = entry['position'];
+      ({double latitude, double longitude})? position;
+      if (point != null) {
+        if (point case {'latitude': num lat, 'longitude': num lon}
+            when lat.abs() <= 90 && lon.abs() <= 180) {
+          position = (latitude: lat.toDouble(), longitude: lon.toDouble());
+        } else {
+          throw const FormatException('Invalid city coordinates');
+        }
+      }
       if (age < 90) {
         nodes.add(
           RegisteredNode(
@@ -247,6 +274,8 @@ class DirectorySnapshot {
             pool is Map
                 ? (pool['fresh'] == true ? pool['free'] as int : 0)
                 : null,
+            false,
+            position,
           ),
         );
       }
@@ -254,7 +283,7 @@ class DirectorySnapshot {
     nodes.sort((a, b) => a.id.compareTo(b.id));
     final pending = (payload['pending'] ?? const []);
     if (pending is! List ||
-        pending.length + items.length > 256 ||
+        pending.length + items.length > 4096 ||
         pending.any(
           (id) =>
               id is! String ||
@@ -355,7 +384,13 @@ Future<DirectorySnapshot> fetchScope(String path) async {
           'checkPool': platform == 'android' && snapshot.nodes.length > 1,
         })
         .timeout(const Duration(seconds: 5));
-    return snapshot.forBrowsing(peers?.toSet());
+    return snapshot.forBrowsing(
+      peers?.toSet(),
+      regional: const bool.fromEnvironment(
+        'FORTIS_DIRECT_PRODUCT',
+        defaultValue: bool.hasEnvironment('FORTIS_GATEWAY_CA'),
+      ),
+    );
   } catch (_) {
     return snapshot.forBrowsing(const {});
   }
@@ -411,7 +446,7 @@ Future<DirectorySnapshot> _readDirectory(
       }
       final bytes = <int>[];
       await for (final chunk in response) {
-        if (bytes.length + chunk.length > 65536) {
+        if (bytes.length + chunk.length > (ipOnly ? 65536 : 4 * 1024 * 1024)) {
           throw const FormatException('Directory too large');
         }
         bytes.addAll(chunk);

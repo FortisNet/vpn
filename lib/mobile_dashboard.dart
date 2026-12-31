@@ -360,7 +360,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     if (session == null || AccountGate.waiting(context)) return null;
     if (session.busy || checkingSwitch != null) return null;
     if (session.active) {
-      if (!session.canSwitch(node, servers) ||
+      if (node.needsBinding ||
+          !session.canSwitch(node, servers) ||
           (!loading && !fresh && !recheck)) {
         return null;
       }
@@ -375,18 +376,25 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     RegisteredNode? exact,
     bool freeStart = false,
   ]) async {
+    final target = exact ?? leastBusy(servers, country);
+    final newRegion = target?.needsBinding == true;
+    if (newRegion && vpn?.active == true) return;
     if (!AccountGate.allowConnection(
       context,
-      preferred: exact?.ip,
-      profileMissing: profileMissing && vpn?.active == false,
+      preferred: target?.ip,
+      profileMissing: (profileMissing || newRegion) && vpn?.active == false,
       freeStart: freeStart,
       resume: vpn?.active == true
           ? null
           : () async {
               if (loading) await inFlight;
-              if (mounted && foreground && profileMissing) {
+              if (mounted && foreground && (profileMissing || newRegion)) {
                 await refresh(background: true);
-                if (profileMissing) {
+                if (profileMissing ||
+                    (newRegion &&
+                        !servers.any(
+                          (n) => n.ip == target?.ip && !n.needsBinding,
+                        ))) {
                   if (mounted) {
                     setState(
                       () => note =
@@ -397,7 +405,10 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 }
               }
               if (mounted && foreground && vpn?.active == false) {
-                connectCountry(country, exact);
+                final refreshed = newRegion
+                    ? servers.where((n) => n.ip == target?.ip).firstOrNull
+                    : exact;
+                connectCountry(country, refreshed);
               }
             },
     )) {
