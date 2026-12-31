@@ -2683,7 +2683,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
               }
               connection.submit(session!, plan?.id);
             }
-            return api.request('vpn/bind', body);
+            return api.request('vpn/bind', {
+              ...body,
+              if (useProduct && selected != null) 'gateway': selected,
+            });
           },
         ).request(
           direct: useProduct,

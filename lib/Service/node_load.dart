@@ -103,6 +103,20 @@ RegisteredNode? leastBusy(Iterable<RegisteredNode> nodes, [String? country]) {
 }
 
 VpnNode? directoryMarker(RegisteredNode s) {
+  final point = s.position;
+  if (point != null) {
+    return VpnNode(
+      id: s.id,
+      country: s.country,
+      countryCode:
+          CountryRegion.lookup(s.country)?.code ??
+          s.location.split(',').last.trim(),
+      city: s.city,
+      latitude: point.latitude,
+      longitude: point.longitude,
+      latencyMs: 0,
+    );
+  }
   final city = s.city.toLowerCase();
   final geo = previewLocations
       .where((p) => p.city.toLowerCase() == city && p.country == s.country)
