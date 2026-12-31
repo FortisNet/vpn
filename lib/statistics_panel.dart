@@ -20,7 +20,7 @@ import 'Service/directory.dart';
 import 'Service/vpn_service.dart' show VpnNode;
 import 'sheet_handle.dart';
 import 'Service/country_region.dart';
-import 'Service/preview_vpn_service.dart' show previewLocations;
+import 'Service/country_names.dart';
 import 'Service/client_history.dart';
 import 'palette.dart';
 
@@ -774,13 +774,7 @@ String _countryLabel(BuildContext context, String code) {
     return JourneyStrings.of(context).localize('Other locations');
   }
   final member = CountryRegion.lookup(code);
-  final name =
-      member?.name ??
-      previewLocations
-          .where((p) => p.countryCode == code)
-          .firstOrNull
-          ?.country ??
-      code;
+  final name = countryName(code) ?? code;
   final suffix = member == null ? '' : '  ${member.region.flag}';
   return '${countryFlag(code)}  $name$suffix';
 }
