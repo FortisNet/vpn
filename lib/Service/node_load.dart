@@ -3,6 +3,7 @@ import 'dart:async';
 import 'vpn_service.dart';
 import 'directory.dart';
 import 'country_region.dart';
+import 'country_names.dart';
 import 'preview_vpn_service.dart';
 
 extension NodeLoad on RegisteredNode {
@@ -21,7 +22,8 @@ extension NodeLoad on RegisteredNode {
         return p.country;
       }
     }
-    return parts.length > 1 ? region : 'Other locations';
+    return countryName(region) ??
+        (parts.length > 1 ? region : 'Other locations');
   }
 
   CountryRegion? get region => CountryRegion.lookup(country)?.region;
@@ -50,7 +52,8 @@ Map<String, List<RegisteredNode>> byCountry(Iterable<RegisteredNode> nodes) {
 bool _measured(RegisteredNode n) =>
     n.vpnReady && n.age < 30 && n.cpuPercent != null;
 String countryFlag(String country) {
-  country = CountryRegion.lookup(country)?.code ?? country;
+  country =
+      countryCodes[country] ?? CountryRegion.lookup(country)?.code ?? country;
   for (final location in previewLocations) {
     if (location.country == country) return location.flag;
   }
@@ -108,9 +111,7 @@ VpnNode? directoryMarker(RegisteredNode s) {
     return VpnNode(
       id: s.id,
       country: s.country,
-      countryCode:
-          CountryRegion.lookup(s.country)?.code ??
-          s.location.split(',').last.trim(),
+      countryCode: countryCodes[s.country] ?? s.location.split(',').last.trim(),
       city: s.city,
       latitude: point.latitude,
       longitude: point.longitude,

@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'Service/directory.dart';
-import 'Service/country_region.dart';
-import 'Service/preview_vpn_service.dart';
+import 'Service/country_names.dart';
+
 import 'Service/node_load.dart';
 import 'journey_strings.dart';
 import 'palette.dart';
@@ -29,15 +29,9 @@ class ServerSearch {
   final List<RegExp> terms;
   bool get active => terms.isNotEmpty;
 
-  static final _codes = {
-    for (final entry in previewLocations) entry.country: entry.countryCode,
-    for (final region in CountryRegion.values)
-      for (final entry in region.members.entries) entry.value: entry.key,
-  };
-
   bool _alias(RegExp term, String country) =>
       term.pattern.length == 2 &&
-      (term.hasMatch(_codes[country] ?? '') ||
+      (term.hasMatch(countryCodes[country] ?? '') ||
           (country == 'United Kingdom' && term.hasMatch('UK')));
 
   bool matches(RegisteredNode node) {
