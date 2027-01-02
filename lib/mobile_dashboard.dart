@@ -360,8 +360,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     if (session == null || AccountGate.waiting(context)) return null;
     if (session.busy || checkingSwitch != null) return null;
     if (session.active) {
-      if (node.needsBinding ||
-          !session.canSwitch(node, servers) ||
+      if (!session.canSwitch(node, servers) && !_regionalChoice(node) ||
           (!loading && !fresh && !recheck)) {
         return null;
       }
@@ -371,14 +370,110 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     return () => connectCountry(node.country, node);
   }
 
+  bool _regionalChoice(RegisteredNode node) =>
+      AccountGate.hasDirectAccess(context) &&
+      vpn?.verified == true &&
+      vpn?.switchTo != null &&
+      vpn?.gateway != null &&
+      node.ip != vpn?.gateway &&
+      node.canRecheck;
+
+  // Cached rows are hints, never evidence that the installed ticket covers
+  // this country. Refresh before deciding whether to reuse or bind.
+  bool _resolving = false;
   Future<void> connectCountry(
     String country, [
     RegisteredNode? exact,
     bool freeStart = false,
+    bool automatic = false,
   ]) async {
-    final target = exact ?? leastBusy(servers, country);
-    final newRegion = target?.needsBinding == true;
-    if (newRegion && vpn?.active == true) return;
+    if (_resolving || checkingSwitch != null) return;
+    var target = exact ?? leastBusy(servers, country);
+    final originAtTap = vpn?.gateway;
+    final regional = AccountGate.hasDirectAccess(context);
+    final live = vpn?.active == true;
+    if (regional && live ||
+        !live &&
+            AccountGate.present(context) &&
+            (automatic ||
+                target == null ||
+                target.saved ||
+                !fresh ||
+                target.needsBinding) &&
+            country.isNotEmpty &&
+            widget.fetch == fetchDirectory) {
+      _resolving = true;
+      try {
+        if (loading) await inFlight;
+        bool current() =>
+            mounted &&
+            foreground &&
+            vpn?.gateway == originAtTap &&
+            (vpn?.active == true) == live;
+        // Retry discovery only. Never replay a bind or change the user's
+        // chosen country because a heartbeat disappeared near its deadline.
+        target = await resolveMobileTarget(
+          requested: exact,
+          country: automatic ? null : country,
+          current: current,
+          load: () async {
+            await refresh(background: true, full: true);
+            return fresh ? servers : const <RegisteredNode>[];
+          },
+        );
+        if (!current()) return;
+        if (target == null) {
+          setState(() => note = 'No available gateway. Refresh and retry.');
+          return;
+        }
+        country = target.country;
+        if (exact != null) exact = target;
+      } finally {
+        _resolving = false;
+      }
+    }
+    if (!mounted) return;
+    final resolved = target;
+    final newRegion = resolved?.needsBinding == true;
+    if (live && newRegion && resolved != null && originAtTap != null) {
+      if (!_regionalChoice(resolved) || vpn?.busy != false) return;
+      setState(() {
+        checkingSwitch = resolved.id;
+        note = 'Switching gateways…';
+      });
+      final changed = await AccountGate.switchRegion(
+        context,
+        originAtTap,
+        resolved.ip,
+        () =>
+            mounted &&
+            foreground &&
+            vpn?.active == true &&
+            vpn?.gateway == originAtTap &&
+            checkingSwitch == resolved.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        checkingSwitch = null;
+        note = changed
+            ? 'Gateway switched'
+            : 'Could not switch gateways. Check your connection and retry.';
+      });
+      if (foreground) {
+        if (!changed) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text(JourneyStrings.of(context).localize(note!))),
+          );
+        }
+        unawaited(refresh(background: true, full: true));
+      }
+      return;
+    }
+    if (live && newRegion) return;
+    if (live && exact == null && resolved != null) {
+      await connectCountry(country, resolved);
+      return;
+    }
     if (!AccountGate.allowConnection(
       context,
       preferred: target?.ip,
@@ -649,18 +744,20 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
     bool background = false,
     String? country,
     bool automatic = false,
+    bool full = false,
   }) {
     if (!foreground) return Future.value();
     if (loading) return inFlight!;
     offlineRetry?.cancel();
     _loadingCountry = country;
-    return inFlight = fetchView(background, country, automatic);
+    return inFlight = fetchView(background, country, automatic, full);
   }
 
   Future<void> fetchView(
     bool background,
     String? country,
     bool automatic,
+    bool full,
   ) async {
     final request = ++epoch;
     var listingWasWithheld = false;
@@ -691,7 +788,12 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         widget.fetch,
         servers,
         country: country,
-        gateway: vpn?.active == true ? vpn?.gateway : null,
+        gateway:
+            !full &&
+                vpn?.active == true &&
+                !AccountGate.hasDirectAccess(context)
+            ? vpn?.gateway
+            : null,
       );
       if (!mounted || request != epoch) return;
       expiry?.cancel();
@@ -848,8 +950,10 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 best?.country ?? servers.firstOrNull?.country ?? '',
                 explicitChoice,
                 free,
+                explicitChoice == null,
               ),
         connectCountry: connectCountry,
+        regional: _regionalChoice,
         canCheck:
             !AccountGate.waiting(context) &&
             checkingSwitch == null &&
@@ -937,6 +1041,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                       choice?.country ?? servers.firstOrNull?.country ?? '',
                       explicitChoice,
                       period != null,
+                      explicitChoice == null,
                     ),
               child: Text(
                 primary != null
@@ -1015,6 +1120,7 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
         for (final group in byCountry(visible).entries) ...[
           CountryHeader(
             name: group.key,
+            switching: vpn?.active == true,
             search: filter,
             selected: connected?.country == group.key,
             nodes: servers.where((s) => s.country == group.key).toList(),
@@ -1040,7 +1146,9 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                 !AccountGate.waiting(context) &&
                     (loading || fresh || recheck) &&
                     group.value.any((s) => s.canRecheck) &&
-                    vpn?.active == false &&
+                    (vpn?.active == false ||
+                        (connected?.country != group.key &&
+                            group.value.any(_regionalChoice))) &&
                     vpn?.busy == false
                 ? () => connectCountry(group.key)
                 : null,
@@ -1099,7 +1207,8 @@ class _ServerAtlasState extends State<ServerAtlas> with WidgetsBindingObserver {
                             onPressed: nodeAction(s),
                             child: Text(strings.localize('Connect')),
                           )
-                        : vpn?.canSwitch(s, servers) == true
+                        : vpn?.canSwitch(s, servers) == true ||
+                              _regionalChoice(s)
                         ? TextButton(
                             onPressed: nodeAction(s),
                             child: Text(

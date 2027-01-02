@@ -244,8 +244,10 @@ an eligible account. Approve the app link or scan the QR, check the code,
 sign the registry update with a passkey and finish sign-in on the device.
 
 On bind the app fetches the selected public certificate group from
-`https://vpn.fortisnet.io/v1/pins/<ipv4>.json` or default.json. It then requests
-a local-v1 proof from the account without sending the gateway preference.
+`https://vpn.fortisnet.io/v1/pins/<ipv4>.json`. It sends that same gateway
+address to the account service for a local-v1 proof. See the
+[dynamic mobile connection guide](dynamic-mobile.md) for first use, changing
+regions, outage handling and certificate checks.
 Native storage holds the proof, public client certificate and pinned group.
 A single gateway can operate without standby. The app keeps virtual slot 29
 and address 192.0.2.30 while each gateway claims its own adapter. A new group

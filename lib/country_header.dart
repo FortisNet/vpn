@@ -20,6 +20,7 @@ class CountryHeader extends StatefulWidget {
     required this.onConnect,
     this.onToggle,
     this.selected = false,
+    this.switching = false,
     this.expanded = true,
     this.fresh = true,
   });
@@ -27,7 +28,7 @@ class CountryHeader extends StatefulWidget {
   final ServerSearch? search;
   final List<RegisteredNode> nodes;
   final VoidCallback? onToggle, onConnect;
-  final bool expanded, fresh, selected;
+  final bool expanded, fresh, selected, switching;
   @override
   State<CountryHeader> createState() => _CountryHeaderState();
 }
@@ -104,7 +105,13 @@ class _CountryHeaderState extends State<CountryHeader> {
                                 MediaQuery.textScalerOf(context).scale(13) <=
                                     20)
                               Text(
-                                JourneyStrings.of(context).localize('Connect'),
+                                JourneyStrings.of(context).localize(
+                                  widget.switching
+                                      ? (widget.selected
+                                            ? 'Connected'
+                                            : 'Switch')
+                                      : 'Connect',
+                                ),
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,

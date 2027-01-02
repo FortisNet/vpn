@@ -210,7 +210,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "switch" -> {
                         val address = call.argument<String>("gateway")
-                        if (address == null || !FortisService.requestSwitch(address) { result.success(it) }) {
+                        if (address == null || !FortisService.requestSwitch(address, call.argument("origin"), call.argument("product")) { result.success(it) }) {
                             result.success("switchFailed")
                         }
                         return@setMethodCallHandler

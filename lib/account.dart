@@ -52,6 +52,7 @@ import 'commerce_policy.dart';
 import 'store_purchases.dart';
 import 'Service/directory.dart' show listingWithheld;
 import 'product_directory.dart';
+import 'gateway_trust.dart';
 import 'hybrid_identity.dart';
 import 'payment_history.dart';
 import 'palette.dart';
@@ -490,6 +491,82 @@ class AccountGate extends StatefulWidget {
     return false;
   }
 
+  // Only an explicit user action may authorize a different location.
+  // This request cannot start another free window. The native packet owner
+  // validates the origin again and commits the candidate only after proof.
+  static Future<bool> switchRegion(
+    BuildContext context,
+    String origin,
+    String target,
+    bool Function() current,
+  ) async {
+    final gate = context.findAncestorStateOfType<_AccountGateState>();
+    if (gate == null ||
+        gate.busy ||
+        gate.preparing ||
+        gate._switchingRegion ||
+        !gate.directProduct) {
+      return false;
+    }
+    final session = gate.api.session;
+    bool valid() =>
+        gate.mounted &&
+        gate.foreground &&
+        session != null &&
+        session == gate.api.session &&
+        gate.updates?.blocked != true &&
+        current();
+    if (!valid()) return false;
+    gate._switchingRegion = true;
+    try {
+      final group = await gate.api.pins(target);
+      if (!valid()) return false;
+      final result =
+          await DeviceBinding(
+            challenge: () => gate.api.request('vpn/challenge', {}),
+            prove: (nonce) => gate.native.invokeMapMethod<String, String>(
+              'accountProof',
+              nonce,
+            ),
+            bind: (body) {
+              if (!valid()) throw const AccountFailure('Connection cancelled.');
+              return gate.api.request('vpn/bind', {...body, 'gateway': target});
+            },
+          ).request(
+            direct: true,
+            adaptive: _AccountGateState.adaptiveSession,
+            sameSession: valid,
+            expectedDevice: gate.plan?.devices
+                .where((d) => d.local)
+                .firstOrNull
+                ?.id,
+          );
+      if (result == null || !valid()) return false;
+      final profile = localProfile(
+        result['product'] as Map,
+        group,
+        const String.fromEnvironment('FORTIS_GATEWAY_CA'),
+        target,
+      );
+      final answer = await gate.native
+          .invokeMethod<String>('switch', {
+            'gateway': target,
+            'origin': origin,
+            'product': jsonEncode(profile),
+          })
+          .timeout(const Duration(seconds: 26));
+      if (answer != 'switched') return false;
+      if (gate.mounted && gate.api.session == session) {
+        gate.productExpiry = profile['expires'] as int;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      gate._switchingRegion = false;
+    }
+  }
+
   static bool requiresFreeCapacity(BuildContext context) {
     final plan = context.findAncestorStateOfType<_AccountGateState>()?.plan;
     return plan != null &&
@@ -725,6 +802,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         'FORTIS_DIRECT_PRODUCT',
         defaultValue: bool.hasEnvironment('FORTIS_GATEWAY_CA'),
       );
+  bool _switchingRegion = false;
   String? preferred;
   int productExpiry = 0;
   Future<int> readProductExpiry() async {
@@ -2648,10 +2726,11 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     if (useProduct && ca.isEmpty) {
       throw const AccountFailure('This build needs the gateway CA.');
     }
-    final selected = preferred;
+    var selected = preferred;
     final Object? group;
     try {
       group = useProduct ? await api.pins(selected) : null;
+      if (group is VerifiedGroup) selected ??= group.servers.keys.first;
     } on FormatException {
       // Only catalogue rejection has this remedy. Transport failures still
       // use normal network handling. Never bind using an unverified list.

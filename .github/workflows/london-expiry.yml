@@ -1,4 +1,4 @@
-name: London gateway expiry
+name: Gateway fleet expiry
 on:
   schedule:
     - cron: '37 12 * * *'
@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify public London certificates and signed catalogue
+      - name: Verify all advertised gateway certificates and signed catalogue
         run: python3 -I tool/check-london-expiry.py
       - if: failure()
-        run: echo "::error::London trust check failed. Check certificate expiry, signed inventory and the operator job in docs/london-renewal.md."
+        run: echo "::error::Fleet trust check failed. Check certificate expiry, signed inventory and the operator job in docs/connection-flow.md."

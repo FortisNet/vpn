@@ -137,3 +137,9 @@ internal class ProductProfile(text: String, private val keys: KeyPair, private v
         return select(routes.initial(preferred))
     }
 }
+
+// A second server response must never restart or lengthen the free clock.
+internal fun handoverRemaining(due: Long, now: Long, offered: Long): Long {
+    require(due > now && now >= 0 && offered in 1L..86_400_000L)
+    return minOf(due - now, offered)
+}

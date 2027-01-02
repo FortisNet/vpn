@@ -59,6 +59,7 @@ class _TabletDashboard extends StatefulWidget {
     required this.onSelect,
     required this.clearSelection,
     required this.connectCountry,
+    required this.regional,
     this.quick,
     required this.canCheck,
     required this.checkingSwitch,
@@ -80,6 +81,7 @@ class _TabletDashboard extends StatefulWidget {
   final VoidCallback clearSelection;
   final TabletVpn vpn;
   final VoidCallback? quick;
+  final bool Function(RegisteredNode) regional;
   final ValueChanged<String> connectCountry;
   final bool canCheck;
   final String? checkingSwitch;
@@ -144,6 +146,7 @@ class _TabletDashboardState extends State<_TabletDashboard> {
           children: [
             CountryHeader(
               name: name,
+              switching: widget.vpn.active,
               search: filter,
               selected: widget.connected?.country == name,
               nodes: widget.servers.where((s) => s.country == name).toList(),
@@ -170,7 +173,9 @@ class _TabletDashboardState extends State<_TabletDashboard> {
               onConnect:
                   widget.canCheck &&
                       servers.any((s) => s.canRecheck) &&
-                      !widget.vpn.active &&
+                      (!widget.vpn.active ||
+                          (widget.connected?.country != name &&
+                              servers.any(widget.regional))) &&
                       !widget.vpn.busy
                   ? () => widget.connectCountry(name)
                   : null,
@@ -190,7 +195,9 @@ class _TabletDashboardState extends State<_TabletDashboard> {
         widget.canCheck &&
         s.canRecheck &&
         !widget.vpn.busy &&
-        (!widget.vpn.active || widget.vpn.canSwitch(s, widget.servers));
+        (!widget.vpn.active ||
+            widget.vpn.canSwitch(s, widget.servers) ||
+            widget.regional(s));
 
     return Padding(
       key: _city.keyFor(s.id),

@@ -11,9 +11,8 @@ DAY = 86400
 
 
 def check():
-    group = trust["read_record"]("default")
-    if set(group["servers"]) != {"138.68.172.190"}:
-        raise ValueError("Unexpected default gateway membership")
+    addresses = trust["live_addresses"]()
+    group = trust["read_record"](addresses[0])
     der = base64.b64decode(group["ca"], validate=True)
     now = int(time.time())
     # The embedded public approver authenticates replacement CAs. A fixed
@@ -24,7 +23,12 @@ def check():
         ca = Path(folder) / "ca.pem"
         ca.write_bytes(openssl("x509", "-inform", "DER", data=der))
         # Recheck the signature, all member URLs, CA and server chains.
-        trust["check"](ca, hashlib.sha256(der).hexdigest())
+        groups = trust["check"](ca, hashlib.sha256(der).hexdigest(), addresses=addresses)
+    for group in groups:
+        check_deadlines(group, now, openssl)
+
+
+def check_deadlines(group, now, openssl):
     if group["until"] <= now + 45 * DAY:
         raise ValueError("Signed gateway list expires within 45 days")
     for name, encoded in {"CA": group["ca"], **group["servers"]}.items():

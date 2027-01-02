@@ -311,7 +311,7 @@ final class TunnelManager {
       return
     }
     if call.method == "switch" {
-      guard let target = (call.arguments as? [String: String])?["gateway"], target.utf8.count <= 15 else {
+      guard let args = call.arguments as? [String: String], let target = args["gateway"], target.utf8.count <= 15 else {
         result("invalid"); return
       }
       NETunnelProviderManager.loadAllFromPreferences { managers, error in
@@ -328,7 +328,13 @@ final class TunnelManager {
             result(data == Data(target.utf8) ? "switched" : "switchFailed")
           }
         }
-        do { try session.sendProviderMessage(Data([2]) + Data(target.utf8), responseHandler: complete) }
+        do {
+          // The candidate is confidential IPC, never saved to VPN preferences.
+          let request = args["product"] == nil ? Data([2]) + Data(target.utf8)
+            : Data([7]) + (try JSONEncoder().encode(args))
+          guard request.count <= 65536 else { complete(nil); return }
+          try session.sendProviderMessage(request, responseHandler: complete)
+        }
         catch { complete(nil) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 23) { complete(nil) }
       }

@@ -109,6 +109,40 @@ internal class ManagedDevice(private val context: Context) {
         }
     }
 
+    // A candidate authenticates on its own socket, without replacing the
+    // incumbent credential. The control worker commits only after the exit
+    // challenge and adapter promotion both succeed.
+    class RegionalCandidate(val session: GatewaySession, val commit: () -> Unit)
+
+    fun stageRegion(origin: String, destination: String, text: String): RegionalCandidate {
+        val old = product()
+        val next = ProductProfile(text, pair(), boot())
+        require(origin in old.gateways && destination in next.gateways)
+        require(next.slot == old.slot && next.freeUntil == old.freeUntil)
+        val published = java.util.concurrent.atomic.AtomicBoolean(false)
+        val path = next.session(destination, { product().gateways }) { peer ->
+            val current = if (published.get()) product() else next
+            require(current.servers.keys == next.servers.keys)
+            current.material(context.cacheDir, peer)
+        }
+        require(path.gateway == destination)
+        return RegionalCandidate(path) {
+            synchronized(lock) {
+                val current = product()
+                check(current.id == old.id)
+                // Keep the original monotonic deadline across delayed handovers.
+                val raw = JsonParser.parseString(text).asJsonObject
+                if (old.freeUntil != null) {
+                    val due = checkNotNull(freeEnd()).due
+                    raw.addProperty("freeRemainingMs", handoverRemaining(
+                        due, android.os.SystemClock.elapsedRealtime(), raw["freeRemainingMs"].asLong))
+                }
+                commitProduct(raw.toString(), null)
+                published.set(true)
+            }
+        }
+    }
+
     // No account bearer, passkey or Flutter engine is needed by the service.
     fun renewProduct(path: RenewalPath): Long {
         val old = product()

@@ -11,6 +11,77 @@ const tokyo = RegisteredNode('tok', 'Tokyo, Japan', '192.0.2.2', 1, true);
 const servers = [london, tokyo];
 
 void main() {
+  test('one missing heartbeat recovers without switching countries', () async {
+    var reads = 0;
+    final result = await resolveMobileTarget(
+      requested: null,
+      country: 'United Kingdom',
+      current: () => true,
+      load: () async => ++reads == 1 ? [tokyo] : servers,
+      retryDelay: Duration.zero,
+    );
+    expect(result, same(london));
+    expect(reads, 2);
+  });
+  test('automatic selection can recover on another live region', () async {
+    expect(
+      await resolveMobileTarget(
+        requested: null,
+        country: null,
+        current: () => true,
+        load: () async => [london.savedCopy, tokyo],
+      ),
+      same(tokyo),
+    );
+  });
+  test(
+    'a backgrounded or cancelled tap cannot authorize a new route',
+    () async {
+      var live = true;
+      var reads = 0;
+      expect(
+        await resolveMobileTarget(
+          requested: london,
+          country: null,
+          current: () => live,
+          load: () async {
+            reads++;
+            live = false;
+            return servers;
+          },
+        ),
+        isNull,
+      );
+      expect(reads, 1);
+    },
+  );
+  test(
+    'manual choice fails closed on stale, recycled and withdrawn rows',
+    () async {
+      for (final option in [
+        london.savedCopy,
+        RegisteredNode('lon', london.location, london.ip, 92, true),
+        RegisteredNode('replacement', london.location, london.ip, 0, true),
+        tokyo,
+      ]) {
+        var reads = 0;
+        expect(
+          await resolveMobileTarget(
+            requested: london,
+            country: null,
+            current: () => true,
+            load: () async {
+              reads++;
+              return [option];
+            },
+            retryDelay: Duration.zero,
+          ),
+          isNull,
+        );
+        expect(reads, 2);
+      }
+    },
+  );
   test('requests survive reordering but never follow a recycled ID or IP', () {
     expect(resolveTarget([tokyo, london], london), same(london));
     for (final different in [
