@@ -9,6 +9,20 @@ import Testing
 // No routes, sockets, credentials or system configuration are touched.
 
 struct LifecycleTests {
+  @Test func regionalHandoverHonorsDeadlineAndCommittedPeers() throws {
+    var next = ProductProfile(id: "fixture", expires: 90, jwt: "", slot: 29,
+      client: Data(), ca: Data(), servers: ["new": Data(), "spare": Data()],
+      freeUntil: 100, freeRemainingMs: 5000, gateways: ["new"])
+    #expect(try next.resumeRoute("previous-region", recovering: false) == "new")
+    #expect(try next.resumeRoute("spare", recovering: true) == "spare")
+    #expect(throws: WireError.self) { try next.route(for: "previous-region") }
+    try next.clampHandover(to: 100, now: 99)
+    #expect(next.freeRemainingMs == 1000)
+    try next.clampHandover(to: 100, now: 97)
+    #expect(next.freeRemainingMs == 1000)
+    #expect(throws: WireError.self) { try next.clampHandover(to: 100, now: 100) }
+  }
+
   @Test func confirmedGatewaySubset() throws {
     var item = ProductProfile(id: "", expires: 0, jwt: "", slot: 29, client: Data(),
       ca: Data(), servers: ["a": Data(), "b": Data()])

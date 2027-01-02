@@ -38,7 +38,6 @@ class _FixtureClient implements HttpClient {
           'account.fortisnet.io/v1/vpn/bind',
           'vpn.fortisnet.io/api/ip',
           'vpn.fortisnet.io/api/statistics/countries/1d',
-          'vpn.fortisnet.io/v1/pins/default.json',
           'vpn.fortisnet.io/v1/pins/192.0.2.4.json',
           'vpn.fortisnet.io/api/nodes',
         }.contains('${uri.host}${uri.path}')) {
@@ -209,7 +208,8 @@ void main() {
       );
       expect(paths, [
         '/api/statistics/countries/1d',
-        '/v1/pins/default.json',
+        '/api/nodes',
+        '/api/nodes', // One retry on transient listing failure.
         '/v1/pins/192.0.2.4.json',
       ]);
     },

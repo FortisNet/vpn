@@ -19,7 +19,7 @@ void main() {
       final directory = DirectorySnapshot.parse(read('directory-public.json'));
       expect(directory.nodes.map((n) => n.ip), unorderedEquals(expected));
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final initial = jsonDecode(read('default.pin'));
+      final initial = jsonDecode(read('${expected.first}.pin'));
       final primary = await VerifiedGroup.verify(initial, now, 0);
       expect(primary.servers.keys.single, expected.first);
       for (final ip in expected) {

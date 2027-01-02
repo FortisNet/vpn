@@ -106,7 +106,9 @@ class DirectorySnapshot {
   // for this device, including when its native profile cannot be read.
   DirectorySnapshot forBrowsing(Set<String>? peers, {bool regional = false}) {
     final permitted = authorized(peers).nodes.toSet();
-    final rebind = regional && peers != null && peers.isNotEmpty;
+    // A fresh install can discover candidates. They still require a signed
+    // bind before the tunnel may use them, including an empty native profile.
+    final rebind = regional && peers != null;
     return DirectorySnapshot(
       clientIp,
       [

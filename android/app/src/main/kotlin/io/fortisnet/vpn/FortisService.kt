@@ -83,9 +83,11 @@ class FortisService : VpnService() {
         private var association = 0L
         private var suite = ""
         private var currentIP: String? = null
-        private var request: ((String, (String) -> Unit) -> Boolean)? = null
-        fun requestSwitch(ip: String, reply: (String) -> Unit) =
-            state == "active" && currentIP != ip && request?.invoke(ip, reply) == true
+        private var request: ((String, String?, (String) -> Unit) -> Boolean)? = null
+        fun requestSwitch(ip: String, origin: String?, product: String?, reply: (String) -> Unit) =
+            state == "active" && currentIP != ip &&
+                (product == null || (origin == currentIP && product.length <= 65536)) &&
+                request?.invoke(ip, product, reply) == true
         private val token = AtomicLong()
         // Same lifetime as the cumulative byte counters. An Activity can
         // disappear without stopping the service. Never persist this address.
@@ -359,10 +361,10 @@ class FortisService : VpnService() {
                 val (reader, writer) = ParcelFileDescriptor.createSocketPair()
                 wake = writer
                 signals = reader
-                if (target.alternate != null) request = { ip, reply ->
+                if (target.alternate != null) request = { ip, product, reply ->
                     if (pending != null || ip.length !in 7..15) false
                     else {
-                        pending = SwitchRequest(ip, reply)
+                        pending = SwitchRequest(ip, currentIP, product, reply)
                         try {
                             Os.write(writer.fileDescriptor, byteArrayOf(1), 0, 1)
                             true
@@ -454,7 +456,7 @@ class FortisService : VpnService() {
     private class WarmPath(val peer: GatewaySession, val id: Long,
         val channel: ParcelFileDescriptor, val adapter: FileDescriptor,
         val finished: CountDownLatch, val cipher: String)
-    private class SwitchRequest(val ip: String, val reply: (String) -> Unit)
+    private class SwitchRequest(val ip: String, val origin: String?, val product: String?, val reply: (String) -> Unit)
     @Volatile private var pending: SwitchRequest? = null
     private var signals: ParcelFileDescriptor? = null
     private var wake: ParcelFileDescriptor? = null
@@ -768,9 +770,13 @@ class FortisService : VpnService() {
                         var replacement: ParcelFileDescriptor? = null
                         var adapter: FileDescriptor? = null
                         try {
-                            if (item != null && spare?.peer?.gateway != item.ip) {
+                            val regional = item?.product?.let {
+                                check(item.origin == target.gateway)
+                                ManagedDevice(this@FortisService).stageRegion(target.gateway, item.ip, it)
+                            }
+                            if (item != null && (regional != null || spare?.peer?.gateway != item.ip)) {
                                 discard()
-                                spare = admit(checkNotNull(target.alternate).invoke(item.ip), item)
+                                spare = admit(regional?.session ?: checkNotNull(target.alternate).invoke(item.ip), item)
                             }
                             val path = checkNotNull(spare)
                             check(StandbyPolicy.healthy(age(path.id)) && generation == session && pending === item)
@@ -794,6 +800,7 @@ class FortisService : VpnService() {
                                 send(standby, 'T')
                                 check(Os.poll(arrayOf(pollInput(standby.fileDescriptor)), 800) > 0)
                                 check(read(standby) == 'T'.code && generation == session)
+                                regional?.commit?.invoke()
                             } catch (failure: Exception) {
                                 // Joining first is essential. A late T must never overlap
                                 // with the resumed owner, even after a control timeout.

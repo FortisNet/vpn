@@ -51,6 +51,17 @@ void main() {
       isFalse,
     );
     expect(nodes.forBrowsing(allowed).nodes.last.vpnReady, isFalse);
-    expect(nodes.forBrowsing({}, regional: true).nodes.last.vpnReady, isFalse);
+    final cold = nodes.forBrowsing({}, regional: true);
+    expect(cold.profileUnavailable, isTrue);
+    expect(cold.nodes.every((n) => n.needsBinding), isTrue);
+    expect(leastBusy(cold.nodes)?.ip, '1.1.1.1');
+    expect(cold.authorized({}).nodes, isEmpty);
+    final scoped = mergeScope(
+      view.nodes,
+      DirectorySnapshot(view.clientIp, [view.nodes.first]),
+      country: view.nodes.first.country,
+    );
+    expect(scoped.nodes.last.saved, isTrue);
+    expect(leastBusy(scoped.nodes, view.nodes.last.country), isNull);
   });
 }

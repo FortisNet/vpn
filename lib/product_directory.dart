@@ -4,6 +4,8 @@ import 'dart:io';
 import 'diagnostics.dart';
 import 'Service/app_release.dart';
 import 'gateway_trust.dart';
+import 'Service/directory.dart';
+import 'Service/node_load.dart';
 
 // The web catalogue can select endpoints, never the trust anchor.
 bool _ipv4(String value) {
@@ -72,16 +74,18 @@ Map<String, dynamic> localProfile(
 }
 
 Future<Object?> gatewayGroup(String? preferred) async {
-  if (preferred != null && !_ipv4(preferred)) {
+  // Background profile repairs may have no explicit user selection.
+  // Resolve one address before fetching pins and bind that same address.
+  preferred ??= leastBusy((await fetchDirectory()).nodes)?.ip;
+  if (preferred == null) throw const HttpException('No ready gateway');
+  final address = preferred;
+  if (!_ipv4(address)) {
     throw const FormatException('Invalid gateway');
   }
   final trace = diagnostics.pins();
   final http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   Future<Object?> fetch() async {
-    final uri = Uri.https(
-      'vpn.fortisnet.io',
-      '/v1/pins/${preferred ?? 'default'}.json',
-    );
+    final uri = Uri.https('vpn.fortisnet.io', '/v1/pins/$address.json');
     final req = await http.getUrl(uri);
     req.prepareFortisRequest();
     trace.sending(req);
@@ -107,10 +111,9 @@ Future<Object?> gatewayGroup(String? preferred) async {
   try {
     final value = await fetch().timeout(const Duration(seconds: 8));
     // Reject the wrong regional file before binding can start a free window.
-    if (preferred != null &&
-        (value is! Map ||
-            value['servers'] is! Map ||
-            !(value['servers'] as Map).containsKey(preferred))) {
+    if ((value is! Map ||
+        value['servers'] is! Map ||
+        !(value['servers'] as Map).containsKey(preferred))) {
       throw const FormatException('Wrong gateway group');
     }
     final trusted = await VerifiedGroup.accept(value);

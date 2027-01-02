@@ -73,6 +73,8 @@ private final class WorkerContext: @unchecked Sendable {
 private final class Session {
   let health = Health()
   var reserve = false
+  // Only this candidate may publish its ticket after the exit proof.
+  var regional: (old: String, next: ProductProfile)?
   var admission: Task<Void, Never>?
   let association = UUID().uuidString
   // The network this association was opened on.
@@ -189,6 +191,35 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         #else
         completionHandler?(Data((peer + fields).utf8))
         #endif
+        return
+      }
+      if messageData.first == 7 {
+        guard messageData.count <= 65536, let reply = completionHandler,
+              self.profileID?.hasPrefix("direct-") == true, self.routesInstalled,
+              self.refresh == nil, self.switchReply == nil else { completionHandler?(nil); return }
+        do {
+          let args = try JSONDecoder().decode([String:String].self, from: messageData.dropFirst())
+          guard args["origin"] == peer, let target = args["gateway"], target != peer,
+                let text = args["product"], let old = try Identity.product(),
+                old.servers[peer] != nil else { throw WireError.profile }
+          var next = try JSONDecoder().decode(ProductProfile.self, from: Data(text.utf8))
+          next.installedAt = FreeEnd.now
+          let key = try Identity.key()
+          let signed = try next.profile(Identity.point(key), now: Int64(Date().timeIntervalSince1970))
+          guard next.slot == old.slot, next.freeUntil == old.freeUntil,
+                try next.route(for: target) == target else { throw WireError.profile }
+          let destination = try signed.forPeer(target)
+          if self.candidate != nil {
+            guard self.candidate?.reserve == true, self.handoff?.phase != .confirming else { throw WireError.busy }
+            self.abortSwitch()
+          }
+          self.switchReply = reply
+          self.handoff = ExitHandoff(target: target, slot: next.slot)
+          try self.launch(destination, key, switching: true, primary: peer, regionalTicket: next.jwt)
+          self.candidate?.regional = (old.id, next)
+        } catch {
+          if self.switchReply != nil { self.abortSwitch() } else { reply(nil) }
+        }
         return
       }
       guard messageData.first == 2, (8...16).contains(messageData.count),
@@ -377,6 +408,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
           watchStandby(current)
         }
       } else if handoff?.phase == .complete {
+        if let staged = current.regional {
+          var next = staged.next
+          if let end = freeEnd {
+            try next.clampHandover(to: end.due, now: FreeEnd.now)
+          }
+          try Identity.installProduct(next, replacing: staged.old)
+          current.regional = nil
+          failed.removeAll()
+        }
         disarm()
         current.reserve = false
         let old = session
@@ -684,10 +724,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       guard id == profileID, let peer, let configured = protocolConfiguration.serverAddress else { throw WireError.profile }
       var target = peer
       if id.hasPrefix("direct-"), let product = try Identity.product() {
-        // A renewal on the standby can leave the OS configuration
-        // pointing at the old primary. Validate both pins before switching.
-        _ = try product.route(for: configured)
-        target = try product.route(for: peer, recovering: !failed.isEmpty)
+        // Preferences can still name the previous region after promotion.
+        // Select exclusively from this device's committed, verified group.
+        target = try product.resumeRoute(peer, recovering: !failed.isEmpty)
       } else {
         _ = try signed.forPeer(configured)
       }
@@ -699,7 +738,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     } catch { reject(DropCause.of(error)) }
   }
 
-  private func launch(_ profile: Profile, _ key: SecKey, switching: Bool, primary: String? = nil, startup: String? = nil) throws {
+  private func launch(_ profile: Profile, _ key: SecKey, switching: Bool, primary: String? = nil, startup: String? = nil, regionalTicket: String? = nil) throws {
     let direct = profileID?.hasPrefix("direct-") == true
     let dir = try profile.credentials()
     let current: Session
@@ -728,7 +767,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
       let ticket: String
       do {
         try Task.checkCancellation()
-        if direct { ticket = try Identity.productTicket(context.key, profile) }
+        if direct, let regionalTicket { ticket = regionalTicket }
+        else if direct { ticket = try Identity.productTicket(context.key, profile) }
         else if let startup { ticket = startup }
         else { ticket = try await Identity.lease(context.key, profile.gateway, primary: primary) }
         try Task.checkCancellation()

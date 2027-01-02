@@ -30,6 +30,22 @@ def read_record(name):
     return json.loads(data)
 
 
+def live_addresses():
+    with urllib.request.build_opener(NoRedirect).open(
+            "https://vpn.fortisnet.io/api/nodes", timeout=10) as response:
+        raw = response.read(1048577)
+    if len(raw) > 1048576:
+        raise ValueError("oversized directory")
+    listing = json.loads(raw)
+    if listing.get("version") != 1 or not isinstance(listing.get("nodes"), list):
+        raise ValueError("invalid directory")
+    addresses = [row["ipv4"] for row in listing["nodes"] if row.get("vpnReady") is True]
+    if (not addresses or len(set(addresses)) != len(addresses)
+            or any(not isinstance(ip, str) or not ipaddress.IPv4Address(ip).is_global for ip in addresses)):
+        raise ValueError("empty or invalid gateway roster")
+    return addresses
+
+
 def openssl(*args, data=None):
     return subprocess.run(["openssl", *args], input=data, stdout=subprocess.PIPE,
                           check=True).stdout
@@ -71,7 +87,7 @@ def verify_export(ipa, der):
         raise ValueError("approved CA missing from exported iOS app")
 
 
-def check(ca, fingerprint, read=read_record, release=True, ipa=None):
+def check(ca, fingerprint, read=read_record, release=True, ipa=None, addresses=None):
     source = ca.read_bytes()
     if source.count(b"-----BEGIN ") != 1 or not source.strip().startswith(b"-----BEGIN CERTIFICATE-----"):
         raise ValueError("expected one public CA certificate")
@@ -91,31 +107,43 @@ def check(ca, fingerprint, read=read_record, release=True, ipa=None):
         openssl("x509", "-in", ca, "-checkend", str(180 * 86400), "-noout")
     except subprocess.CalledProcessError:
         errors.append("gateway CA has less than 180 days remaining")
-    group = read("default")
-    servers = group.get("servers")
-    if group.get("version") != 1 or not isinstance(servers, dict) or not 1 <= len(servers) <= 2:
-        raise ValueError("invalid default pin group")
-    if read is read_record:
-        verify_catalogue(group, der, int(time.time()))
-    if len(set(servers.values())) != len(servers):
-        raise ValueError("duplicate gateway certificate")
-    with tempfile.TemporaryDirectory() as folder:
-        for host, value in servers.items():
-            if not ipaddress.IPv4Address(host).is_global or read(host) != group:
-                raise ValueError("invalid or inconsistent gateway group")
-            raw = base64.b64decode(value, validate=True)
-            leaf = Path(folder) / "leaf.pem"
-            leaf.write_bytes(openssl("x509", "-inform", "DER", data=raw))
-            if (openssl("x509", "-in", leaf, "-outform", "DER") != raw or
-                    b"CA:TRUE" in openssl("x509", "-in", leaf, "-text", "-noout")):
-                raise ValueError("expected a single end-entity certificate")
-            openssl("verify", "-trusted", ca, "-purpose", "sslserver", leaf)
-            try:
-                openssl("x509", "-in", leaf, "-checkend", str(30 * 86400), "-noout")
-            except subprocess.CalledProcessError:
-                errors.append(host + " has less than 30 days remaining")
+    groups = []
+    checked = set()
+    for address in (live_addresses() if addresses is None else addresses):
+        if address in checked:
+            continue
+        group = read(address)
+        servers = group.get("servers")
+        if group.get("version") != 1 or not isinstance(servers, dict) or not 1 <= len(servers) <= 2 or address not in servers:
+            raise ValueError("invalid or inconsistent gateway group")
+        if read is read_record:
+            verify_catalogue(group, der, int(time.time()))
+        if len(set(servers.values())) != len(servers):
+            raise ValueError("duplicate gateway certificate")
+        with tempfile.TemporaryDirectory() as folder:
+            for host, value in servers.items():
+                if not ipaddress.IPv4Address(host).is_global or read(host) != group:
+                    raise ValueError("invalid or inconsistent gateway group")
+                raw = base64.b64decode(value, validate=True)
+                leaf = Path(folder) / "leaf.pem"
+                leaf.write_bytes(openssl("x509", "-inform", "DER", data=raw))
+                if (openssl("x509", "-in", leaf, "-outform", "DER") != raw or
+                        b"CA:TRUE" in openssl("x509", "-in", leaf, "-text", "-noout")):
+                    raise ValueError("expected a single end-entity certificate")
+                openssl("verify", "-trusted", ca, "-purpose", "sslserver", leaf)
+                try:
+                    openssl("x509", "-in", leaf, "-checkend", str(30 * 86400), "-noout")
+                except subprocess.CalledProcessError:
+                    errors.append(host + " has less than 30 days remaining")
+        groups.append(group)
+        checked.update(servers)
+    if not groups:
+        raise ValueError("empty gateway roster")
+    if read is read_record and len({g["revision"] for g in groups}) != 1:
+        raise ValueError("inconsistent catalogue revisions")
     if errors:
         raise ValueError(", ".join(errors))
+    return groups
 
 
 if __name__ == "__main__":

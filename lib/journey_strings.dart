@@ -126,8 +126,10 @@ class JourneyStrings {
                   'Inne urządzenie korzysta z Twojego miejsca.',
               'Your next free period is not ready yet.':
                   'Kolejny bezpłatny okres nie jest jeszcze dostępny.',
-              'Could not open app settings.': 'Nie można otworzyć ustawień aplikacji.',
-              'Could not start VPN setup. Try again.': 'Nie można rozpocząć konfiguracji VPN. Spróbuj ponownie.',
+              'Could not open app settings.':
+                  'Nie można otworzyć ustawień aplikacji.',
+              'Could not start VPN setup. Try again.':
+                  'Nie można rozpocząć konfiguracji VPN. Spróbuj ponownie.',
               'Allow VPN setup before connecting. No free time was used.': 'Zezwól na konfigurację VPN przed połączeniem. Twój czas nie został wykorzystany.',
               'Protected': 'Połączenie chronione',
               'Disconnected': 'Rozłączono',
@@ -142,6 +144,13 @@ class JourneyStrings {
               'Saved': 'Zapisano',
               'No servers available. Check your connection and tap Refresh.': 'Brak dostępnych serwerów. Sprawdź połączenie i wybierz Odśwież.',
               'Refresh': 'Odśwież',
+              'Switch': 'Przełącz',
+              'Connected': 'Połączono',
+              'Switching gateways…': 'Przełączanie serwera…',
+              'Gateway switched': 'Przełączono serwer',
+              'No available gateway. Refresh and retry.':
+                  'Brak dostępnego serwera. Odśwież i spróbuj ponownie.',
+              'Could not switch gateways. Check your connection and retry.': 'Nie udało się przełączyć serwera. Sprawdź połączenie i spróbuj ponownie.',
               'Checking…': 'Sprawdzanie…',
               'Recover access': 'Odzyskaj dostęp',
               'Check payment': 'Sprawdź płatność',

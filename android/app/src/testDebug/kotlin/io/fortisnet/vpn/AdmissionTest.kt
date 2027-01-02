@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdmissionTest {
+    @Test fun regionalHandoverCannotRestartAWindow() {
+        assertEquals(100L, handoverRemaining(1000, 900, 900))
+        assertEquals(50L, handoverRemaining(1000, 900, 50))
+        for (now in listOf(1000L, 1001L))
+            assertThrows(IllegalArgumentException::class.java) { handoverRemaining(1000, now, 500) }
+        assertThrows(IllegalArgumentException::class.java) { handoverRemaining(1000, 900, 0) }
+    }
+
     @Test fun confirmedGatewayPreference() {
         fun peers(text: String) = productRoutes(com.google.gson.JsonParser.parseString(text).asJsonObject, setOf("a", "b"))
         assertEquals(listOf("a", "b"), peers("{}").ordered)

@@ -215,6 +215,21 @@ struct ProductProfile: Codable {
 
   // Initial connection prefers a confirmed address. Recovery must keep
   // the alternate selected by the retry loop, even with a singleton hint.
+  // After a verified handover the system preferences may still name the
+  // previous city. Recover only on a member of the new committed group.
+  func resumeRoute(_ peer: String, recovering: Bool) throws -> String {
+    let desired = try servers[peer] != nil ? peer : confirmedPeers()[0]
+    return try route(for: desired, recovering: recovering)
+  }
+
+  mutating func clampHandover(to deadline: Double, now: Double) throws {
+    guard deadline > now, let offered = freeRemainingMs, (1...86_400_000).contains(offered)
+    else { throw WireError.stopped }
+    let remaining = Int64((deadline - now) * 1000)
+    guard remaining > 0 else { throw WireError.stopped }
+    freeRemainingMs = min(remaining, offered)
+  }
+
   func route(for preferred: String, recovering: Bool = false) throws -> String {
     guard servers[preferred] != nil else { throw WireError.profile }
     let peers = try confirmedPeers()
@@ -316,7 +331,11 @@ enum Identity {
     return value
   }
 
-  static func installProduct(_ item: ProductProfile) throws {
+  private static let productLock = NSLock()
+  static func installProduct(_ item: ProductProfile, replacing previous: String? = nil) throws {
+    productLock.lock()
+    defer { productLock.unlock() }
+    if let previous, try product()?.id != previous { throw WireError.busy }
     guard SecItemCopyMatching(record("current") as CFDictionary, nil) == errSecItemNotFound else { throw WireError.busy }
     var anchored = item
     anchored.installedAt = FreeEnd.now
@@ -372,7 +391,7 @@ enum Identity {
         guard try product()?.id == old.id else { continue }
         guard next.slot == old.slot, next.servers == old.servers,
               next.ca == old.ca, next.expires > old.expires else { return }
-        try installProduct(next)
+        try installProduct(next, replacing: old.id)
         #if os(iOS)
         // Native renewal may learn about a purchase while Flutter is asleep.
         if old.freeUntil != nil && next.freeUntil == nil {
